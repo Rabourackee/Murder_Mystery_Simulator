@@ -203,6 +203,9 @@ window.MMG = window.MMG || {};
       const dx = (bx - ax) / L, dz = (bz - az) / L;
       const nx = -dz, nz = dx;
       const t = o.t || .18, y0 = o.y0 || 0, H = o.h || 3.2, top = y0 + H;
+      // 门窗洞口从“地板高度”起算，而不是从墙脚（外墙会向下延伸到基础，高床的房间地板更高）。
+      // 以前外墙的门从基础底部起算，比室内一侧的同一扇门矮了 0.4m 以上。
+      const base = o.floorY != null ? Math.max(y0, o.floorY) : y0;
       const ry = Math.atan2(-dz, dx);
       const layer = o.layer || 'main';
       const ops = (o.openings || []).slice().sort((a, b) => a.at - b.at);
@@ -224,11 +227,12 @@ window.MMG = window.MMG || {};
         const isWin = /win|glass/.test(kind) && kind !== 'glassdoor';
         const oh = op.h || (isWin ? 1.4 : 2.2);
         const sill = isWin ? (op.sill != null ? op.sill : .9) : 0;
-        if (kind !== 'gap') piece(a0, a1, y0 + sill + oh, top);
-        if (sill > 0) piece(a0, a1, y0, y0 + sill);
+        if (kind !== 'gap') piece(a0, a1, base + sill + oh, top);
+        if (base + sill > y0) piece(a0, a1, y0, base + sill);
         if (isWin && o.collide !== false) this.seg(ax + dx * a0, az + dz * a0, ax + dx * a1, az + dz * a1, t / 2 + .02);
         const mid = (a0 + a1) / 2;
-        const fr = new Frame(this).sub(ax + dx * mid, y0, az + dz * mid, ry);
+        op.base = base; op.hh = oh; // 给外观装饰读取的实际尺寸
+        const fr = new Frame(this).sub(ax + dx * mid, base, az + dz * mid, ry);
         MMG.openingDress(this, fr, kind, a1 - a0, oh, sill, t, op, o);
         s = a1;
       }

@@ -32,7 +32,9 @@ MMG.L = MMG.L || {};
     });
     return x;
   };
-  MMG.L.depthOf = it => ({ guest: 4, master: 5, servant: 3.4, study: 5, tower: 4.6, cellar: 5, kitchen: 4.4, guestEnd: 4.4, attic: 4.4, stoveRoom: 4, ryokanRoom: 4.6, gallery: 5, workshop: 5, chapel: 6, boiler: 4, dressing: 3.6, storage: 3 })[it.kind] || 4;
+  /* 房间进深整体放大（建筑更宽敞，能容纳更多细节） */
+  MMG.L.SCALE = 1.3;
+  MMG.L.depthOf = it => MMG.L.SCALE * ({ guest: 4, master: 5, servant: 3.4, study: 5, tower: 4.6, cellar: 5, kitchen: 4.4, guestEnd: 4.4, attic: 4.4, stoveRoom: 4, ryokanRoom: 4.6, gallery: 5, workshop: 5, chapel: 6, boiler: 4, dressing: 3.6, storage: 3 })[it.kind] || 4;
   MMG.L.split = function (list, rng) { const a = [], b = []; list.forEach((x, i) => ((i % 2 === 0) === (rng() < .5) ? a : b).push(x)); return [a, b]; };
 
   const WALLPAPERS = ['wpRed', 'wpGreen', 'wpBlue', 'wpCream', 'wpPlum'];
