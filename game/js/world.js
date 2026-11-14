@@ -12,6 +12,7 @@ window.MMG = window.MMG || {};
       r.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
       r.setSize(innerWidth, innerHeight);
       r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+      r.localClippingEnabled = true; // 海面等材质可以用裁剪面避开地下室
       r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
       r.outputColorSpace = THREE.SRGBColorSpace;
       el.appendChild(r.domElement);
@@ -89,7 +90,7 @@ window.MMG = window.MMG || {};
 
     /* 剖面：玩家在室内时，把相机一侧的墙体削到齐腰高，像见取图一样俯瞰房间 */
     applyCutaway() {
-      const U = this.cutU = { uCutP: { value: new THREE.Vector3() }, uCutD: { value: new THREE.Vector2(0, 1) }, uCutH: { value: 1.3 }, uCutOn: { value: 0 } };
+      const U = this.cutU = { uCutP: { value: new THREE.Vector3() }, uCutD: { value: new THREE.Vector2(0, 1) }, uCutH: { value: 1.3 }, uCutOn: { value: 0 }, uLvTop: { value: 1e5 } };
       const done = new Set();
       ['main', 'doors', 'ceil'].forEach(L => {
         const g = this.kit.layers[L]; if (!g) return;
@@ -97,12 +98,12 @@ window.MMG = window.MMG || {};
           if (!m.isMesh) return;
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           mats.forEach(mat => {
-            if (done.has(mat) || mat.transparent) return; done.add(mat);
+            if (done.has(mat)) return; done.add(mat); // 玻璃也要剖：否则俯瞰时楼上的玻璃门会悬在空中
             mat.onBeforeCompile = sh => {
               Object.assign(sh.uniforms, U);
               sh.vertexShader = 'varying vec3 vCutW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-              sh.fragmentShader = 'uniform vec3 uCutP; uniform vec2 uCutD; uniform float uCutH; uniform float uCutOn; varying vec3 vCutW;\n' +
-                sh.fragmentShader.replace('void main() {', 'void main() {\n if (uCutOn > .5) { vec2 cd = vCutW.xz - uCutP.xz; float ca = dot(cd, uCutD); if (ca > .55 && vCutW.y > uCutH && length(cd) < 18.) discard; }');
+              sh.fragmentShader = 'uniform vec3 uCutP; uniform vec2 uCutD; uniform float uCutH; uniform float uCutOn; uniform float uLvTop; varying vec3 vCutW;\n' +
+                sh.fragmentShader.replace('void main() {', 'void main() {\n if (uCutOn > .5) { if (vCutW.y > uLvTop && length(vCutW.xz - uCutP.xz) < 40.) discard; vec2 cd = vCutW.xz - uCutP.xz; float ca = dot(cd, uCutD); if (ca > .55 && vCutW.y > uCutH && length(cd) < 18.) discard; }');
             };
             mat.needsUpdate = true;
           });
@@ -218,7 +219,8 @@ window.MMG = window.MMG || {};
       if (this.lampTimer <= 0) {
         this.lampTimer = .2;
         const fx = focus.x, fz = focus.z;
-        const scored = this.kit.lamps.map(l => ({ l, d: (l.x - fx) ** 2 + (l.z - fz) ** 2 - (l.prio || 0) * 20 }));
+        const fy = focus.y || 0;
+        const scored = this.kit.lamps.map(l => ({ l, d: (l.x - fx) ** 2 + (l.z - fz) ** 2 + Math.max(0, Math.abs(l.y - fy - 1.4) - 1.8) ** 2 * 8 - (l.prio || 0) * 20 }));
         scored.sort((a, b) => a.d - b.d);
         this.activeLamps = scored.slice(0, LIGHT_POOL).map(s => s.l);
       }
@@ -445,7 +447,7 @@ window.MMG = window.MMG || {};
       if (this.hunch > 0) this.hunch -= dt;
       // 室内 / 室外切换屋顶
       const ppos = pl.ch.root.position;
-      const room = kit.roomAt(ppos.x, ppos.z);
+      const room = kit.roomAt(ppos.x, ppos.z, ppos.y + .3);
       this.playerRoom = room;
       const inside = room && !room.outdoor;
       const fp = this.view === 'fp';
@@ -473,6 +475,10 @@ window.MMG = window.MMG || {};
         const dx = this.camera.position.x - fq.x, dz = this.camera.position.z - fq.z, L = Math.hypot(dx, dz) || 1;
         this.cutU.uCutD.value.set(dx / L, dz / L);
         this.cutU.uCutH.value = (room ? room.y : 0) + 1.25;
+        // 俯瞰时，玩家所在楼层之上的一切都被剖掉（楼上的地板、墙、家具）
+        this.cutU.uLvTop.value = room && !room.outdoor ? (room.ramp ? ppos.y + 2.6 : room.y + room.h + .02) : 1e5;
+        const lvTop = on ? this.cutU.uLvTop.value : 1e5;
+        Object.values(this.chars).forEach(ch => { if (ch === pl.ch) return; const hid = ch.root.position.y > lvTop - 1; if (hid) { ch.root.visible = false; ch._lvHid = true; } else if (ch._lvHid) { ch.root.visible = true; ch._lvHid = false; } });
       }
       this.fill.position.copy(this.camera.position);
       const f = this.cam.cine ? this.cam.cine.focus || this.cam.target : ppos;
@@ -579,8 +585,9 @@ window.MMG = window.MMG || {};
       if (!MMG.pip(x, z, room.poly)) continue;
       if ((avoid || []).some(o => o.position && (o.position.x - x) ** 2 + (o.position.z - z) ** 2 < 1)) continue;
       let ok = true;
-      for (const s of kit.circles) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + .3) ** 2) { ok = false; break; }
-      if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (segDist(x, z, s) < s.r + .45) { ok = false; break; } }
+      const ry = room.y || 0, onLv = s => !(ry + 1.6 < s.y0 || ry + .25 > s.y1);
+      for (const s of kit.circles) if (onLv(s) && (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + .3) ** 2) { ok = false; break; }
+      if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (onLv(s) && segDist(x, z, s) < s.r + .45) { ok = false; break; } }
       if (ok && inside(kit, room, x, z)) {}
       if (ok) return new THREE.Vector3(x, room.y, z);
     }
@@ -597,14 +604,14 @@ window.MMG = window.MMG || {};
       this.path = []; this.face = 0; this.speed = 1.35; this.onArrive = null; this.pose = 'idle';
       this.follow = null;
     }
-    place(x, z, face) {
-      const y = this.w.kit.heightAt(x, z);
+    place(x, z, face, yHint) {
+      const y = this.w.kit.heightAt(x, z, yHint != null ? yHint + .3 : null);
       this.ch.root.position.set(x, y, z);
       if (face != null) { this.face = face; this.ch.root.rotation.y = face; }
       this.path = []; this.dest = null;
     }
     get pos() { return this.ch.root.position; }
-    room() { return this.w.kit.roomAt(this.pos.x, this.pos.z); }
+    room() { return this.w.kit.roomAt(this.pos.x, this.pos.z, this.pos.y + .3); }
     goTo(roomId, spot, then) {
       const kit = this.w.kit, to = kit.roomById[roomId];
       const from = this.room();
@@ -630,14 +637,14 @@ window.MMG = window.MMG || {};
         const kit = this.w.kit, p = this.pos;
         const nx = p.x + mx * s, nz = p.z + mz * s;
         const q = new THREE.Vector3(nx, 0, nz);
-        kit.collide(q, .28);
+        kit.collide(q, .28, p.y);
         if (!kit.walkable || kit.walkable(q.x, q.z)) { p.x = q.x; p.z = q.z; }
         else if (kit.walkable(q.x, p.z)) p.x = q.x; else if (kit.walkable(p.x, q.z)) p.z = q.z;
         this.face = lerpAngle(this.face, Math.atan2(mx, mz), Math.min(1, dt * 12));
         this.ch.speed = run ? 4.2 : 1.9;
         this.ch.setPose(run ? 'run' : 'walk');
         this.moving = true;
-        MMG.audio && MMG.audio.step(dt, run, surfaceAt(this.w, p.x, p.z));
+        MMG.audio && MMG.audio.step(dt, run, surfaceAt(this.w, p.x, p.z, p.y));
       } else if (!this.path.length) { this.moving = false; if (this.ch.pose === 'walk' || this.ch.pose === 'run') this.ch.setPose('idle'); }
     }
     update(dt) {
@@ -653,7 +660,7 @@ window.MMG = window.MMG || {};
         }
         this.repath -= dt;
         if (d < 1.6) this.path = [];
-        if (d > 22) { this.place(t.x - 1, t.z - 1); }
+        if (d > 22) { this.place(t.x - 1, t.z - 1, null, t.y); }
       }
       if (this.path.length) {
         const [tx, tz] = this.path[0];
@@ -671,7 +678,7 @@ window.MMG = window.MMG || {};
         if (dx * dx + dz * dz < 30) this.face = lerpAngle(this.face, Math.atan2(dx, dz), Math.min(1, dt * 3));
       }
       if (ch.pose !== 'dead' && ch.pose !== 'deadFace') {
-        const ty = this.w.kit.heightAt(p.x, p.z) + (this.sitY || 0);
+        const ty = this.w.kit.heightAt(p.x, p.z, p.y + .3) + (this.sitY || 0);
         p.y += (ty - p.y) * Math.min(1, dt * 12);
       }
       ch.root.rotation.y = this.face;
@@ -680,8 +687,9 @@ window.MMG = window.MMG || {};
   }
   MMG.NPC = NPC;
   /* 脚下的材质（决定脚步声） */
-  function surfaceAt(w, x, z) {
-    const r = w.kit.roomAt(x, z);
+  function surfaceAt(w, x, z, y) {
+    const r = w.kit.roomAt(x, z, y != null ? y + .3 : null);
+    if (r && r.ramp) return 'wood';
     const f = r && (r.floor || '');
     if (r && f && (!r.outdoor || r.flat)) {
       if (/tatami/.test(f)) return 'tatami';
@@ -728,7 +736,7 @@ window.MMG = window.MMG || {};
         const p = ch.person; if (p.kind === 'detective') return;
         const el = this.get(p.pid, p.alive ? '' : 'dead');
         const d = ch.root.position.distanceTo(pp);
-        if (!show || d > 11 || !ch.root.visible) { el.style.opacity = 0; return; }
+        if (!show || d > 11 || !ch.root.visible || Math.abs(ch.root.position.y - pp.y) > 2.4) { el.style.opacity = 0; return; }
         v.copy(ch.root.position); v.y += p.alive ? ch.height + .25 : .6;
         v.project(cam);
         if (v.z > 1) { el.style.opacity = 0; return; }
@@ -745,7 +753,7 @@ window.MMG = window.MMG || {};
   /* ================= 小地图 ================= */
   class Minimap {
     constructor(w) { this.w = w; this.c = document.getElementById('minimap'); this.x = this.c.getContext('2d'); this.frame = 0; }
-    draw(big) {
+    draw(big, level) {
       if (!big && (this.frame++ % 3)) return;
       const w = this.w, kit = w.kit;
       const c = big || this.c, x = c.getContext('2d');
@@ -753,7 +761,7 @@ window.MMG = window.MMG || {};
       const pp = w.player.pos;
       let S, cx, cz;
       if (big) {
-        const rs = kit.rooms.filter(r => !r.outdoor || r.floor);
+        const rs = kit.rooms.filter(r => !r.outdoor || r.floor); // 包围盒按所有楼层计算，切换楼层时比例不变
         const bx0 = Math.min(...rs.map(r => r.bb[0])), bz0 = Math.min(...rs.map(r => r.bb[1])), bx1 = Math.max(...rs.map(r => r.bb[2])), bz1 = Math.max(...rs.map(r => r.bb[3]));
         S = Math.min((W - 80) / (bx1 - bx0), (H - 80) / (bz1 - bz0)); cx = (bx0 + bx1) / 2; cz = (bz0 + bz1) / 2;
       } else { S = 5; cx = pp.x; cz = pp.z; }
@@ -764,7 +772,13 @@ window.MMG = window.MMG || {};
       x.save();
       if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = 'rgba(10,8,6,.78)'; x.fillRect(0, 0, W, H); }
       const C = w.C;
+      // 只画当前楼层（楼梯间在每一层都画出来）
+      const pr = w.playerRoom, lv = level != null ? level : (pr && !pr.outdoor ? (pr.ramp ? nearestLevel(kit, w.player.pos.y) : pr.level || 0) : 0);
+      this.level = lv;
+      const onLv = r => (r.level || 0) === lv || (r.ramp && lv > 0) || (r.outdoor && lv === 0);
+      const lvY = (kit.rooms.find(r => !r.outdoor && !r.ramp && (r.level || 0) === lv) || { y: 0 }).y;
       kit.rooms.forEach(r => {
+        if (!onLv(r)) return;
         if (r.outdoor && !r.floor) return;
         x.beginPath(); r.poly.forEach((p, i) => (i ? x.lineTo : x.moveTo).call(x, X(p[0]), Z(p[1]))); x.closePath();
         const isCrime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
@@ -774,11 +788,12 @@ window.MMG = window.MMG || {};
         else { x.fillStyle = r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'; x.fill(); x.strokeStyle = 'rgba(201,164,99,.55)'; x.lineWidth = 1; x.stroke(); }
       });
       // 门
-      kit.portals.forEach(l => { if (l.kind === 'open') return; x.fillStyle = big ? '#efe6d1' : 'rgba(10,8,6,.9)'; x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
+      kit.portals.forEach(l => { if (l.kind === 'open') return; const ra = kit.roomById[l.a]; if (ra && !onLv(ra)) return; x.fillStyle = big ? '#efe6d1' : 'rgba(10,8,6,.9)'; x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
       // 房间名
       if (big) {
         x.textAlign = 'center'; x.textBaseline = 'middle';
         kit.rooms.forEach(r => {
+          if (!onLv(r)) return;
           if (r.outdoor && !r.floor) return;
           const [w0, d0] = [r.bb[2] - r.bb[0], r.bb[3] - r.bb[1]];
           const fs = Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
@@ -802,6 +817,7 @@ window.MMG = window.MMG || {};
       });
       // 人
       Object.values(w.chars).forEach(ch => {
+        if (Math.abs(ch.root.position.y - lvY) > 2.4 && !(lv === 0 && ch.root.position.y < 1.5)) return;
         const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
         x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
         x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();
@@ -819,5 +835,11 @@ window.MMG = window.MMG || {};
     }
   }
   MMG.Minimap = Minimap;
+  /* 楼梯上：取地板高度最接近的那一层 */
+  function nearestLevel(kit, y) {
+    let best = 0, bd = 1e9;
+    kit.rooms.forEach(r => { if (r.outdoor || r.ramp) return; const d = Math.abs(r.y - y); if (d < bd) { bd = d; best = r.level || 0; } });
+    return best;
+  }
 
 })();

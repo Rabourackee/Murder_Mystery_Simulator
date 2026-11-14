@@ -85,13 +85,13 @@ window.MMG = window.MMG || {};
     /* 世界建好之后：解析房间、补上门窗、把线索藏进去 */
     assign(world) {
       const kit = world.kit, C = world.C;
-      const spots = kit.search = (kit.search || []).filter(s => { s.room = kit.roomAt(s.x, s.z); return s.room && !s.room.outdoor; });
+      const spots = kit.search = (kit.search || []).filter(s => { s.room = kit.roomAt(s.x, s.z, s.y - .45); return s.room && !s.room.outdoor; });
       // 门：每扇门在两侧各登记一处（门把手的高度）
       kit.doors.forEach(d => {
         if (!d.link || !d.leaves.length) return;
         const nx = Math.sin(d.ang), nz = Math.cos(d.ang);
         [1, -1].forEach(sg => {
-          const x = d.x + nx * .32 * sg, z = d.z + nz * .32 * sg, r = kit.roomAt(x, z);
+          const x = d.x + nx * .32 * sg, z = d.z + nz * .32 * sg, r = kit.roomAt(x, z, (d.y || 0) + .1);
           if (!r || r.outdoor) return;
           spots.push({ x, y: (r.y || 0) + 1.0, z, ry: d.ang, kind: 'door', label: LABEL.door, door: d, room: r, clues: [], searched: 0 });
         });
@@ -158,7 +158,7 @@ window.MMG = window.MMG || {};
     },
     near(world, maxD) {
       const p = world.player.pos, out = [];
-      (this.spots || []).forEach(s => { const d = Math.hypot(s.x - p.x, s.z - p.z); if (d < (maxD || 2)) out.push(s); });
+      (this.spots || []).forEach(s => { const d = Math.hypot(s.x - p.x, s.z - p.z); if (d < (maxD || 2) && Math.abs(s.y - p.y - .8) < 2) out.push(s); });
       return out;
     },
     /* 搜查动画：抽屉滑出 / 柜门打开，随后收回 */

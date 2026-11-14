@@ -175,23 +175,28 @@ window.MMG = window.MMG || {};
   UI.bigMap = function () {
     const G = MMG.game, C = G.C, kit = G.world.kit;
     const rooms = kit.rooms.filter(r => !r.outdoor && r.name);
+    const levels = [...new Set(rooms.filter(r => !r.ramp).map(r => r.level || 0))].sort();
+    let lv = UI._mapLv != null && levels.includes(UI._mapLv) ? UI._mapLv : (G.world.minimap.level || 0);
+    const lvName = l => l < 0 ? T('map2.basement') + (l < -1 ? -l : '') : T('map2.floorN', { n: l + 1 });
     const group = (r) => r.id.startsWith('gr_') ? 2 : C.plan.special.some(s => s.id === r.id) ? 0 : C.plan.commons.some(s => s.id === r.id) ? 1 : 3;
     const heads = ['主要房间', '公共空间', '客房', '其他'];
     const list = [0, 1, 2, 3].map(gi => {
       const rs = rooms.filter(r => group(r) === gi); if (!rs.length) return '';
       return `<h4>${heads[gi]}</h4>` + rs.map(r => {
         const here = G.world.playerRoom === r, dest = G.wp && G.wp.room === r;
-        const ppl = C.people.filter(p => p.kind !== 'detective' && p.ch.root.visible && (p.met || p.kind === 'watson' || !p.alive) && kit.roomAt(p.ch.root.position.x, p.ch.root.position.z) === r).map(p => (p.alive ? '' : '† ') + p.name);
+        const ppl = C.people.filter(p => p.kind !== 'detective' && p.ch.root.visible && (p.met || p.kind === 'watson' || !p.alive) && kit.roomAt(p.ch.root.position.x, p.ch.root.position.z, p.ch.root.position.y + .3) === r).map(p => (p.alive ? '' : '† ') + p.name);
         const crime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
-        return `<button class="rm ${here ? 'here' : ''} ${dest ? 'dest' : ''} ${G.visited.has(r.id) ? '' : 'unk'}" data-room="${r.id}"><b>${crime ? '✕ ' : ''}${esc(r.name)}</b>${here ? `<em>${T('map2.here')}</em>` : ''}${ppl.length ? `<small>${esc(ppl.join('、'))}</small>` : ''}</button>`;
+        return `<button data-lv="${r.level || 0}" class="rm ${here ? 'here' : ''} ${dest ? 'dest' : ''} ${G.visited.has(r.id) ? '' : 'unk'}" data-room="${r.id}"><b>${crime ? '✕ ' : ''}${esc(r.name)}</b>${levels.length > 1 ? `<i class="lvtag">${lvName(r.level || 0)}</i>` : ''}${here ? `<em>${T('map2.here')}</em>` : ''}${ppl.length ? `<small>${esc(ppl.join('、'))}</small>` : ''}</button>`;
       }).join('');
     }).join('');
     UI.modal(`<h2>${T('map')}<small>${esc(C.gen.ctx.PF)} · ${T('map2.goTo')}</small></h2>
-      <div class="map-layout"><div class="map-wrap"><canvas id="bigmap" width="1000" height="680"></canvas>
+      <div class="map-layout"><div class="map-wrap">${levels.length > 1 ? `<div class="map-floors">${levels.map(l => `<button data-floor="${l}">${lvName(l)}</button>`).join('')}</div>` : ''}<canvas id="bigmap" width="1000" height="680"></canvas>
       <div class="map-legend"><span><i class="lg you"></i>${T('map2.you')}</span><span><i class="lg ppl"></i>${T('map2.people')}</span><span><i class="lg crime"></i>${T('map2.crime')}</span><span><i class="lg unk"></i>${T('map2.unknown')}</span>${G.wp ? `<button class="btn-plain" id="wpClear">${T('map2.clear')}</button>` : ''}</div></div>
       <div class="map-list"><h3>${T('map2.rooms')}</h3>${list}</div></div>`);
     const cv = $('bigmap');
-    G.world.minimap.draw(cv);
+    const drawLv = () => { G.world.minimap.draw(cv, lv); document.querySelectorAll('.map-floors button').forEach(b => b.classList.toggle('on', +b.dataset.floor === lv)); };
+    drawLv();
+    document.querySelectorAll('.map-floors button').forEach(b => b.onclick = () => { lv = UI._mapLv = +b.dataset.floor; drawLv(); });
     const pick = id => { G.setWaypoint(id); UI.closeModal(); };
     document.querySelectorAll('.map-list .rm').forEach(b => b.onclick = () => pick(b.dataset.room));
     if ($('wpClear')) $('wpClear').onclick = () => { G.wp = null; UI.closeModal(); };
@@ -200,10 +205,11 @@ window.MMG = window.MMG || {};
       if (!mm) return;
       const x = (e.clientX - rc.left) * cv.width / rc.width, y = (e.clientY - rc.top) * cv.height / rc.height;
       const wx = mm.cx + (x - mm.W / 2) / mm.S, wz = mm.cz + (y - mm.H / 2) / mm.S;
-      const r = kit.roomAt(wx, wz); if (r && !r.outdoor) pick(r.id);
+      const ly = (rooms.find(r => (r.level || 0) === lv && !r.ramp) || { y: 0 }).y;
+      const r = kit.roomAt(wx, wz, ly + .3); if (r && !r.outdoor) pick(r.id);
     };
     // 每秒刷新一次（人物会走动）
-    clearInterval(UI._mapT); UI._mapT = setInterval(() => { if (!UI.modalOpen || !$('bigmap')) { clearInterval(UI._mapT); return; } G.world.minimap.draw($('bigmap')); }, 1000);
+    clearInterval(UI._mapT); UI._mapT = setInterval(() => { if (!UI.modalOpen || !$('bigmap')) { clearInterval(UI._mapT); return; } G.world.minimap.draw($('bigmap'), lv); }, 1000);
   };
 
   /* ---------- 指认 ---------- */

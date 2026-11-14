@@ -69,20 +69,109 @@ MMG.LOC = MMG.LOC || {};
 
   /* ---------- 屋顶 ---------- */
   /* o: {x0,z0,x1,z1（墙线）, y（檐口外缘高度）, rise, over, gable, irimoya(0~.6), mat, gableMat, layer,
-   *     noshi（熨斗层数）, oniS, rafters, snow, icicles, gutter, chains, sp（丸瓦间距）, rng} */
+   *     noshi（熨斗层数）, oniS, rafters, snow, icicles, gutter, chains, sp（丸瓦间距）, rng,
+   *     —— 以下为可选的扩展（不给时与旧版完全相同） ——
+   *     clip:{x0,z0,x1,z1}  只保留落在此矩形内的部分（屋面、瓦列、檐口、栋……都按此裁切）
+   *     hole:{x0,z0,x1,z1}  挖去此矩形（例如两层的母屋穿过一圈下屋：下屋 = 整个屋顶减去母屋）
+   *     ridgeClip:{…}       只裁切大栋（让栋在更高的屋檐下停住）
+   *     soffit: 材质        屋面下再铺一层野地板（从屋檐下 / 吹拔里看到的是木板而不是瓦的背面）} */
+  const inRect = (r, x, z, e) => x >= (r.x0 != null ? r.x0 : -Infinity) - e && x <= (r.x1 != null ? r.x1 : Infinity) + e && z >= (r.z0 != null ? r.z0 : -Infinity) - e && z <= (r.z1 != null ? r.z1 : Infinity) + e;
+  /* 线段 a→b（只看 xz）落在矩形 r 内的参数区间（Liang–Barsky） */
+  function lbClip(a, b, r) {
+    let t0 = 0, t1 = 1; const dx = b[0] - a[0], dz = b[2] - a[2];
+    const p = [-dx, dx, -dz, dz];
+    const q = [a[0] - (r.x0 != null ? r.x0 : -1e9), (r.x1 != null ? r.x1 : 1e9) - a[0], a[2] - (r.z0 != null ? r.z0 : -1e9), (r.z1 != null ? r.z1 : 1e9) - a[2]];
+    for (let i = 0; i < 4; i++) {
+      if (Math.abs(p[i]) < 1e-9) { if (q[i] < 0) return null; continue; }
+      const t = q[i] / p[i];
+      if (p[i] < 0) { if (t > t1) return null; if (t > t0) t0 = t; } else { if (t < t0) return null; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 > 1e-5 ? [t0, t1] : null;
+  }
+  /* 凸多边形（3D 点，平面）按 xz 半平面裁切：keep(p) = 符号距离 ≥ 0 */
+  function clipPoly(pts, f) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length], fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) { const t = fa / (fa - fb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
+    }
+    return out;
+  }
+  const clipRect = (pts, r) => {
+    if (r.x0 != null) pts = clipPoly(pts, p => p[0] - r.x0);
+    if (r.x1 != null && pts.length) pts = clipPoly(pts, p => r.x1 - p[0]);
+    if (r.z0 != null && pts.length) pts = clipPoly(pts, p => p[2] - r.z0);
+    if (r.z1 != null && pts.length) pts = clipPoly(pts, p => r.z1 - p[2]);
+    return pts;
+  };
+  /* 多边形减去矩形：拆成至多四块（左、右、中间的前后） */
+  function minusRect(pts, h) {
+    const out = [];
+    out.push(clipRect(pts, { x1: h.x0 }), clipRect(pts, { x0: h.x1 }));
+    const mid = clipRect(pts, { x0: h.x0, x1: h.x1 });
+    if (mid.length) out.push(clipRect(mid, { z1: h.z0 }), clipRect(mid, { z0: h.z1 }));
+    return out.filter(p => p.length >= 3);
+  }
+  /* 屋面的平面多边形（寄栋 / 切妻 / 入母屋），全部在世界坐标 */
+  function roofFaces(R, ov, y, rise) {
+    const o = R.o, ax = R.ax, P = R.P;
+    const U0 = (ax ? o.x0 : o.z0) - ov, U1 = (ax ? o.x1 : o.z1) + ov, V0 = (ax ? o.z0 : o.x0) - ov, V1 = (ax ? o.z1 : o.x1) + ov;
+    const half = (V1 - V0) / 2, vc = (V0 + V1) / 2, top = y + rise, sl = rise / half;
+    const e = !o.gable && o.irimoya ? half * o.irimoya : 0, d = half - e, yh = y + sl * d;
+    const dd = pts => pts.filter((p, i) => { const q = pts[(i + 1) % pts.length]; return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 1e-4; });
+    const F = [];
+    if (o.gable) {
+      F.push([P(U0, y, V0), P(U1, y, V0), P(U1, top, vc), P(U0, top, vc)]);
+      F.push([P(U0, y, V1), P(U0, top, vc), P(U1, top, vc), P(U1, y, V1)]);
+    } else {
+      [[V0, 1], [V1, -1]].forEach(([ve, sg]) => F.push(dd([P(U0, y, ve), P(U1, y, ve), P(U1 - d, yh, ve + sg * d), P(U1 - d, top, vc), P(U0 + d, top, vc), P(U0 + d, yh, ve + sg * d)])));
+      // 端部（寄栋的三角 / 入母屋下段的梯形，往里多伸 0.2 藏进妻壁之下）
+      const d2 = e ? Math.min(half, d + .2) : d, y2 = y + sl * d2;
+      [[U0, 1], [U1, -1]].forEach(([ue, sg]) => F.push(dd([P(ue, y, V0), P(ue + sg * d2, y2, V0 + d2), P(ue + sg * d2, y2, V1 - d2), P(ue, y, V1)])));
+    }
+    return F;
+  }
+  function emitFaces(kit, R, F, mat, L, dy) {
+    const o = R.o;
+    F.forEach(f => {
+      let pieces = [f.map(p => [p[0], p[1] + (dy || 0), p[2]])];
+      if (o.clip) pieces = pieces.map(p => clipRect(p, o.clip)).filter(p => p.length >= 3);
+      if (o.hole) pieces = [].concat(...pieces.map(p => minusRect(p, o.hole)));
+      pieces.forEach(p => JX.tris(kit, p, mat, Object.assign({ roofUV: true }, L)));
+    });
+  }
   JX.roof = function (kit, o) {
     const ov = o.over, X0 = o.x0 - ov, Z0 = o.z0 - ov, X1 = o.x1 + ov, Z1 = o.z1 + ov;
     const layer = o.layer || 'roof';
-    kit.hipRoof(o.x0, o.z0, o.x1, o.z1, o.y, o.rise, ov, o.mat || 'kawara', { gable: o.gable, gableMat: o.gableMat || 'plasterWhite', layer });
+    const custom = !!(o.clip || o.hole || o.soffit);
+    if (!custom) kit.hipRoof(o.x0, o.z0, o.x1, o.z1, o.y, o.rise, ov, o.mat || 'kawara', { gable: o.gable, gableMat: o.gableMat || 'plasterWhite', layer });
     const ax = (X1 - X0) >= (Z1 - Z0);
     const U0 = ax ? X0 : Z0, U1 = ax ? X1 : Z1, V0 = ax ? Z0 : X0, V1 = ax ? Z1 : X1;
     const half = (V1 - V0) / 2, vc = (V0 + V1) / 2, sl = o.rise / half, top = o.y + o.rise;
     const e = !o.gable && o.irimoya ? half * o.irimoya : 0;
     const R = {
-      o, layer, ax, U0, U1, V0, V1, half, vc, sl, top, e, X0, Z0, X1, Z1,
+      o, layer, ax, U0, U1, V0, V1, half, vc, sl, top, e, X0, Z0, X1, Z1, custom,
       P: (u, y, v) => ax ? [u, y, v] : [v, y, u],
       uv: (x, z) => ax ? [x, z] : [z, x],
-      inFoot(x, z) { return x > X0 && x < X1 && z > Z0 && z < Z1; },
+      ok(p) { return (!o.clip || inRect(o.clip, p[0], p[2], .02)) && (!o.hole || !inRect(o.hole, p[0], p[2], -.02)); },
+      inFoot(x, z) { return x > X0 && x < X1 && z > Z0 && z < Z1 && R.ok([x, 0, z]); },
+      /* 线段在裁切后剩下的参数区间 */
+      partsT(a, b, extra) {
+        let iv = [[0, 1]];
+        const cl = [o.clip, extra].filter(Boolean);
+        for (const c of cl) { const r = lbClip(a, b, c); iv = r ? iv.map(([s, t]) => [Math.max(s, r[0]), Math.min(t, r[1])]).filter(([s, t]) => t - s > 1e-4) : []; }
+        if (o.hole && iv.length) {
+          const hh = { x0: o.hole.x0 + .02, x1: o.hole.x1 - .02, z0: o.hole.z0 + .02, z1: o.hole.z1 - .02 };
+          const r = lbClip(a, b, hh);
+          if (r) iv = [].concat(...iv.map(([s, t]) => { const n = []; if (r[0] > s) n.push([s, Math.min(t, r[0])]); if (r[1] < t) n.push([Math.max(s, r[1]), t]); return n.filter(([u, v]) => v - u > 1e-4); }));
+        }
+        return iv;
+      },
+      parts(a, b, extra) {
+        const L = len3(a, b);
+        return R.partsT(a, b, extra).filter(([s, t]) => (t - s) * L > .04).map(([s, t]) => [lerp3(a, b, s), lerp3(a, b, t)]);
+      },
       h(x, z) {
         const [u, v] = R.uv(x, z);
         const dl = Math.min(v - V0, V1 - v);
@@ -93,12 +182,26 @@ MMG.LOC = MMG.LOC || {};
       }
     };
     (kit._roofs = kit._roofs || []).push(R);
+    const L = { layer };
+    if (custom) {
+      emitFaces(kit, R, roofFaces(R, ov, o.y, o.rise), o.mat || 'kawara', L);
+      if (o.soffit) emitFaces(kit, R, roofFaces(R, ov, o.y, o.rise), o.soffit, L, -.16);
+      if (o.gable) { // 山墙三角（与 kit.hipRoof 相同的位置）
+        [[U0, 1], [U1, -1]].forEach(([ue, sg]) => {
+          const u = ue + sg * ov * .9;
+          const tri = [R.P(u, o.y, V0 + ov * .9), R.P(u, top, vc), R.P(u, o.y, V1 - ov * .9)];
+          if (R.ok(R.P(u, top, vc))) JX.tris(kit, tri, o.gableMat || 'plasterWhite', L);
+        });
+      }
+    }
     if (o.snow) { // 积雪层：与瓦面平行，檐口留出一段露瓦（由雪止挡住）
       const s = o.snowBack != null ? o.snowBack : .85;
-      kit.hipRoof(o.x0, o.z0, o.x1, o.z1, o.y + sl * s + .1, o.rise - sl * s, ov - s, 'snow', { gable: o.gable, gableMat: 'snow', layer });
+      if (custom) emitFaces(kit, R, roofFaces(R, ov - s, o.y + sl * s + .1, o.rise - sl * s), 'snow', L);
+      else kit.hipRoof(o.x0, o.z0, o.x1, o.z1, o.y + sl * s + .1, o.rise - sl * s, ov - s, 'snow', { gable: o.gable, gableMat: 'snow', layer });
     }
     return R;
   };
+  const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   /* 某点是否被别的（更高的）屋顶盖住 */
   function covered(kit, self, x, y, z) {
     for (const r of kit._roofs || []) if (r !== self && r.inFoot(x, z) && r.h(x, z) > y + .02) return true;
@@ -117,8 +220,8 @@ MMG.LOC = MMG.LOC || {};
     const tileMat = o.tileMat || '#3b3e44';
     const ang = Math.atan(sl);
     const snowD = o.snow ? (o.snowBack != null ? o.snowBack : .85) : Infinity;
-    const cov = (p) => covered(kit, R, p[0], p[1], p[2]);
-    const row = (a, b) => { if (!cov(a) || !cov(b)) JX.rod(kit, a, b, rr, tileMat, Object.assign({ seg: 5 }, L)); };
+    const cov = (p) => !R.ok(p) || covered(kit, R, p[0], p[1], p[2]);
+    const row = (a, b) => R.parts(a, b).forEach(([p, q]) => { if (!cov(p) || !cov(q)) JX.rod(kit, p, q, rr, tileMat, Object.assign({ seg: 5 }, L)); });
     /* 1. 丸瓦列 */
     [-1, 1].forEach(sg => { // 长边两坡
       const ve = sg < 0 ? V0 : V1;
@@ -150,10 +253,14 @@ MMG.LOC = MMG.LOC || {};
     eaves.forEach(E => {
       const Lx = len3(E.a, E.b), dx = (E.b[0] - E.a[0]) / Lx, dz = (E.b[2] - E.a[2]) / Lx;
       const pt = (s, d, yy) => [E.a[0] + dx * s - E.n[0] * d, yy, E.a[2] + dz * s - E.n[1] * d];
-      // 分段生成，被别的屋顶盖住的段跳过
-      const n = Math.max(1, Math.ceil(Lx / 1.2));
-      for (let k = 0; k < n; k++) {
-        const s0 = k * Lx / n, s1 = (k + 1) * Lx / n, m = pt((s0 + s1) / 2, 0, y);
+      // 分段生成，被别的屋顶盖住的段跳过；裁切过的屋顶只在保留区间内生成
+      const segs = [];
+      R.partsT(pt(0, 0, y), pt(Lx, 0, y)).forEach(([ta, tb]) => {
+        const sa = ta * Lx, sb = tb * Lx, n = Math.max(1, Math.ceil((sb - sa) / 1.2));
+        for (let k = 0; k < n; k++) segs.push([sa + k * (sb - sa) / n, sa + (k + 1) * (sb - sa) / n]);
+      });
+      for (const [s0, s1] of segs) {
+        const m = pt((s0 + s1) / 2, 0, y);
         if (cov(m)) continue;
         JX.rod(kit, pt(s0, -.02, y + .02), pt(s1, -.02, y + .02), .075, tileMat, Object.assign({ seg: 6 }, L));
         JX.bar(kit, pt(s0, .03, y - .08), pt(s1, .03, y - .08), .05, .2, 'darkTimber', L);
@@ -167,12 +274,12 @@ MMG.LOC = MMG.LOC || {};
         const sStart = E.long && o.gable ? .15 : ov + .12, sEnd = E.long && o.gable ? Lx - .15 : Lx - ov - .12;
         for (let s = sStart; s <= sEnd; s += .42) {
           const a = pt(s, .06, y - .14), b = pt(s, ov, y - .14 + sl * (ov - .06));
-          if (cov(a)) continue;
+          if (cov(a) || !R.ok(b)) continue;
           JX.bar(kit, a, b, .07, .08, 'darkTimber', L);
         }
         // 軒桁（墙线外侧的桁）
         const a = pt(Math.min(ov, Lx / 2), ov - .05, y + sl * ov - .32), b = pt(Math.max(Lx - ov, Lx / 2), ov - .05, y + sl * ov - .32);
-        if (!cov(pt(Lx / 2, ov, y + sl * ov - .3))) JX.bar(kit, a, b, .16, .2, 'darkTimber', L);
+        R.parts(a, b).forEach(([p, q]) => { if (!cov(lerp3(p, q, .5))) JX.bar(kit, p, q, .16, .2, 'darkTimber', L); });
       }
       if (o.icicles && o.rng) {
         for (let s = .2; s < Lx - .2; s += .18 + rng() * .5) {
@@ -193,7 +300,7 @@ MMG.LOC = MMG.LOC || {};
     if (!o.gable && ov > .3 && o.rafters !== false) { // 隅木
       [[U0, V0, 1, 1], [U1, V0, -1, 1], [U0, V1, 1, -1], [U1, V1, -1, -1]].forEach(([u, v, su, sv]) => {
         const a = P(u + su * .05, y - .12, v + sv * .05), b = P(u + su * ov, y - .12 + sl * ov, v + sv * ov);
-        if (!cov(a)) JX.bar(kit, a, b, .13, .14, 'darkTimber', L);
+        if (!cov(a) && R.ok(b)) JX.bar(kit, a, b, .13, .14, 'darkTimber', L);
       });
     }
     /* 3. 大栋（熨斗瓦层叠 + 冠瓦）与鬼瓦 */
@@ -204,11 +311,16 @@ MMG.LOC = MMG.LOC || {};
       JX.rod(kit, [a[0], a[1] + n * .075 + .05, a[2]], [b[0], b[1] + n * .075 + .05, b[2]], .1, tileMat, Object.assign({ seg: 8 }, L));
     };
     if (ub - ua > .1) {
-      ridge(P(ua, top - .02, vc), P(ub, top - .02, vc), nNoshi, .42);
+      const ra = P(ua, top - .02, vc), rb = P(ub, top - .02, vc);
       const oniS = o.oniS || .9;
-      [[ua, -1], [ub, 1]].forEach(([u, s]) => {
-        const p = P(u + s * .02, top - .04, vc);
-        JX.oni(kit.f.sub(p[0], p[1], p[2], R.ax ? s * PI / 2 : (s > 0 ? 0 : PI)), oniS, null, L);
+      R.partsT(ra, rb, o.ridgeClip).forEach(([ta, tb]) => {
+        ridge(lerp3(ra, rb, ta), lerp3(ra, rb, tb), nNoshi, .42);
+        // 鬼瓦只放在没有被裁掉的端头
+        [[ta, ua, -1], [tb, ub, 1]].forEach(([t, u, s]) => {
+          if (Math.abs(t - (s < 0 ? 0 : 1)) > 1e-4) return;
+          const p = P(u + s * .02, top - .04, vc);
+          JX.oni(kit.f.sub(p[0], p[1], p[2], R.ax ? s * PI / 2 : (s > 0 ? 0 : PI)), oniS, null, L);
+        });
       });
     }
     /* 4. 隅栋（寄栋 / 入母屋的降栋） */
@@ -217,6 +329,7 @@ MMG.LOC = MMG.LOC || {};
         const d = half - e;
         const a = P(u + su * .25, y + sl * .25 + .1, v + sv * .25), b = P(u + su * d, y + sl * d + .1, v + sv * d);
         if (snowD < Infinity) return; // 雪国的屋顶隅栋埋在雪里
+        if (!R.ok(a) || !R.ok(b)) return;
         JX.bar(kit, a, b, .24, .18, tileMat, L);
         JX.rod(kit, [a[0], a[1] + .12, a[2]], [b[0], b[1] + .12, b[2]], .08, tileMat, Object.assign({ seg: 6 }, L));
         const ry = Math.atan2(a[0] - b[0], a[2] - b[2]);
@@ -228,8 +341,9 @@ MMG.LOC = MMG.LOC || {};
       [[U0, 1], [U1, -1]].forEach(([ue, si]) => {
         const xg = ue + si * (half - e), A = ue + si * half;      // 妻壁位置、原屋脊端点
         const yh = y + sl * (half - e);
-        // 外延屋面（落在长坡平面上，补满山花上方）
-        [-1, 1].forEach(sv => JX.tris(kit, [P(xg, top, vc), P(xg, yh, vc + sv * e), P(A, top, vc)], o.mat || 'kawara', Object.assign({ roofUV: true }, L)));
+        if (!R.ok(P(xg, top, vc)) || !R.ok(P(xg, yh, vc - e)) || !R.ok(P(xg, yh, vc + e))) return; // 这一端被裁掉了
+        // 外延屋面（落在长坡平面上，补满山花上方）；自建屋面已经包含这一块
+        if (!R.custom) [-1, 1].forEach(sv => JX.tris(kit, [P(xg, top, vc), P(xg, yh, vc + sv * e), P(A, top, vc)], o.mat || 'kawara', Object.assign({ roofUV: true }, L)));
         // 外延面上的丸瓦
         for (let u = xg + si * sp / 2; si > 0 ? u < A : u > A; u += si * sp) {
           const q = Math.abs(A - u); // 从屋脊算起的覆盖宽度
@@ -258,6 +372,7 @@ MMG.LOC = MMG.LOC || {};
     /* 6. 切妻的破风板 */
     if (o.gable) {
       [[U0, -1], [U1, 1]].forEach(([ue, si]) => {
+        if (!R.ok(P(ue + si * .04, top, vc))) return;
         [-1, 1].forEach(sv => {
           const a = P(ue + si * .04, top + .02, vc), b = P(ue + si * .04, y - .08, vc + sv * (half + .05));
           JX.bar(kit, [a[0], a[1] - .14, a[2]], [b[0], b[1] - .14, b[2]], .07, .3, 'darkTimber', L);
@@ -276,21 +391,47 @@ MMG.LOC = MMG.LOC || {};
   };
 
   /* ---------- 小壁：墙顶到屋檐下缘之间的空隙 ---------- */
+  /* 外墙的竖直范围（与 MMG.buildRooms 生成时一致） */
+  JX.wallSpan = w => {
+    const A = w.A, B = w.B;
+    if (w.range) return w.range;
+    if (B) return [Math.min(A.y, B.y), Math.max(A.y + A.h, B.y + B.h)];
+    return [A.level > 0 ? A.y - (A.slab != null ? A.slab : .45) : Math.min(0, A.y), A.y + A.h];
+  };
   JX.eaveBands = function (kit, filter, tDef, matArg) {
     const roofs = kit._roofs || [];
-    (kit.walls || []).forEach(w => {
-      if (w.B || w.open || w.A.outdoor || (filter && !filter(w.A))) return;
-      const A = w.A, topY = A.y + A.h;
-      const pts = [.05, .5, .95].map(t => [w.ax + (w.bx - w.ax) * t, w.az + (w.bz - w.az) * t]);
-      const hs = pts.map(([x, z]) => {
-        let best = Infinity;
-        roofs.forEach(r => { if (r.inFoot(x, z)) { const h = r.h(x, z); if (h > topY - .05 && h < best) best = h; } });
-        return best;
+    const all = (kit.walls || []).filter(w => !w.open);
+    const ext = all.filter(w => !w.B && !w.A.outdoor);
+    // 同一条墙线上、紧接着往上的另一段墙（楼上的房间、跨楼层的隔墙）：这段墙顶不需要小壁
+    const stacked = w => {
+      const top = JX.wallSpan(w)[1], L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L;
+      return all.some(v => {
+        if (v === w) return false;
+        const s = JX.wallSpan(v); if (s[0] > top + .15 || s[1] < top + .3) return false;
+        const off = p => Math.abs((p[0] - w.ax) * dz - (p[1] - w.az) * dx);
+        if (off([v.ax, v.az]) > .05 || off([v.bx, v.bz]) > .05) return false;
+        const t0 = (v.ax - w.ax) * dx + (v.az - w.az) * dz, t1 = (v.bx - w.ax) * dx + (v.bz - w.az) * dz;
+        return Math.min(L, Math.max(t0, t1)) - Math.max(0, Math.min(t0, t1)) > .3;
       });
-      if (!hs.every(isFinite)) return;
-      const lo = Math.min(...hs), hi = Math.max(...hs);
-      if (hi - lo > .12 || lo - topY < .06) return; // 山墙三角由屋顶自己处理
+    };
+    ext.forEach(w => {
+      if (filter && !filter(w.A, w)) return;
+      if (w.leftover && w.range && w.range[1] < w.A.y + w.A.h - .05) return; // 夹在中间的一段（上面还有别的墙）
+      if (stacked(w)) return;
+      const A = w.A, topY = JX.wallSpan(w)[1];
       const t = A.te || tDef || .26, ry = Math.atan2(-(w.bz - w.az), w.bx - w.ax);
+      const nx = -(w.bz - w.az) / w.len, nz = (w.bx - w.ax) / w.len;
+      const pts = [.05, .5, .95].map(f => [w.ax + (w.bx - w.ax) * f, w.az + (w.bz - w.az) * f]);
+      // 取墙两侧外表面处较低的屋面高度，免得小壁的上缘从屋面里冒出来
+      const hs = pts.map(([x, z]) => Math.min(...[-1, 1].map(s => {
+        const px = x + nx * s * (t / 2 + .01), pz = z + nz * s * (t / 2 + .01);
+        let best = Infinity;
+        roofs.forEach(r => { if (r.inFoot(px, pz)) { const h = r.h(px, pz); if (h > topY - .05 && h < best) best = h; } });
+        return best;
+      })));
+      if (!hs.every(isFinite)) return;
+      const lo = Math.min(...hs) - .02, hi = Math.max(...hs);
+      if (hi - lo > .14 || lo - topY < .06 || lo - topY > 2.2) return; // 山墙三角由屋顶自己处理；太高的不是小壁
       const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
       kit.f.box(w.len + t, lo - topY - .02, t, (typeof matArg === 'function' ? matArg(A) : matArg) || 'plasterWhite', mx, topY, mz, { ry, layer: 'roof' });
       kit.f.box(w.len + t + .04, .16, t + .06, 'darkTimber', mx, topY - .02, mz, { ry, layer: 'roof' });
@@ -527,7 +668,8 @@ MMG.LOC = MMG.LOC || {};
     return (stoneTextTex[key] = t);
   }
 
-  /* ---- 土塀：石垣基础 + 土壁 + 小瓦顶（丸瓦列、栋） ---- */
+  /* ---- 土塀：石垣基础 + 土壁 + 小瓦顶（丸瓦列、栋）；墙身 1.75m，瓦笠顶在 2.15m ---- */
+  const DOBE_H = 2.15;
   function dobe(kit, ax, az, bx, bz, rng) {
     const L = Math.hypot(bx - ax, bz - az); if (L < .3) return;
     const dx = (bx - ax) / L, dz = (bz - az) / L, ry = Math.atan2(-dz, dx);
@@ -536,44 +678,48 @@ MMG.LOC = MMG.LOC || {};
     for (let c = 0; c < 2; c++) {
       for (let s = -L / 2 - (c ? .35 : 0); s < L / 2; s += .7) {
         const a = Math.max(s, -L / 2), b = Math.min(s + .7, L / 2); if (b - a < .1) continue;
-        f.box(b - a - .03, .22, .46, c ? 'mossStone' : 'stoneGrey', (a + b) / 2, c * .22 - .05, 0);
+        f.box(b - a - .03, .24, .5, c ? 'mossStone' : 'stoneGrey', (a + b) / 2, c * .24 - .05, 0);
       }
     }
-    f.box(L, .4, .4, '#55524b', 0, -.05, 0); // 石缝的暗底
-    f.box(L, 1.48, .3, 'plasterSand', 0, .38, 0);
-    f.box(L, .45, .31, '#8f7b5e', 0, .38, 0); // 下部溅泥
+    f.box(L, .44, .44, '#55524b', 0, -.05, 0); // 石缝的暗底
+    f.box(L, DOBE_H - .43, .32, 'plasterSand', 0, .41, 0);
+    f.box(L, .5, .33, '#8f7b5e', 0, .41, 0); // 下部溅泥
+    // 每隔一段的控柱（贯穿墙身的木柱头）与一道水平的瓦带
+    for (let s = -L / 2 + 1.8; s < L / 2 - .5; s += 3.6) [-1, 1].forEach(k => f.box(.14, DOBE_H - .9, .03, 'darkTimber', s, .85, k * .165));
+    [-1, 1].forEach(k => f.box(L, .05, .04, '#3b3e44', 0, 1.2, k * .17));
     // 剥落处露出的土与草筋
     for (let k = 0; k < L / 3; k++) {
       const s = (rng() - .5) * (L - 1), side = rng() < .5 ? -1 : 1;
-      f.box(.25 + rng() * .5, .15 + rng() * .35, .02, '#7a6044', s, .7 + rng() * .8, side * .155);
+      f.box(.25 + rng() * .5, .15 + rng() * .35, .02, '#7a6044', s, .75 + rng() * .9, side * .165);
     }
     // 瓦笠
-    const cap = 1.86;
-    f.box(L, .08, .36, 'darkTimber', 0, cap, 0);
+    const cap = DOBE_H;
+    f.box(L, .08, .38, 'darkTimber', 0, cap, 0);
     [-1, 1].forEach(s => {
-      f.box(L + .1, .05, .44, 'kawara', 0, cap + .14, s * .18, { rx: s * .42 });
-      f.box(L + .1, .08, .08, '#3b3e44', 0, cap + .03, s * .37);
+      f.box(L + .1, .05, .48, 'kawara', 0, cap + .15, s * .19, { rx: s * .42 });
+      f.box(L + .1, .08, .08, '#3b3e44', 0, cap + .03, s * .4);
     });
-    f.box(L + .12, .14, .16, '#3b3e44', 0, cap + .2, 0);
+    f.box(L + .12, .14, .16, '#3b3e44', 0, cap + .22, 0);
     for (let s = -L / 2 + .12; s < L / 2; s += .27) [-1, 1].forEach(k => {
-      const a = f.world(s, cap + .34, k * .06), b = f.world(s, cap + .14, k * .39);
+      const a = f.world(s, cap + .36, k * .06), b = f.world(s, cap + .15, k * .42);
       JX.rod(kit, [a.x, a.y, a.z], [b.x, b.y, b.z], .04, '#3b3e44', { seg: 4, open: true });
     });
   }
 
   /* ---- 药医门：本柱、控柱、冠木、切妻瓦顶、乳鋲门扉 ---- */
-  function yakuimon(kit, x, z, rng, era) {
-    const f = kit.f.sub(x, 0, z, 0);
+  function yakuimon(kit, x, z, rng, era, S) {
+    S = S || 1;
+    const f = kit.f.sub(x, 0, z, 0, S);
     [-1, 1].forEach(s => {
       f.box(.46, .16, .46, 'stoneGrey', s * 1.7, -.02, 0);
-      f.box(.32, 3.05, .32, 'darkTimber', s * 1.7, 0, 0); kit.circle(x + s * 1.7, z, .25);
+      f.box(.32, 3.05, .32, 'darkTimber', s * 1.7, 0, 0); kit.circle(x + s * 1.7 * S, z, .25 * S);
       f.box(.32, .12, .32, 'stoneGrey', s * 1.7, -.02, -1.25);
-      f.box(.22, 2.42, .22, 'darkTimber', s * 1.7, 0, -1.25); kit.circle(x + s * 1.7, z - 1.25, .16);
+      f.box(.22, 2.42, .22, 'darkTimber', s * 1.7, 0, -1.25); kit.circle(x + s * 1.7 * S, z - 1.25 * S, .16 * S);
       f.box(.12, .18, 1.42, 'darkTimber', s * 1.7, 2.24, -.62);   // 腕木
       f.box(.1, .12, 1.3, 'darkTimber', s * 1.7, .85, -.62);      // 贯
       f.box(.14, .2, 1.3, 'darkTimber', s * 1.7, 2.86, .12);      // 男梁（承托前檐）
       f.box(.36, .1, .36, 'darkTimber', s * 1.7, 3.05, 0);       // 斗
-      kit.seg(x + s * 1.7, z, x + s * 1.7, z - 1.25, .14);
+      kit.seg(x + s * 1.7 * S, z, x + s * 1.7 * S, z - 1.25 * S, .14 * S);
     });
     f.box(4.1, .34, .3, 'darkTimber', 0, 2.62, 0);   // 冠木
     f.box(3.7, .18, .22, 'darkTimber', 0, 2.22, -1.25);
@@ -589,15 +735,15 @@ MMG.LOC = MMG.LOC || {};
       });
       lf.box(.1, .03, .14, 'iron', 0, .5, -.08); lf.box(.1, .03, .14, 'iron', 0, 2.1, -.08); // 合页
       if (s > 0) { lf.box(.09, 1.4, .03, '#1a120c', -s * .045, .2, -.4); lf.box(.09, 1.4, .03, '#1a120c', -s * .045, .2, -1.15); lf.box(.09, .03, .78, '#1a120c', -s * .045, 1.6, -.78); } // 潜り戸
-      kit.seg(x + s * 1.47, z - .16, x + s * 1.47, z - 1.64, .06);
+      kit.seg(x + s * 1.47 * S, z - .16 * S, x + s * 1.47 * S, z - 1.64 * S, .06);
     });
-    JX.roof(kit, { x0: x - 2.1, z0: z - 1.6, x1: x + 2.1, z1: z + .9, y: 3.08, rise: 1.15, over: .45, gable: true, gableMat: 'darkTimber', layer: 'main', noshi: 3, oniS: .7, rng, sp: .26 });
+    JX.roof(kit, { x0: x - 2.1 * S, z0: z - 1.6 * S, x1: x + 2.1 * S, z1: z + .9 * S, y: 3.08 * S, rise: 1.15 * S, over: .45 * S, gable: true, gableMat: 'darkTimber', layer: 'main', noshi: 3, oniS: .7 * S, rng, sp: .26 });
   }
 
   /* ---- 火の见橹：四脚、斜撑、梯子、瞭望台、半钟 ---- */
   function hinomi(kit, x, z, era) {
     const g = (xx, zz) => kit.groundFn(xx, zz);
-    const wood = era.id === 'taisho', mat = wood ? 'bark' : 'iron', H = 8.2, b0 = 1.05, b1 = .55;
+    const wood = era.id === 'taisho', mat = wood ? 'bark' : 'iron', H = 9.6, b0 = 1.05, b1 = .55;
     const leg = (sx, sz, t) => { const r = b0 + (b1 - b0) * t; return [x + sx * r, 0, z + sz * r]; };
     const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     const gy = g(x, z);
@@ -747,6 +893,301 @@ MMG.LOC = MMG.LOC || {};
     for (let i = 0; i < N; i++) JX.rod(kit, pts[i], pts[i + 1], .008, 'black', { seg: 3, cast: false });
   }
 
+  /* ================================================================
+   * 旧家的室内构件：竈、流し、水屋箪笥、臼、渍物桶、唐箕、地炉、箱阶梯、高栏
+   * ================================================================ */
+  const F = MMG.F;
+  const extSide = s => !s.w.B;
+  /* 竈（おくどさん）：抹灰的灶台一排，铁釜 + 木盖，焚口透出炭火，背后的荒神棚 */
+  function okudo(kit, f, n) {
+    const w = n * .9 + .25;
+    f.block(w, .95);
+    MMG.searchSpot(f, 'stove', { y: .5, z: .5, label: '竈' });
+    f.box(w + .04, .14, .99, 'darkTimber', 0, 0, 0);            // 脚下的木框
+    f.box(w, .64, .95, 'plasterDark', 0, .1, 0);                 // 灶身
+    f.box(w + .08, .07, 1.03, 'stoneGrey', 0, .74, 0);           // 灶面压边
+    for (let k = 0; k < n; k++) {
+      const x = -w / 2 + .58 + k * .9, r = k === n - 1 ? .26 : .32;
+      f.cyl(r + .06, r + .06, .03, 'castIron', x, .8, -.03, { seg: 16 });      // 釜的鍔
+      f.sphere(r, 'castIron', x, .78, -.03, { sy: .55, seg: 14, seg2: 6 });   // 釜
+      f.cyl(r + .02, r + .02, .05, 'keyaki', x, .9, -.03, { seg: 16 });        // 木盖
+      f.box(r * 1.2, .05, .07, 'keyaki', x, .95, -.03);
+      f.box(.36, .32, .03, 'black', x, .14, .47);                              // 焚口
+      f.cyl(.18, .18, .03, 'black', x, .46, .47, { rx: PI / 2, seg: 10, sy: .6 });
+      f.box(.26, .06, .02, 'ember', x, .17, .482, { cast: false });
+      D.firewood(f.sub(x + .1, 0, .75), 3);
+    }
+    // 吹火竹、火箸
+    f.cyl(.02, .02, .7, 'bamboo', -w / 2 - .12, 0, .42, { rz: .25, seg: 5 });
+    f.cyl(.008, .008, .5, 'iron', -w / 2 - .2, 0, .5, { rz: .15, seg: 4 });
+    // 荒神棚：灶后墙上的小神棚，供着松枝与火伏的护符
+    f.box(.8, .04, .3, 'hinoki', 0, 2.25, -.35); f.box(.04, .2, .25, 'hinoki', -.3, 2.05, -.35); f.box(.04, .2, .25, 'hinoki', .3, 2.05, -.35);
+    f.box(.3, .25, .18, 'hinoki', 0, 2.29, -.38); f.cone(.22, .1, 'hinoki', 0, 2.54, -.38, { seg: 4, ry: PI / 4, sz: .6 });
+    [-.25, .25].forEach(x => { f.cyl(.03, .04, .1, 'porcelain', x, 2.29, -.3, { seg: 8 }); f.cyl(.006, .006, .25, 'plantDark', x, 2.37, -.3, { seg: 3 }); f.sphere(.05, 'plantDark', x, 2.6, -.3, { seg: 5, seg2: 3 }); });
+    D.ofuda(f.sub(0, 0, -.47), 1.8);
+    const p = f.world(0, .3, .7); kit.lamp(p.x, p.y, p.z, { color: 0xff7a30, intensity: 2.2, range: 4.5, flicker: true });
+  }
+  /* 流し：石的水槽、木的台脚、上方的碗架；大正是竹樋引水，昭和以后是手押泵 */
+  function nagashi(kit, f, era) {
+    f.block(1.8, .72);
+    MMG.searchSpot(f, 'shelf', { y: .9, z: .38, label: '流理台' });
+    [-1, 1].forEach(s => f.box(.1, .72, .62, 'darkTimber', s * .8, 0, 0));
+    f.box(1.72, .06, .62, 'darkTimber', 0, .3, 0);
+    f.box(1.8, .1, .72, 'stoneGrey', 0, .72, 0);
+    [-1, 1].forEach(s => { f.box(1.8, .16, .07, 'stoneGrey', 0, .82, s * .325); f.box(.07, .16, .58, 'stoneGrey', s * .865, .82, 0); });
+    f.box(1.66, .02, .56, '#3c3f42', 0, .82, 0); f.box(.6, .012, .3, 'water', -.3, .83, 0, { cast: false });
+    D.oke(f.sub(.45, .84, .05)); f.cyl(.09, .07, .06, 'porcelain', -.55, .84, .1, { seg: 10 }); f.box(.3, .03, .18, 'hinoki', .05, .84, .15, { ry: .3 }); // 砧板
+    if (era.id === 'taisho') {
+      f.cyl(.05, .05, 1.1, 'bamboo', .7, 1.5, -.35, { rx: PI / 2 - .25, seg: 6 }); // 竹樋
+    } else {
+      f.cyl(.06, .075, .75, 'castIron', .72, .82, -.18, { seg: 10 });
+      f.cyl(.08, .06, .12, 'castIron', .72, 1.57, -.18, { seg: 10 });
+      f.cyl(.022, .022, .3, 'castIron', .72, 1.36, -.06, { rx: PI / 2, seg: 6 });
+      f.box(.05, .05, .55, 'castIron', .72, 1.68, -.02, { rx: -.35 });
+    }
+    f.box(1.6, .03, .28, 'hinoki', 0, 1.62, -.22); [-1, 1].forEach(s => f.box(.03, .2, .26, 'hinoki', s * .75, 1.42, -.22));
+    for (let k = 0; k < 5; k++) f.cyl(.07 - (k % 2) * .015, .05, .05 + (k % 2) * .03, k % 3 ? 'porcelain' : 'blueWhite', -.6 + k * .28, 1.65, -.22, { seg: 10 });
+    f.box(.5, .4, .02, 'bamboo', -.45, 1.15, -.34); // 挂在墙上的笊
+  }
+  /* 水屋箪笥 */
+  function mizuya(f, era) {
+    f.block(1.5, .52);
+    MMG.searchSpot(f, 'cabinet', { y: .9, z: .28, w: 1.5, drawer: true, label: '水屋箪笥' });
+    f.box(1.5, .86, .5, 'keyaki', 0, 0, 0); f.box(1.54, .05, .54, 'darkTimber', 0, .86, 0);
+    f.box(1.46, .96, .42, 'keyaki', 0, .91, -.03); f.box(1.52, .06, .46, 'darkTimber', 0, 1.87, -.03);
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
+      const x = -.36 + c * .72, y = .08 + r * .38;
+      f.box(.66, .32, .015, '#4a2e1c', x, y, .255); f.box(.12, .025, .02, 'iron', x, y + .15, .27);
+    }
+    [-.36, .36].forEach(x => {
+      f.box(.68, .82, .01, era.id === 'taisho' ? 'shoji' : 'glass', x, .98, .185, { cast: false });
+      f.box(.7, .03, .03, 'darkTimber', x, 1.39, .19);
+    });
+    for (let k = 0; k < 6; k++) f.cyl(.06, .045, .05, k % 2 ? 'porcelain' : 'celadon', -.6 + k * .24, 1.0, 0, { seg: 8 });
+    for (let k = 0; k < 4; k++) f.box(.22, .03, .22, k % 2 ? 'blueWhite' : 'porcelain', -.5 + k * .33, 1.42 + (k % 2) * .03, -.02);
+  }
+  function usuKine(f) { // 臼与杵
+    f.block(.62, .62);
+    f.cyl(.31, .28, .56, 'keyaki', 0, 0, 0, { seg: 14 }); f.cyl(.23, .23, .02, '#2a1d14', 0, .55, 0, { seg: 14 });
+    f.cyl(.315, .315, .04, 'iron', 0, .44, 0, { seg: 14 });
+    const k = f.sub(.34, 0, .1, .3);
+    k.cyl(.025, .025, .95, 'lightWood', 0, 0, 0, { rz: .22, seg: 6 }); k.cyl(.09, .09, .34, 'keyaki', -.2, .9, 0, { rz: PI / 2 + .22, seg: 10 });
+  }
+  function tsukemono(f, n) { // 渍物桶：杉木桶 + 竹箍 + 木盖 + 压石
+    for (let k = 0; k < n; k++) {
+      const g = f.sub(k * .58, 0, (k % 2) * .08, k);
+      g.cyl(.25, .23, .55, 'sugi', 0, 0, 0, { seg: 14 });
+      [.08, .3, .5].forEach(y => g.cyl(.255, .255, .035, 'bamboo', 0, y, 0, { seg: 14 }));
+      g.cyl(.21, .21, .03, 'lightWood', 0, .52, 0, { seg: 12 });
+      g.sphere(.15, 'mossStone', .02, .6, 0, { sy: .6, seg: 8, seg2: 5 });
+    }
+    f.block(n * .58, .55, (n - 1) * .29, 0);
+  }
+  function tomi(f) { // 唐箕：手摇风车式的扬谷机
+    f.block(1.4, .55);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.06, .55, .06, 'lightWood', a * .5, 0, b * .2));
+    f.box(1.0, .55, .46, 'lightWood', -.05, .5, 0);
+    f.cyl(.38, .38, .48, 'lightWood', .48, .78, 0, { rx: PI / 2, seg: 14 });
+    f.box(.5, .32, .46, 'lightWood', -.2, 1.05, 0, { rz: .05 }); f.box(.6, .05, .5, 'lightWood', -.2, 1.37, 0);
+    f.box(.42, .06, .4, 'lightWood', -.72, .42, 0, { rz: .45 });
+    f.cyl(.02, .02, .14, 'iron', .48, .78, .3, { rx: PI / 2, seg: 5 }); f.box(.04, .26, .04, 'iron', .48, .78, .36); f.cyl(.025, .025, .12, 'lightWood', .48, 1.02, .42, { rx: PI / 2, seg: 5 });
+    f.box(1.02, .02, .02, 'darkTimber', -.05, .75, .235); f.box(1.02, .02, .02, 'darkTimber', -.05, .5, .235);
+  }
+  function mushiro(f, n) { for (let k = 0; k < n; k++) f.cyl(.13, .13, .95, 'hay', k * .27, .13, 0, { rz: PI / 2, seg: 8 }); }
+  /* 地炉：炉缘、灰、炭火、五德与铁瓶、自在钩与横木（鱼形）、火棚、弁庆（插着烤鱼的草把） */
+  function irori(kit, room, x, z, era, hookTop) {
+    const y = room.y, f = kit.f.sub(x, y, z, 0), S = 1.55;
+    [-1, 1].forEach(s => { f.box(S, .055, .13, 'keyaki', 0, 0, s * (S / 2 - .065)); f.box(.13, .055, S - .26, 'keyaki', s * (S / 2 - .065), 0, 0); });
+    f.box(S - .26, .025, S - .26, 'ash', 0, 0, 0, { cast: false });
+    f.box(S - .3, .01, S - .3, '#2a2420', 0, .025, 0, { cast: false, sy: 1 });
+    for (let k = 0; k < 7; k++) f.box(.1 + (k % 3) * .03, .05, .06, k % 2 ? 'coal' : 'ember', -.18 + (k % 4) * .1, .025, -.15 + Math.floor(k / 4) * .16, { ry: k * .9, cast: false });
+    // 五德与铁瓶
+    f.torus(.17, .015, 'castIron', -.32, .22, .3, { rx: PI / 2, seg: 12 });
+    [0, 1, 2].forEach(k => { const a = k * PI * 2 / 3; f.cyl(.012, .012, .22, 'castIron', -.32 + Math.cos(a) * .17, .02, .3 + Math.sin(a) * .17, { seg: 4 }); });
+    D.tetsubin(f.sub(-.32, .22, .3));
+    // 自在钩：从梁上垂下的竹筒 + 铁钩，横木雕成鲤鱼的样子
+    const ht = (hookTop || 4.4) - y;
+    f.cyl(.035, .035, ht - 1.35, 'bamboo', 0, 1.35, 0, { seg: 8 });
+    f.cyl(.01, .01, .7, 'iron', 0, .72, 0, { seg: 4 }); f.torus(.05, .01, 'iron', 0, .7, 0, { seg: 8 });
+    const fish = f.sub(0, 1.48, 0, .4);
+    fish.sphere(.09, 'keyaki', 0, 0, 0, { sx: 2.6, sy: 1, sz: .45, seg: 10, seg2: 6 }); fish.cone(.09, .14, 'keyaki', -.28, -.07, 0, { rz: PI / 2, sz: .3, seg: 6 });
+    fish.sphere(.018, 'black', .17, .02, .04, { seg: 5, seg2: 3 });
+    f.sphere(.17, 'castIron', 0, .45, 0, { sy: .75, seg: 12, seg2: 6 }); f.cyl(.16, .16, .03, 'keyaki', 0, .55, 0, { seg: 12 }); // 吊着的铁锅
+    f.torus(.12, .008, 'iron', 0, .66, 0, { rx: PI / 2, seg: 10, arc: PI });
+    // 火棚
+    const hy = 2.55;
+    for (let k = -3; k <= 3; k++) f.box(.04, .04, 1.5, 'bamboo', k * .2, hy, 0);
+    [-1, 1].forEach(s => { f.box(1.5, .07, .07, 'darkTimber', 0, hy - .07, s * .72); f.box(.07, .07, 1.5, 'darkTimber', s * .72, hy - .07, 0); });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.cyl(.008, .008, ht - hy + .1, 'rope', a * .7, hy, b * .7, { seg: 3 }));
+    // 弁庆：草把上插着几串烤鱼
+    const bk = f.sub(.95, 0, -.95, 0);
+    bk.cyl(.012, .012, ht - 1.9, 'rope', 0, 1.9, 0, { seg: 3 });
+    bk.cyl(.16, .12, .55, 'hay', 0, 1.35, 0, { seg: 10 });
+    for (let k = 0; k < 5; k++) { const a = k * 1.25; bk.cyl(.006, .006, .45, 'bamboo', Math.cos(a) * .12, 1.3, Math.sin(a) * .12, { rz: Math.cos(a) * .5, rx: -Math.sin(a) * .5, seg: 3 }); bk.sphere(.035, '#5a4a3a', Math.cos(a) * .3, 1.62, Math.sin(a) * .3, { sx: .6, sy: 1.8, sz: .5, seg: 6, seg2: 4 }); }
+    // 座布团：横座（主人）、客座、嬶座、木尻
+    [[0, -1.12, 0, 'velvetRed'], [1.12, 0, -PI / 2, 'clothIndigo'], [-1.12, 0, PI / 2, 'clothIndigo'], [0, 1.12, PI, 'linen']].forEach(([a, b, r, c]) => P.zabuton(f.sub(a, 0, b, r), c));
+    D.teaSet(f.sub(.4, .055, -.62), true);
+    f.box(.04, .02, .3, 'iron', .52, .055, .55); f.box(.04, .02, .3, 'iron', .58, .055, .55, { ry: .1 }); // 火箸
+    MMG.searchSpot(f, 'hibachi', { y: .15, z: S / 2, label: '地炉' });
+    kit.circle(x, z, S / 2 - .05, 'furn', y - .3, y + 1.4);
+    const fire = new THREE.Group();
+    for (let k = 0; k < 4; k++) { const m = new THREE.Mesh(new THREE.ConeGeometry(.05 + k % 2 * .03, .16 + (k % 3) * .06, 6), MMG.mat('fire')); m.position.set(-.12 + k * .08, .1, -.08 + (k % 2) * .12); fire.add(m); }
+    fire.position.set(x, y, z); kit.dyn(fire, 'fx'); kit.fires.push(fire);
+    kit.lamp(x, y + .5, z, { color: 0xff7a30, intensity: 4, range: 8, flicker: true, prio: 2 });
+  }
+  /* 箱阶梯：kit.stairs 之下填满带抽屉的柜体；open = 开放一侧（相对于楼梯方向的法线 n = (-dz, dx)） */
+  function hakoKaidan(kit, room, o) {
+    const st = kit.stairs(room, { a: o.a, b: o.b, y0: o.y0, y1: o.y1, w: o.w, rails: [], wood: 'keyaki', riser: 'keyaki', side: 'darkTimber' });
+    const ax = o.a[0], az = o.a[1], L = Math.hypot(o.b[0] - ax, o.b[1] - az), dx = (o.b[0] - ax) / L, dz = (o.b[1] - az) / L;
+    const f = kit.f.sub(ax, o.y0, az, Math.atan2(dx, dz)); // 局部 +z 沿楼梯，+x = -n
+    const sx = -o.open * (o.w / 2), out = -o.open, W = o.w - .06;
+    for (let k = 0; k < st.n; k += 2) {
+      const k2 = Math.min(st.n, k + 2), z0 = k * st.run, z1 = k2 * st.run, hTop = (k + 1) * st.rise - .05;
+      if (hTop < .1) continue;
+      f.box(W, hTop, z1 - z0, 'keyaki', 0, 0, (z0 + z1) / 2);
+      // 抽屉（正面在开放的一侧）
+      const rows = Math.max(1, Math.round(hTop / .34));
+      for (let r = 0; r < rows; r++) {
+        const y0 = r * hTop / rows, hh = hTop / rows;
+        f.box(.014, hh - .04, z1 - z0 - .05, '#3e2717', sx + out * .045, y0 + .02, (z0 + z1) / 2);
+        f.box(.025, .025, .1, 'iron', sx + out * .065, y0 + hh * .55, (z0 + z1) / 2);
+      }
+    }
+    // 开放一侧逐级加碰撞：站在地上碰不到高处的踏板，站在楼梯上则可以通过
+    for (let k = 0; k < st.n; k++) {
+      const p0 = f.world(sx, 0, k * st.run), p1 = f.world(sx, 0, (k + 1) * st.run), yt = o.y0 + (k + 1) * st.rise;
+      if (yt - o.y0 < .35) continue;
+      kit.seg(p0.x, p0.z, p1.x, p1.z, .05, 'furn', o.y0 - .3, yt - .12);
+    }
+    MMG.searchSpot(f, 'tansu', { x: sx + out * .1, y: .6, z: L * .3, w: .8, drawer: true, label: '箱阶梯的抽屉' });
+    return st;
+  }
+  /* 高栏（二楼回廊临吹拔的一侧）：地覆、平桁、笠木、束 */
+  function railing(kit, a, b, y, mat) {
+    mat = mat || 'darkTimber';
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < .2) return;
+    const A = yy => [a[0], y + yy, a[1]], B = yy => [b[0], y + yy, b[1]];
+    JX.bar(kit, A(.05), B(.05), .12, .1, mat);           // 地覆
+    JX.bar(kit, A(.48), B(.48), .07, .06, mat);          // 平桁
+    JX.bar(kit, A(.88), B(.88), .13, .07, 'keyaki');     // 笠木（手摸得发亮的榉木）
+    const n = Math.max(2, Math.round(L / 1.6));
+    for (let i = 0; i <= n; i++) { const t = i / n; kit.f.box(.1, .88, .1, mat, a[0] + (b[0] - a[0]) * t, y, a[1] + (b[1] - a[1]) * t); }
+    for (let s = .12; s < L - .06; s += .12) { const t = s / L; kit.f.box(.025, .38, .025, mat, a[0] + (b[0] - a[0]) * t, y + .1, a[1] + (b[1] - a[1]) * t); }
+    kit.seg(a[0], a[1], b[0], b[1], .08, 'furn', y - .3, y + 1.8);
+  }
+  /* 结构用的弯曲原木梁（太鼓梁）：a→b 之间向上拱起 arch */
+  function logBeam(kit, a, b, r, arch, mat) {
+    const N = 6; let prev = null;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + Math.sin(t * PI) * arch, a[2] + (b[2] - a[2]) * t];
+      if (prev) JX.rod(kit, prev, p, r * (1 - .12 * Math.abs(t - .5)), mat || '#2b2018', { seg: 8 });
+      prev = p;
+    }
+  }
+
+  /* ---- 本地的房间食谱 ---- */
+  R.vStair = () => { };
+  R.vDaidokoro = (kit, room, ctx) => { // 台所的土间
+    const ok = F.against(kit, room, 4 * .9 + .3, { depth: .95, side: extSide, prefer: 'long', center: true });
+    if (ok) okudo(kit, ok, ctx.rng() < .5 ? 3 : 4);
+    else { const o2 = F.against(kit, room, 2, { depth: .95, rng: ctx.rng }); if (o2) okudo(kit, o2, 2); }
+    const sk = F.against(kit, room, 1.8, { depth: .72, side: s => !s.w.B && s.w.openings.some(o => /win/.test(o.kind)), rng: ctx.rng }) || F.against(kit, room, 1.8, { depth: .72, rng: ctx.rng });
+    if (sk) nagashi(kit, sk, ctx.era);
+    const wj = F.against(kit, room, .7, { depth: .62, rng: ctx.rng }); if (wj) { D.waterJar(wj); D.oke(wj.sub(.5, 0, .1)); }
+    const mz = F.against(kit, room, 1.5, { kind: 'tall', depth: .52, rng: ctx.rng }); if (mz) mizuya(mz, ctx.era);
+    const ts = F.against(kit, room, 1.8, { depth: .55, rng: ctx.rng }); if (ts) tsukemono(ts.sub(-.58, 0, 0), 3);
+    const sh = F.against(kit, room, 1.6, { kind: 'tall', depth: .5, rng: ctx.rng }); if (sh) D.storageShelf(sh);
+    const fw = F.against(kit, room, 1.6, { depth: .5, rng: ctx.rng }); if (fw) { for (let r = 0; r < 4; r++) D.firewood(fw.sub(-.5 + (r % 2) * .55, Math.floor(r / 2) * .24, 0), 8); fw.block(1.4, .5); }
+    const c = F.center(kit, room, (ctx.rng() - .5) * 1.5, (ctx.rng() - .5) * 1.5); usuKine(c);
+    const mi = F.onWall(kit, room, .8, { rng: ctx.rng }); if (mi) { D.mino(mi.sub(-.2, 0, .1)); D.kasa(mi.sub(.25, 0, .12), 1.8); }
+    const rb = F.against(kit, room, .7, { depth: .5, rng: ctx.rng }); if (rb) { rb.block(.7, .5); rb.box(.7, .55, .5, 'keyaki', 0, 0, 0); rb.box(.74, .04, .54, 'darkTimber', 0, .55, 0); MMG.searchSpot(rb, 'cabinet', { y: .5, z: .27, label: '米柜' }); }
+    const cal = F.onWall(kit, room, .4, { rng: ctx.rng }); if (cal) D.calendar(cal, ctx.era);
+    P.chochin(F.center(kit, room), 3.2, { white: true, i: 4.5 });
+  };
+  R.vDomaF = (kit, room, ctx) => { // 玄关土间：农具与客人的鞋
+    const g = F.against(kit, room, 1.6, { depth: .4, rng: ctx.rng }); if (g) { P.getabako(g); D.daruma(g.sub(-.5, 1.1, 0)); D.ikebana(g.sub(.3, 1.1, 0)); }
+    const t = F.against(kit, room, 1.5, { depth: .6, side: extSide, rng: ctx.rng }); if (t) tomi(t);
+    const m = F.against(kit, room, 1.2, { depth: .35, rng: ctx.rng }); if (m) mushiro(m.sub(-.4, 0, 0), 4);
+    const tw = F.against(kit, room, 1.2, { depth: .5, rng: ctx.rng }); if (tw) { D.tawara(tw.sub(-.3, 0, 0)); D.tawara(tw.sub(.3, 0, 0)); D.tawara(tw.sub(0, .4, 0)); tw.block(1.2, .45); }
+    const u = F.against(kit, room, .4, { depth: .3, rng: ctx.rng }); if (u) D.umbrellaStand(u, true);
+    const b = F.against(kit, room, 1.3, { depth: .4, rng: ctx.rng }); if (b) P.bench(b, { w: 1.3, wood: 'keyaki' });
+    const z = F.center(kit, room, 0, .6); D.zori(z.sub(-.3, 0, 0), 3);
+    P.chochin(F.center(kit, room), 3.2, { white: true, i: 4.5 });
+  };
+  R.vIrori = (kit, room, ctx) => { // 地炉间（板间）：地炉本身由建筑师放在固定位置
+    const mz = F.against(kit, room, 1.5, { kind: 'tall', depth: .52, rng: ctx.rng }); if (mz) mizuya(mz, ctx.era);
+    const ts = F.against(kit, room, 1.1, { kind: 'tall', depth: .45, rng: ctx.rng }); if (ts) P.tansu(ts);
+    const cl = F.onWall(kit, room, .5, { rng: ctx.rng }); if (cl) D.wallClock(cl, 2.3);
+    const kd = F.onWall(kit, room, 1.2, { rng: ctx.rng }); if (kd) { P.kamidana(kd.sub(0, 0, .18), 2.45); D.shimenawa(kd.sub(0, 0, .36), 1.1, 2.4); }
+    const hb = F.against(kit, room, .6, { depth: .6, rng: ctx.rng }); if (hb) { P.hibachi(hb); D.tetsubin(hb.sub(0, .38, 0)); }
+    if (ctx.era.id !== 'taisho') { const r = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (r) { P.cabinet(r, { w: .5, h: .6, wood: 'keyaki' }); D.radio(r.sub(0, .6, 0), ctx.era); } }
+  };
+  R.vToritsugi = (kit, room, ctx) => { // 玄关之间：衝立、刀架、挂轴
+    const c = F.center(kit, room, 0, .4);
+    const ts = c.sub(0, 0, 0, 0);
+    ts.box(1.3, .08, .3, 'darkTimber', 0, 0, 0); ts.box(1.2, 1.2, .04, 'darkTimber', 0, .08, 0); ts.box(1.08, 1.08, .045, 'washi', 0, .14, 0); ts.block(1.3, .3);
+    const g = new THREE.PlaneGeometry(.9, .9); g.translate(0, .68, .026); ts.geom(g, MMG.localMat('scroll', MMG.tex('scroll')), 0, 0, 0, { local: true, cast: false });
+    const tk = F.against(kit, room, 1.6, { kind: 'tall', depth: .6, prefer: 'long', center: true }); if (tk) P.tokonoma(tk, { w: 1.6 });
+    const kk = F.against(kit, room, .8, { depth: .35, rng: ctx.rng }); if (kk) { kk.box(.7, .05, .3, 'blackLacquer', 0, 0, 0); [.25, .45].forEach(y => kk.box(.05, y, .05, 'blackLacquer', -.3, 0, 0)); kk.cyl(.02, .02, .8, 'blackLacquer', 0, .3, 0, { rz: PI / 2 }); kk.cyl(.018, .018, .7, 'shuLacquer', 0, .48, 0, { rz: PI / 2 }); }
+    for (let k = 0; k < 2; k++) { const an = F.against(kit, room, .4, { depth: .35, rng: ctx.rng }); if (an) P.andon(an); }
+    F.wallDecor(kit, room, ctx, 1);
+    F.light(kit, room, ctx, { paper: true, i: 5 });
+  };
+  R.vTsugi = (kit, room, ctx) => { ctx.futon = false; R.tatami(kit, room, ctx); };
+  R.vUpper = (kit, room, ctx) => { R.tatami(kit, room, ctx); };
+  R.kuraUp = (kit, room, ctx) => { // 土藏的另一层：长持、葛笼、旧铠甲、装屏风的木箱
+    for (let k = 0; k < 3; k++) { const n = F.against(kit, room, 1.4, { depth: .65, rng: ctx.rng }); if (n) D.nagamochi(n); }
+    for (let k = 0; k < 2; k++) { const t = F.against(kit, room, 1.1, { kind: 'tall', depth: .45, rng: ctx.rng }); if (t) P.tansu(t); }
+    const s = F.against(kit, room, 1.6, { kind: 'tall', depth: .5, rng: ctx.rng }); if (s) D.storageShelf(s);
+    const c = F.center(kit, room);
+    for (let k = 0; k < 3; k++) { c.box(.6, .35, .4, k % 2 ? 'blackLacquer' : 'bamboo', -.6 + k * .1, k * .35, .5, { ry: k * .1 }); }
+    D.jar(c.sub(.7, 0, -.4)); D.jar(c.sub(1.0, 0, -.1), .8); P.trunk && P.trunk(c.sub(-.8, 0, -.7, .3));
+    P.chochin(c, room.h - .1, { white: true, i: 2.5 });
+  };
+  R.kuraLow = (kit, room, ctx) => { // 米藏：堆起的米俵、农具
+    const c = F.center(kit, room);
+    for (let k = 0; k < 9; k++) D.tawara(c.sub(-.7 + (k % 3) * .6, Math.floor(k / 3) * .4, -.4));
+    c.block(1.9, .6, 0, -.4);
+    for (let k = 0; k < 2; k++) { const s = F.against(kit, room, 1.6, { kind: 'tall', depth: .5, rng: ctx.rng }); if (s) D.storageShelf(s); }
+    const n = F.against(kit, room, 1.4, { depth: .65, rng: ctx.rng }); if (n) D.nagamochi(n);
+    P.chochin(F.center(kit, room, .5, .8), room.h - .1, { white: true, i: 2.5 });
+  };
+  R.vLoft = (kit, room, ctx) => { // 井屋的阁楼：堆着干草、旧农具
+    const c = F.center(kit, room);
+    c.box(1.4, .5, 1.0, 'hay', -.3, 0, -.3, { ry: .2 }); c.block(1.4, 1.0, -.3, -.3);
+    D.tawara(c.sub(.7, 0, .5)); D.oke(c.sub(.8, 0, -.6));
+    const m = F.onWall(kit, room, .8, { rng: ctx.rng }); if (m) { D.mino(m); D.kasa(m.sub(.3, 0, .1), 1.5); }
+    P.chochin(c.sub(.4, 0, .3), room.h - .05, { white: true, i: 2 });
+  };
+  R.vHanare1 = (kit, room, ctx) => { ctx.futon = false; R.tatami(kit, room, ctx); };
+  /* 和室的内长押：门楣高度绕房间一圈的横木 */
+  function nageshi(kit, room) {
+    const y = room.y + 1.98;
+    if (room.h < 2.5) return;
+    (kit.walls || []).forEach(w => {
+      if (w.open || (w.A !== room && w.B !== room)) return;
+      const A = w.A, t = (w.B ? (A.t || .16) : (A.te || .26)) / 2 + .018;
+      const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L;
+      let nx = -dz, nz = dx; const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
+      if (!MMG.pip(mx + nx * .3, mz + nz * .3, room.poly)) { nx = -nx; nz = -nz; }
+      const span = JX.wallSpan(w); if (span[0] > y || span[1] < y + .2) return;
+      kit.f.box(L - .02, .1, .035, 'keyaki', mx + nx * t, y, mz + nz * t, { ry: Math.atan2(-dz, dx), cast: false });
+    });
+  }
+  /* 外框矩形 B 减去贴在它一角的楼梯间 S，得到 L 形多边形 */
+  function lshape(B, S) {
+    const pts = [[B.x0, B.z0], [B.x1, B.z0], [B.x1, B.z1], [B.x0, B.z1]];
+    const eq = (a, b) => Math.abs(a - b) < 1e-6, out = [];
+    pts.forEach((c, i) => {
+      const corner = (eq(c[0], S.x0) || eq(c[0], S.x1)) && (eq(c[1], S.z0) || eq(c[1], S.z1));
+      if (!corner) { out.push(c); return; }
+      const p = pts[(i + 3) % 4], n = pts[(i + 1) % 4];
+      const ix = eq(c[0], S.x0) ? S.x1 : S.x0, iz = eq(c[1], S.z0) ? S.z1 : S.z0;
+      out.push(eq(p[1], c[1]) ? [ix, c[1]] : [c[0], iz], [ix, iz], eq(n[1], c[1]) ? [ix, c[1]] : [c[0], iz]);
+    });
+    return out;
+  }
+
   MMG.LOC.village = {
     id: 'village', name: '深山寒村', ja: '山村の旧家', en: 'The Old House in the Village', style: 'jp',
     blurb: '群山环抱的寒村，名门本家的宅邸与土藏。祭礼前夜，吊桥被洪水冲断，古老的传说开始应验。',
@@ -756,119 +1197,227 @@ MMG.LOC = MMG.LOC || {};
     build(kit, plan) {
       const rng = plan.rng;
       const byId = id => plan.special.concat(plan.commons).find(r => r.id === id);
+      const want = r => !!(r && plan.wantsUpper && plan.wantsUpper(r.id));
       const sp = plan.byKind;
       const tricks = plan.tricks || [];
       const flavor = MMG.game && MMG.game.C && MMG.game.C.flavor;
       const needGround = tricks.includes('snowprint') || tricks.includes('movebody');
       const crimeKind = (byId(plan.crimeId) || {}).kind;
-      const rooms = [], conns = [];
-      const HY = .45, HH = 3.15; // 高床与层高（屋檐下沿 3.6）
-      const tat = (o) => Object.assign({ y: HY, h: HH, wall: 'plasterSand', floor: 'tatami', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 2.6, w: 1.2, h: 1.1, sill: 1.35, kind: 'shojiwin' } }, o);
+      const rooms = [], conns = [], unl = [], relinks = [];
+      /* —— 尺度：高床 0.6m；一楼层高 3.3m（墙顶 3.9）；二楼楼板 0.8m（地板 4.7），层高 2.9m（墙顶 7.6）；和室拉门高 1.95m —— */
+      const HY = .6, HH = 3.3, T1 = HY + HH, SLAB2 = .8, Y2 = T1 + SLAB2, H2 = 2.9, T2 = Y2 + H2, DOOR = 1.95;
+      const tat = o => Object.assign({ y: HY, h: HH, wall: 'plasterSand', floor: 'tatami', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 2.9, w: 1.5, h: 1.1, sill: .85, kind: 'shojiwin' } }, o);
+      const up2 = o => tat(Object.assign({ y: Y2, h: H2, level: 1, slab: SLAB2, ext: 'plasterWhite', win: null }, o));
 
-      /* —— 主屋：田字形网格 —— */
+      /* —— 二楼的两间：侦探一行的客房 + 一位客人（剧情要求时为佛间） —— */
       const guests = plan.guests.slice();
-      const nCells = guests.length + 1 + 2; // 客房 + 佛堂 + 大广间(占两格)
+      const bud = sp.butsuma, butsuUp = want(bud);
+      const gD = guests.find(g => g.id === 'gr_D') || null;
+      const upA = butsuUp ? bud : (guests.find(g => g !== gD && g.owner !== 'V') || null);
+      const upB = gD;
+      const upAid = upA ? upA.id : 'nando2', upBid = upB ? upB.id : 'zashiki2';
+      const downGuests = guests.filter(g => g !== upA && g !== upB);
+
+      /* —— 座敷栋：田字形网格 —— */
+      const nCells = downGuests.length + (bud && !butsuUp ? 1 : 0) + 2;
       const C = Math.max(3, Math.ceil(nCells / 2));
-      const cW = nCells > 10 ? 3.6 : rng.pick([3.6, 4.5]), cD = 4.5;
-      const W = C * cW;
-      const zHB = -2 * cD - 1.5;           // 主屋北缘（后廊下的外侧）
-      // 大广间位置：需要室外地面时放在东端
+      const cW = nCells > 10 ? 4.55 : rng.pick([4.55, 5.0]), cD = 5.0;
+      const W = C * cW, ZF = 2.0, zHB = -2 * cD - 1.8;
+      /* —— 母屋：西侧的大土间（玄关土间 + 台所）、地炉间与箱阶梯、玄关之间与次之间，其上是二楼 —— */
+      const DW = rng.pick([7.2, 8.0]), UW = rng.pick([7.2, 8.0]);
+      const Xd = -UW, X0 = -UW - DW, Xm = Xd + UW / 2;
+      const zMid = ZF - 6.5, SW = 1.2, SL = 4.3, zSt = zMid - SL - 1.0;
+
       let k = (needGround && (crimeKind === 'ohiroma' || crimeKind === 'butsuma')) || rng.chance(.35) ? C - 2 : rng.int(C - 1);
-      const cells = { f: [], b: [] }; // 每格的房间
-      const front = [], back = [];
+      const cells = { f: [], b: [] };
       const oh = plan.commons[0], eng = plan.commons[1];
       rooms.push(tat({ id: oh.id, kind: 'ohiroma', name: oh.name, poly: MMG.rect(k * cW, -cD, (k + 2) * cW, 0) }));
       cells.f[k] = cells.f[k + 1] = oh.id;
-      const bud = sp.butsuma;
-      const bCell = needGround && crimeKind === 'butsuma' ? C - 1 : k + (rng.chance(.5) ? 1 : 0);
-      if (bud) { rooms.push(tat({ id: bud.id, kind: 'butsuma', name: bud.name, poly: MMG.rect(bCell * cW, -2 * cD, (bCell + 1) * cW, -cD), win: null })); cells.b[bCell] = bud.id; }
+      if (bud && !butsuUp) {
+        const bCell = needGround && crimeKind === 'butsuma' ? C - 1 : k + (rng.chance(.5) ? 1 : 0);
+        rooms.push(tat({ id: bud.id, kind: 'butsuma', name: bud.name, poly: MMG.rect(bCell * cW, -2 * cD, (bCell + 1) * cW, -cD), win: null }));
+        cells.b[bCell] = bud.id;
+      }
       const free = [];
       for (let i = 0; i < C; i++) { if (!cells.f[i]) free.push(['f', i]); if (!cells.b[i]) free.push(['b', i]); }
       const order = rng.shuffle(free.filter(c => c[0] === 'f')).concat(rng.shuffle(free.filter(c => c[0] === 'b')));
       order.forEach(([row, i], j) => {
-        const g = guests[j];
+        const g = downGuests[j];
         const id = g ? g.id : 'nando' + j;
         const poly = row === 'f' ? MMG.rect(i * cW, -cD, (i + 1) * cW, 0) : MMG.rect(i * cW, -2 * cD, (i + 1) * cW, -cD);
         const r = tat({ id, kind: g ? g.kind || 'tatami' : 'nando', name: g ? g.name : '纳户', poly, guest: !!g });
         if (row === 'b' && i !== C - 1) r.win = null;
+        if (row === 'f' && i !== C - 1) r.win = null;
         rooms.push(r);
         cells[row][i] = id;
       });
-      // 门：前排之间（连贯的座敷）、大广间与佛堂、后排通往后廊下
       const pairs = new Set();
-      const link = (a, b, kind, o) => { const key = [a, b].sort().join('|'); if (a === b || pairs.has(key)) return; pairs.add(key); conns.push(Object.assign({ a, b, kind }, o || {})); };
+      const link = (a, b, kind, o) => { const key = [a, b].sort().join('|'); if (a === b || pairs.has(key)) return; pairs.add(key); conns.push(Object.assign({ a, b, kind, h: DOOR, w: 1.8 }, o || {})); };
       for (let i = 0; i < C - 1; i++) link(cells.f[i], cells.f[i + 1], 'fusuma');
       for (let i = 0; i < C; i++) if (cells.f[i] === oh.id || cells.b[i] === (bud && bud.id)) link(cells.f[i], cells.b[i], 'fusuma');
-      // 缘侧（南）
-      rooms.push({ id: eng.id, kind: 'engawa', name: eng.name, poly: MMG.rect(0, 0, W, 1.8), y: HY, h: HH, wall: 'plasterSand', floor: 'engawa', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 1.8, w: 1.6, h: 2.0, sill: .55, kind: 'window' }, corridor: true });
+      rooms.push({ id: eng.id, kind: 'engawa', name: eng.name, poly: MMG.rect(0, 0, W, ZF), y: HY, h: HH, wall: 'plasterSand', floor: 'engawa', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 1.9, w: 1.7, h: 2.2, sill: .03, kind: 'window' }, corridor: true });
       for (let i = 0; i < C; i++) link(cells.f[i], eng.id, 'shoji');
-      // 后廊下（北）
-      rooms.push({ id: 'rouka', kind: 'corridor', name: '内廊下', poly: MMG.rect(0, zHB, W, -2 * cD), y: HY, h: HH, wall: 'plasterSand', floor: 'engawa', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 2.4, w: 1, h: 1, sill: 1.4, kind: 'shojiwin' }, corridor: true });
-      for (let i = 0; i < C; i++) link(cells.b[i], 'rouka', 'fusuma');
-      // 玄关（土间）与台所
-      rooms.push({ id: 'genkan', kind: 'genkan', name: '玄关', poly: MMG.rect(-4.5, -4, 0, 1.8), y: 0, h: 3.6, wall: 'plasterSand', floor: 'doma', ceil: 'ceilWood', ext: 'plasterSand', win: null });
-      rooms.push({ id: 'kitchen', kind: 'kitchen', name: '台所', poly: MMG.rect(-4.5, zHB, 0, -4), y: 0, h: 3.6, wall: 'plasterDark', floor: 'doma', ceil: 'ceilWood', ext: 'plasterSand', win: { every: 3, w: 1, h: 1, sill: 1.5, kind: 'shojiwin' } });
-      conns.push({ a: 'genkan', b: eng.id, kind: 'open' });
-      conns.push({ a: 'genkan', b: 'kitchen', kind: 'arch' });
-      conns.push({ a: 'kitchen', b: 'rouka', kind: 'shoji' });
+      rooms.push({ id: 'rouka', kind: 'corridor', name: '内廊下', poly: MMG.rect(0, zHB, W, -2 * cD), y: HY, h: HH, wall: 'plasterSand', floor: 'engawa', ceil: 'ceilWood', skirt: 'darkTimber', ext: 'plasterSand', win: { every: 2.6, w: 1.0, h: .9, sill: 1.0, kind: 'shojiwin' }, corridor: true });
+      for (let i = 0; i < C; i++) link(cells.b[i], 'rouka', 'fusuma', { w: 1.2 });
+
+      // 母屋一楼
+      const tall = o => Object.assign({ h: T2 - (o.y || 0), wall: 'plasterSand', ext: 'plasterWhite', ceil: null, tall: true }, o);
+      const domaWin = { every: 2.6, w: 1.3, h: .8, sill: 4.95, kind: 'shojiwin' }; // 高窗（下屋之上的采光）
+      rooms.push(tall({ id: 'genkan', kind: 'vDomaF', name: '土间玄关', poly: MMG.rect(X0, zMid, Xd, ZF), y: 0, floor: 'doma', win: domaWin }));
+      rooms.push(tall({ id: 'kitchen', kind: 'vDaidokoro', name: '台所', poly: MMG.rect(X0, zHB, Xd, zMid), y: 0, floor: 'doma', win: domaWin }));
+      rooms.push(tall({ id: 'irori', kind: 'vIrori', name: '地炉间', poly: [[Xd, zHB], [0, zHB], [0, zSt], [-SW, zSt], [-SW, zMid], [Xd, zMid]], y: HY, floor: 'darkFloor', skirt: 'darkTimber', win: { every: 2.6, w: 1.0, h: .75, sill: 3.95, kind: 'shojiwin' } }));
+      rooms.push(tall({ id: 'kaidan', kind: 'vStair', name: '箱阶梯', poly: MMG.rect(-SW, zSt, 0, zMid), y: HY, floor: 'darkFloor', skirt: 'darkTimber', win: null }));
+      rooms.push(tat({ id: 'genkanMa', kind: 'vToritsugi', name: '玄关之间', poly: MMG.rect(Xd, zMid, Xm, ZF), win: null }));
+      rooms.push(tat({ id: 'tsugi', kind: 'vTsugi', name: '次之间', poly: MMG.rect(Xm, zMid, 0, ZF) }));
+      // 母屋二楼
+      rooms.push(up2({ id: 'rouka2', kind: 'corridor', name: '二楼回廊', poly: MMG.rect(Xd, zMid, 0, zMid + 1.4), floor: 'engawa', corridor: true }));
+      rooms.push(up2({ id: upAid, kind: upA ? (upA.kind || 'tatami') : 'nando', name: upA ? upA.name : '二楼纳户', poly: MMG.rect(Xd, zMid + 1.4, Xm, ZF), guest: !!upA && !butsuUp }));
+      rooms.push(up2({ id: upBid, kind: upB ? (upB.kind || 'tatami') : 'tatami', name: upB ? upB.name : '二楼座敷', poly: MMG.rect(Xm, zMid + 1.4, 0, ZF), guest: !!upB }));
+
+      // 土间的腰窗（下屋之下）
+      [['genkan', [X0, (zMid + ZF) / 2]], ['genkan', [X0 + DW * .78, ZF]], ['kitchen', [X0, (zHB + zMid) / 2]], ['kitchen', [X0 + DW * .3, zHB]]].forEach(([id, p]) => { const c = { a: id, b: '@ext', kind: 'shojiwin', w: 1.4, h: 1.0, near: p }; conns.push(c); unl.push(c); });
+      conns.push({ a: 'genkan', b: 'kitchen', kind: 'open' });
+      conns.push({ a: 'irori', b: 'kitchen', kind: 'open' });
+      conns.push({ a: 'irori', b: 'kaidan', kind: 'open', near: [-SW / 2, zSt] });                           // 楼梯口（北端）
+      const cSide = { a: 'irori', b: 'kaidan', kind: 'open', near: [-SW, (zSt + zMid) / 2] }; conns.push(cSide); unl.push(cSide); // 箱阶梯敞开的侧面（只是视觉）
+      conns.push({ a: 'genkan', b: 'genkanMa', kind: 'shoji', w: 1.8, h: DOOR, near: [Xd, (zMid + ZF) / 2] });
+      conns.push({ a: 'genkanMa', b: 'tsugi', kind: 'fusuma', w: 1.8, h: DOOR });
+      conns.push({ a: 'genkanMa', b: 'irori', kind: 'fusuma', w: 1.2, h: DOOR });
+      conns.push({ a: 'tsugi', b: 'irori', kind: 'fusuma', w: 1.2, h: DOOR });
+      conns.push({ a: 'tsugi', b: cells.f[0], kind: 'fusuma', w: 1.8, h: DOOR });
+      conns.push({ a: 'tsugi', b: eng.id, kind: 'shoji', w: 1.4, h: DOOR });
+      conns.push({ a: 'irori', b: 'rouka', kind: 'sliding', w: 1.2, h: DOOR });
+      conns.push({ a: 'kaidan', b: 'rouka2', kind: 'gap', w: SW - .1, h: H2, near: [-SW / 2, zMid] });
+      // 二楼回廊临吹拔的一侧：墙按楼下的房间分成两段，各开一个通长的口
+      [(Xd + Xm) / 2, (Xm - SW) / 2].forEach(x => { const c = { a: 'irori', b: 'rouka2', kind: 'gap', w: UW, h: H2, near: [x, zMid] }; conns.push(c); unl.push(c); });
+      conns.push({ a: 'rouka2', b: upAid, kind: 'fusuma', w: 1.8, h: DOOR });
+      conns.push({ a: 'rouka2', b: upBid, kind: 'fusuma', w: 1.8, h: DOOR });
+      conns.push({ a: upAid, b: upBid, kind: 'fusuma', w: 1.8, h: DOOR });
+      // 二楼正面的窗：只开在南面（东墙被座敷栋的屋顶挡住）
+      [[upAid, (Xd + Xm) / 2], [upBid, Xm / 2]].forEach(([id, x]) => { const c = { a: id, b: '@ext', kind: 'shojiwin', w: 1.9, h: 1.05, near: [x, ZF] }; conns.push(c); unl.push(c); });
 
       /* —— 院落分区（室外导航用） —— */
       const YW = rng.pick([6, 7, 8]);
-      const wx0 = -4.5 - YW;
+      const wx0 = X0 - YW;
       const mz = -cD / 2;
       const WL = rng.pick([4.5, 5.5, 6.5]);
       const xe = W + WL;
       const wz0 = mz - .9, wz1 = mz + .9;
-      const HW = 5.4, HD = rng.pick([5, 5.4]);
-      const GD = rng.pick([9, 10, 11]);
-      const zS = 1.8 + GD;                 // 南墙
-      const zk = zHB - rng.pick([6, 7]);   // 后院北缘（土藏门口）
-      const KW = rng.pick([5, 5.5]), KD = rng.pick([6, 6.5]);
-      const zN = zk - KD - 3;              // 北墙
-      const ex1 = xe + HW + 3.5;           // 东墙
-      const wx = wx0 - .6;                 // 西墙
+      const han = sp.hanare, twoH = want(han);
+      const HW = twoH ? 6.6 : rng.pick([5.6, 6.2]), HD = rng.pick([5.6, 6.2]);
+      const GD = rng.pick([10, 11, 12]);
+      const zS = ZF + GD;                   // 南墙
+      const zk = zHB - rng.pick([6.5, 7.5]); // 后院北缘（土藏门口）
+      const KW = rng.pick([5.6, 6.2]), KD = rng.pick([7.4, 8.2]);
+      const zN = zk - KD - 3;               // 北墙
+      const ex1 = xe + HW + 3.5;            // 东墙
+      const wx = wx0 - .6;                  // 西墙
       const zone = (id, name, x0, z0, x1, z1, floor) => rooms.push({ id, kind: 'yard', name, outdoor: true, poly: MMG.rect(x0, z0, x1, z1), floor, flat: true, y: 0 });
-      zone('garden', '庭院', wx0, 1.8, ex1, zS, null);
-      zone('yard', '西侧院', wx0, zHB, -4.5, 1.8, 'dirt');
+      zone('garden', '庭院', wx0, ZF, ex1, zS, null);
+      zone('yard', '西侧院', wx0, zHB, X0, ZF, 'dirt');
       zone('byard', '后院', wx0, zk, xe, zHB, 'dirt');
-      zone('eastS', '东侧院', W, wz1, xe, 1.8, 'dirt');
+      zone('eastS', '东侧院', W, wz1, xe, ZF, 'dirt');
       zone('eastN', '东侧院', W, zHB, xe, wz0, 'dirt');
       rooms.push({ id: 'watari', kind: 'watari', name: '渡廊', outdoor: true, flat: true, poly: MMG.rect(W, wz0, xe, wz1), y: HY, floor: 'engawa', skirt: 'darkTimber' });
       [['garden', 'yard'], ['garden', 'eastS'], ['yard', 'byard'], ['eastN', 'byard'], ['watari', 'eastS']].forEach(([a, b]) => conns.push({ a, b, kind: 'open' }));
-      conns.push({ a: 'genkan', b: 'garden', kind: 'sliding', w: 1.6, near: [-2.25, 1.8] });
-      conns.push({ a: eng.id, b: 'garden', kind: 'sliding', w: 1.4, near: [W * .25, 1.8] });
-      conns.push({ a: eng.id, b: 'garden', kind: 'sliding', w: 1.4, near: [W * .8, 1.8] });
-      conns.push({ a: 'kitchen', b: 'yard', kind: 'sliding', w: 1.2 });
-      conns.push({ a: 'rouka', b: 'byard', kind: 'sliding', w: 1.2, near: [W * .5, zHB] });
-      conns.push({ a: cells.f[C - 1], b: 'watari', kind: 'shoji', h: 2.6 });
+      conns.push({ a: 'genkan', b: 'garden', kind: 'sliding', w: 1.9, h: 2.4, near: [(X0 + Xd) / 2, ZF] });     // 大户
+      conns.push({ a: 'genkanMa', b: 'garden', kind: 'sliding', w: 1.9, h: 2.05, near: [(Xd + Xm) / 2, ZF] }); // 式台玄关
+      conns.push({ a: eng.id, b: 'garden', kind: 'sliding', w: 1.6, h: 2.23, near: [W * .3, ZF] });   // 缘侧的硝子户与雨户同高
+      conns.push({ a: eng.id, b: 'garden', kind: 'sliding', w: 1.6, h: 2.23, near: [W * .8, ZF] });
+      conns.push({ a: 'kitchen', b: 'yard', kind: 'sliding', w: 1.2, h: 1.9 });                                 // 勝手口
+      conns.push({ a: 'kitchen', b: 'byard', kind: 'sliding', w: 1.2, h: 1.9, near: [(X0 + Xd) / 2, zHB] });
+      conns.push({ a: 'rouka', b: 'byard', kind: 'sliding', w: 1.2, h: DOOR, near: [W * .5, zHB] });
+      conns.push({ a: cells.f[C - 1], b: 'watari', kind: 'shoji', w: 1.2, h: DOOR });
 
-      /* —— 离屋 —— */
-      const han = sp.hanare;
+      /* —— 两层的小建筑：底层 L 形房间 + 一条楼梯间 + 楼上 L 形房间（楼梯口在楼梯间的短边） ——
+       * o: {x0,z0,x1,z1（外框）, st:{x0,z0,x1,z1}（楼梯间）, a, b（楼梯起止）, y1,h1,y2,h2,slab, low, up, stair（房间属性）, landing:[x,z], openNear, gapNear, rails} */
+      const stack2 = o => {
+        const S = o.st, Lpoly = lshape(o, S);
+        const low = Object.assign({}, o.low, { poly: Lpoly, y: o.y1, h: o.h1 });
+        const up = Object.assign({}, o.up, { poly: Lpoly, y: o.y2, h: o.h2, level: 1, slab: o.slab });
+        const st = Object.assign({ ceil: null, win: null }, o.stair, { poly: MMG.rect(S.x0, S.z0, S.x1, S.z1), y: o.y1, h: o.y2 + o.h2 - o.y1 });
+        rooms.push(low, st, up);
+        const cOpen = { a: low.id, b: st.id, kind: 'open', near: o.openNear }; conns.push(cOpen); relinks.push([cOpen, o.landing[0], o.landing[1]]);
+        conns.push({ a: st.id, b: up.id, kind: 'gap', w: o.gapW, h: o.h2, near: o.gapNear });
+        return { low, up, st };
+      };
+
+      /* —— 离屋：平屋，或（剧情需要时）两层 —— */
+      const hx0 = xe, hx1 = xe + HW, hz0 = mz - HD / 2, hz1 = mz + HD / 2;
+      const HT1 = 3.0, HY2 = HY + HT1 + .4, HH2 = 2.8;
       if (han) {
-        rooms.push(tat({ id: han.id, kind: 'hanare', name: han.name, poly: MMG.rect(xe, mz - HD / 2, xe + HW, mz + HD / 2) }));
-        conns.push({ a: han.id, b: 'watari', kind: 'shoji', h: 2.6 });
+        if (!twoH) rooms.push(tat({ id: han.id, kind: 'hanare', name: han.name, poly: MMG.rect(hx0, hz0, hx1, hz1) }));
+        else {
+          const hSW = 1.15, hL = 3.9, sx0 = hx1 - 1.2 - hL;
+          stack2({
+            x0: hx0, z0: hz0, x1: hx1, z1: hz1, st: { x0: sx0, z0: hz0, x1: hx1, z1: hz0 + hSW },
+            y1: HY, h1: HT1, y2: HY2, h2: HH2, slab: .4,
+            low: tat({ id: 'hanare1', kind: 'vHanare1', name: '离屋一楼', h: HT1 }),
+            up: tat({ id: han.id, kind: 'hanare', name: han.name, ext: 'plasterWhite', win: { every: 2.6, w: 1.4, h: 1.0, sill: .75, kind: 'shojiwin' } }),
+            stair: { id: 'hanareKaidan', kind: 'vStair', name: '离屋的楼梯', wall: 'plasterSand', ext: 'plasterSand', floor: 'darkFloor', skirt: 'darkTimber' },
+            openNear: [(sx0 + hx1) / 2, hz0 + hSW], landing: [hx1 - .6, hz0 + hSW], gapNear: [sx0, hz0 + hSW / 2], gapW: hSW - .1
+          });
+          plan._hanareStair = { a: [hx1 - 1.2, hz0 + hSW / 2], b: [sx0, hz0 + hSW / 2], w: hSW - .06 };
+        }
+        conns.push({ a: twoH ? 'hanare1' : han.id, b: 'watari', kind: 'shoji', w: 1.2, h: DOOR });
       }
-      /* —— 土藏与井边小屋：门朝南开在后院北缘 —— */
+      /* —— 土藏：两层，内部有楼梯；门朝南开在后院北缘 —— */
       const kuraLeft = rng.chance(.5);
       const kx = kuraLeft ? wx0 + 1.5 : xe - KW - 1;
-      const kura = sp.kura;
+      const kura = sp.kura, kuraUpper = want(kura);
+      const KY = .45, KH1 = 2.95, KY2 = KY + KH1 + .35, KH2 = 2.75, KT = KY2 + KH2;
+      const kSW = 1.05, kL = 3.5, kzSt = zk - 1.3 - kL;
       if (kura) {
-        rooms.push({ id: kura.id, kind: 'kura', name: kura.name, poly: MMG.rect(kx, zk - KD, kx + KW, zk), y: .3, h: 3.4, wall: 'plasterWhite', ext: 'plasterWhite', te: .5, t: .3, floor: 'darkFloor', ceil: 'ceilWood', win: { every: 3.2, w: .6, h: .6, sill: 2.4, kind: 'window' } });
-        conns.push({ a: kura.id, b: 'byard', kind: 'kura', w: 1.3 });
+        const kprop = { wall: 'plasterWhite', ext: 'plasterWhite', te: .5, t: .3, floor: 'darkFloor', kuraPart: true };
+        const kr = stack2({
+          x0: kx, z0: zk - KD, x1: kx + KW, z1: zk, st: { x0: kx, z0: kzSt, x1: kx + kSW, z1: zk },
+          y1: KY, h1: KH1, y2: KY2, h2: KH2, slab: .35,
+          low: Object.assign({ id: kuraUpper ? 'kura1' : kura.id, kind: kuraUpper ? 'kuraLow' : 'kura', name: kuraUpper ? '土藏一楼' : kura.name, ceil: 'ceilWood', win: { every: 3.2, w: .6, h: .6, sill: 1.6, kind: 'window' } }, kprop),
+          up: Object.assign({ id: kuraUpper ? kura.id : 'kura2', kind: kuraUpper ? 'kura' : 'kuraUp', name: kuraUpper ? kura.name : '土藏二楼', ceil: null, win: { every: 3.2, w: .7, h: .7, sill: .9, kind: 'window' } }, kprop),
+          stair: Object.assign({ id: 'kuraKaidan', kind: 'vStair', name: '土藏的楼梯' }, kprop),
+          openNear: [kx + kSW, (kzSt + zk) / 2], landing: [kx + kSW, zk - .65], gapNear: [kx + kSW / 2, kzSt], gapW: kSW - .1
+        });
+        conns.push({ a: kr.low.id, b: 'byard', kind: 'kura', w: 1.3, near: [kx + (kSW + KW) / 2, zk] });
       }
-      const wellR = sp.wellhut;
-      const whx = kuraLeft ? xe - 5.2 : wx0 + 1.5;
+      /* —— 井边小屋：平屋，或（剧情需要时）带阁楼 —— */
+      const wellR = sp.wellhut, loft = want(wellR);
+      const WS = 4.2, whx = kuraLeft ? xe - 5.6 : wx0 + 1.5;
+      const LY2 = 2.7 + .3, LH2 = 2.3;
       if (wellR) {
-        rooms.push({ id: wellR.id, kind: 'wellhut', name: wellR.name, poly: MMG.rect(whx, zk - 3.8, whx + 3.8, zk), y: 0, h: 2.7, wall: 'darkTimber', ext: 'darkTimber', floor: 'flagstone', ceil: null, win: { every: 1.9, w: 1.2, h: .9, sill: 1.1, kind: 'shojiwin' } });
-        conns.push({ a: wellR.id, b: 'byard', kind: 'open' });
+        const wprop = { wall: 'darkTimber', ext: 'darkTimber', floor: 'flagstone' };
+        if (!loft) {
+          rooms.push(Object.assign({ id: wellR.id, kind: 'wellhut', name: wellR.name, poly: MMG.rect(whx, zk - WS, whx + WS, zk), y: 0, h: 2.9, ceil: null, win: { every: 2.0, w: 1.2, h: .9, sill: 1.1, kind: 'shojiwin' } }, wprop));
+          conns.push({ a: wellR.id, b: 'byard', kind: 'open' });
+        } else {
+          const sx = whx + WS - .95;
+          stack2({
+            x0: whx, z0: zk - WS, x1: whx + WS, z1: zk, st: { x0: sx, z0: zk - 3.9, x1: whx + WS, z1: zk },
+            y1: 0, h1: 2.7, y2: LY2, h2: LH2, slab: .3,
+            low: Object.assign({ id: 'wellBase', kind: 'wellhut', name: '井屋', ceil: 'ceilWood', win: null }, wprop),
+            up: Object.assign({ id: wellR.id, kind: 'vLoft', name: wellR.name, floor: 'darkFloor', ceil: null, win: { every: 2.0, w: .9, h: .7, sill: .7, kind: 'shojiwin' } }, wprop),
+            stair: Object.assign({ id: 'wellKaidan', kind: 'vStair', name: '井屋的梯子' }, wprop, { floor: 'flagstone' }),
+            openNear: [sx, zk - 2], landing: [sx, zk - .45], gapNear: [sx + .475, zk - 3.9], gapW: .85
+          });
+          conns.push({ a: 'wellBase', b: 'byard', kind: 'open' });
+        }
       }
 
       MMG.buildRooms(kit, rooms, conns, { trim: 'darkTimber', ext: 'plasterSand' });
       plan.rooms = rooms;
+      // 只作视觉的开口（箱阶梯的侧面、二楼回廊的栏杆、二楼的窗）不进入导航图；楼梯口的路点移到楼梯脚下
+      unl.forEach(c => { kit.rooms.forEach(r => { r.links = r.links.filter(l => l.conn !== c); }); kit.portals = kit.portals.filter(l => l.conn !== c); });
+      relinks.forEach(([c, x, z]) => { const l = kit.portals.find(l => l.conn === c); if (l) { l.x = x; l.z = z; } });
+
+      /* —— 楼梯 —— */
+      hakoKaidan(kit, kit.roomById.kaidan, { a: [-SW / 2, zMid - SL], b: [-SW / 2, zMid], y0: HY, y1: Y2, w: SW - .04, open: 1 });
+      railing(kit, [Xd + .12, zMid], [Xm - .12, zMid], Y2); railing(kit, [Xm + .12, zMid], [-SW - .12, zMid], Y2);
+      if (kura) kit.stairs(kit.roomById.kuraKaidan, { a: [kx + kSW / 2, zk - 1.3], b: [kx + kSW / 2, kzSt], y0: KY, y1: KY2, w: kSW - .08, rails: [1], wood: 'darkFloor', riser: 'darkTimber', side: 'darkTimber', rail: 'darkTimber', baluster: 'darkTimber' });
+      if (twoH) { const s = plan._hanareStair; kit.stairs(kit.roomById.hanareKaidan, { a: s.a, b: s.b, y0: HY, y1: HY2, w: s.w, rails: [-1], wood: 'keyaki', riser: 'keyaki', side: 'darkTimber', rail: 'keyaki', baluster: 'darkTimber' }); }
+      if (loft) { const sx = whx + WS - .475; kit.stairs(kit.roomById.wellKaidan, { a: [sx, zk - .9], b: [sx, zk - 3.9], y0: 0, y1: LY2, w: .85, rails: [-1], wood: 'lightWood', riser: 'lightWood', side: 'darkTimber', rail: 'lightWood', baluster: 'lightWood' }); }
 
       /* —— 地形 —— */
       const cxC = (wx + ex1) / 2, czC = (zN + zS) / 2;
-      const gateX = rng.pick([-2.25, W * .3, W * .5]);
+      const gateX = rng.pick([(Xd + Xm) / 2, W * .3, W * .5]);
       const zG = zS + 34; // 吊桥所在的峡谷
       const inC = (x, z) => x > wx - 1.5 && x < ex1 + 1.5 && z > zN - 1.5 && z < zS + 1.5;
       kit.groundFn = (x, z) => {
@@ -880,42 +1429,43 @@ MMG.LOC = MMG.LOC || {};
         const de = x - ex1 - 1.5; if (de > 0) h += de * .22;
         if (Math.abs(x - gateX) > 3) h += Math.max(0, z - zS) * .03 * Math.abs(x - gateX) * .1;
         h -= 9 * Math.exp(-((z - zG) ** 2) / 20) * (Math.abs(x - gateX) < 60 ? 1 : 0);
-        // 地表起伏（并入 groundFn，让屋外的石、桩、田都贴着地形）
         const od = Math.hypot(Math.max(wx - 1.5 - x, 0, x - ex1 - 1.5), Math.max(zN - 1.5 - z, 0, z - zS - 1.5));
         h += Math.sin(x * .45) * Math.cos(z * .37) * .25 * Math.min(1, od / 3);
         return h;
       };
-      MMG.S.terrain(kit, { size: 220, seg: 150, mat: 'grass', cx: cxC, cz: czC + 10, h: (x, z) => inC(x, z) ? -.03 : kit.groundFn(x, z) - .03 });
+      MMG.S.terrain(kit, { size: 240, seg: 150, mat: 'grass', cx: cxC, cz: czC + 10, h: (x, z) => inC(x, z) ? -.03 : kit.groundFn(x, z) - .03 });
       kit.walkable = (x, z) => (x > wx + .3 && x < ex1 - .3 && z > zN + .3 && z < zS - .2) || (Math.abs(x - gateX) < 2.4 && z >= zS - .5 && z < zG - 7);
-      MMG.S.mountains(kit, { rng, n: 18, r: 120, hmax: 55, mat: 'pineNeedle' });
-      // 门外东侧的梯田、西侧的火见橹与小祠（树林避开）
+      kit.noCover = (x, z) => (x > wx - .5 && x < ex1 + .5 && z > zN - .5 && z < zS + .8) || (Math.abs(x - gateX) < 2.2 && z > zS && z < zG);
+      MMG.S.mountains(kit, { rng, n: 18, r: 130, hmax: 60, mat: 'pineNeedle' });
       const TX0 = gateX + 5.4, TX1 = gateX + 27, TZ0 = zS + 3, TZ1 = zS + 24.5;
       const towerX = gateX - 7.5, towerZ = zS + 6.5;
-      MMG.S.forest(kit, { rng, n: 110, r0: 34, r1: 80, cx: cxC, cz: czC, avoid: (x, z) => inC(x, z) || (Math.abs(x - gateX) < 5 && z > zS - 2 && z < zG + 12) || Math.abs(z - zG) < 6 || (x > TX0 - 2 && x < TX1 + 2 && z > TZ0 - 2 && z < TZ1 + 2) || Math.hypot(x - towerX, z - towerZ) < 4 });
+      MMG.S.forest(kit, { rng, n: 120, r0: 38, r1: 85, cx: cxC, cz: czC, avoid: (x, z) => inC(x, z) || (Math.abs(x - gateX) < 5 && z > zS - 2 && z < zG + 12) || Math.abs(z - zG) < 6 || (x > TX0 - 2 && x < TX1 + 2 && z > TZ0 - 2 && z < TZ1 + 2) || Math.hypot(x - towerX, z - towerZ) < 4 });
 
       /* —— 土塀与药医门 —— */
+      const GS = 1.15, GH = 1.86 * GS * .5; // 门的放大系数；门柱中心 = 1.7 * GS
       const fence = (ax, az, bx, bz) => {
         const L = Math.hypot(bx - ax, bz - az); if (L < .3) return;
         dobe(kit, ax, az, bx, bz, rng);
         kit.seg(ax, az, bx, bz, .2);
       };
-      fence(wx, zS, gateX - 1.86, zS); fence(gateX + 1.86, zS, ex1, zS);
+      fence(wx, zS, gateX - 1.86 * GS, zS); fence(gateX + 1.86 * GS, zS, ex1, zS);
       fence(wx - .15, zN, ex1 + .15, zN); fence(wx, zN + .15, wx, zS - .15); fence(ex1, zN + .15, ex1, zS - .15);
-      [[wx, zS], [ex1, zS], [wx, zN], [ex1, zN]].forEach(([x, z]) => kit.f.box(.5, 2.15, .5, 'plasterSand', x, 0, z)); // 转角
-      yakuimon(kit, gateX, zS, rng, plan.era);
+      [[wx, zS], [ex1, zS], [wx, zN], [ex1, zN]].forEach(([x, z]) => { kit.f.box(.55, DOBE_H + .28, .55, 'plasterSand', x, 0, z); kit.f.box(.62, .12, .62, 'kawara', x, DOBE_H + .28, z); });
+      yakuimon(kit, gateX, zS, rng, plan.era, GS);
       const gf = kit.f.sub(gateX, 0, zS, 0);
-      D.shimenawa(gf.sub(0, 0, .2), 3.0, 2.55);
-      P.chochin(gf.sub(-1.2, 0, .5), 2.6, { white: true, i: 3.5 });
-      P.chochin(gf.sub(1.2, 0, .5), 2.6, { white: true, i: 3.5 });
-      D.ofuda(gf.sub(-1.7, 0, .17), 1.6); D.ofuda(gf.sub(1.7, 0, .17), 1.6);
+      D.shimenawa(gf.sub(0, 0, .2 * GS), 3.0 * GS, 2.55 * GS);
+      P.chochin(gf.sub(-1.2 * GS, 0, .5 * GS), 2.6 * GS, { white: true, i: 3.5 });
+      P.chochin(gf.sub(1.2 * GS, 0, .5 * GS), 2.6 * GS, { white: true, i: 3.5 });
+      D.ofuda(gf.sub(-1.7 * GS, 0, .19 * GS), 1.6 * GS); D.ofuda(gf.sub(1.7 * GS, 0, .19 * GS), 1.6 * GS);
+      void GH;
 
       /* —— 门外：参道、地藏、鸟居、石阶、吊桥 —— */
       const road = [];
       for (let z = zS + .5; z < zG - 7; z += 1) road.push([gateX + Math.sin(z * .3) * .4, z]);
       MMG.S.path(kit, road, { r: .55, step: .8 });
       const nJizo = tricks.includes('mitate') || flavor === 'folk' ? 6 : 3;
-      { // 地藏：面向道路排成一列，上有小屋顶，前有供品
-        const jx = gateX + 2.75, jz0 = zS + 3.0, jy = kit.groundFn(jx, jz0 + 1.5);
+      {
+        const jx = gateX + 2.75 * GS + .3, jz0 = zS + 3.0, jy = kit.groundFn(jx, jz0 + 1.5);
         kit.f.box(.75, .12, nJizo * .5 + .5, 'mossStone', jx + .05, jy - .06, jz0 + nJizo * .25);
         for (let j = 0; j < nJizo; j++) jizo(kit.f.sub(jx, jy + .06, jz0 + .5 + j * .5, -PI / 2), true);
         const jf = kit.f.sub(jx, jy, jz0 + nJizo * .25, 0), hl = nJizo * .25 + .35;
@@ -925,7 +1475,7 @@ MMG.LOC = MMG.LOC || {};
         jf.box(.1, .09, hl * 2 + .5, '#3b3e44', -.68, 1.12, 0);
         for (let j = 0; j < nJizo; j++) {
           const pf = jf.sub(-.32, .1, -nJizo * .25 + .5 + j * .5);
-          if (j % 2 === 0) { pf.cyl(.025, .025, .45, 'bamboo', 0, 0, .15, { seg: 4 }); [0, 1, 2, 3].forEach(k => pf.box(.09, .03, .01, k % 2 ? 'redCloth' : '#e8c21c', 0, .45, .15, { rx: k * PI / 4 })); } // 风车
+          if (j % 2 === 0) { pf.cyl(.025, .025, .45, 'bamboo', 0, 0, .15, { seg: 4 }); [0, 1, 2, 3].forEach(k2 => pf.box(.09, .03, .01, k2 % 2 ? 'redCloth' : '#e8c21c', 0, .45, .15, { rx: k2 * PI / 4 })); }
           else { pf.cyl(.03, .03, .2, 'bamboo', 0, 0, 0, { seg: 6 }); pf.sphere(.05, j % 4 === 1 ? 'white' : '#c8b04a', 0, .23, 0, { seg: 6 }); pf.sphere(.04, 'plant', .03, .2, .02, { seg: 5 }); }
         }
         kit.circle(jx, jz0 + nJizo * .25, .45);
@@ -935,7 +1485,6 @@ MMG.LOC = MMG.LOC || {};
       kit.circle(gateX - 1.4, toriiZ, .25); kit.circle(gateX + 1.4, toriiZ, .25);
       for (let s = 0; s < 6; s++) { const z = zS + 18 + s * 1.2; kit.f.box(3, .25, 1.3, 'stoneGrey', gateX, kit.groundFn(gateX, z) - .18, z); }
       if (tricks.includes('mitate') || flavor === 'folk') hokora(kit, kit.f.sub(ex1 - 2, 0, zS - 2, PI));
-      // 吊桥
       const bridge = new THREE.Group();
       const bY = kit.groundFn(gateX, zG - 7) + .1;
       const planks = [];
@@ -944,33 +1493,33 @@ MMG.LOC = MMG.LOC || {};
       [-.8, .8].forEach(x => { const r = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 14.4, 5), MMG.mat('rope')); r.rotation.x = PI / 2; r.position.set(x, .7, 0); bridge.add(r); ropes.push(r); });
       [-7.2, 7.2].forEach(z => [-.9, .9].forEach(x => { const p = new THREE.Mesh(new THREE.CylinderGeometry(.09, .11, 1.6, 6), MMG.mat('bark')); p.position.set(x, .3, z); bridge.add(p); }));
       bridge.position.set(gateX, bY, zG); kit.dyn(bridge, 'fx');
-      // 山崩时的土石堆（平时隐藏）
       const slide = new THREE.Group();
-      for (let j = 0; j < 14; j++) { const m = new THREE.Mesh(new THREE.DodecahedronGeometry(.5 + Math.random() * .9, 0), MMG.mat(j % 3 ? 'rock' : 'dirt')); m.position.set((Math.random() - .5) * 6, Math.random() * .6, (Math.random() - .5) * 3); m.castShadow = true; slide.add(m); }
+      const srng = MMG.rng(plan.seed + '|slide');
+      for (let j = 0; j < 14; j++) { const m = new THREE.Mesh(new THREE.DodecahedronGeometry(.5 + srng() * .9, 0), MMG.mat(j % 3 ? 'rock' : 'dirt')); m.position.set((srng() - .5) * 6, srng() * .6, (srng() - .5) * 3); m.castShadow = true; slide.add(m); }
       [-1, 1].forEach(s => { const t = new THREE.Mesh(new THREE.CylinderGeometry(.12, .2, 5, 6), MMG.mat('bark')); t.rotation.z = PI / 2 + s * .3; t.position.set(s * 1.2, .8, s * .5); slide.add(t); });
-      const sz = zS + 8;
-      slide.position.set(gateX, kit.groundFn(gateX, sz), sz); slide.visible = false; kit.dyn(slide, 'fx');
+      const szl = zS + 8;
+      slide.position.set(gateX, kit.groundFn(gateX, szl), szl); slide.visible = false; kit.dyn(slide, 'fx');
 
       /* —— 门外的村景：火见橹、小祠、道标、梯田与稻架、水渠、电线杆、生垣 —— */
       hinomi(kit, towerX, towerZ, plan.era);
-      { // 路边小祠 + 小鸟居 + 一对石狐
+      {
         const hx = gateX - 4.6, hz = zS + 16.5, hy = kit.groundFn(hx, hz);
         const hf = kit.f.sub(hx, hy - .1, hz, PI / 2);
         hf.box(1.3, .15, 1.3, 'mossStone', 0, 0, 0);
         hokora(kit, hf.sub(0, .15, 0));
         P.torii(hf.sub(0, kit.groundFn(hx + 1.7, hz) - hy + .1, 1.7, 0, .42));
         [-1, 1].forEach(s => { const fx = hf.sub(s * .45, .15, .8); fx.box(.2, .12, .25, 'stoneGrey', 0, 0, 0); fx.sphere(.08, 'stoneGrey', 0, .2, 0, { sy: 1.4, seg: 6 }); fx.cone(.05, .14, 'stoneGrey', 0, .3, .03, { seg: 4 }); fx.box(.07, .05, .01, 'redCloth', 0, .22, .07); });
-        for (let k = 0; k < 3; k++) P.rock(hf.sub(-.9 + k * .9, 0, -.9, k), .25, 'mossStone');
+        for (let k2 = 0; k2 < 3; k2++) P.rock(hf.sub(-.9 + k2 * .9, 0, -.9, k2), .25, 'mossStone');
       }
-      { // 道标石：「右 本村 / 左 峠道」
-        const dx = gateX - 2.7, dz = zS + 9.4, dy = kit.groundFn(dx, dz);
+      {
+        const dx = gateX - 2.9 * GS, dz = zS + 9.4, dy = kit.groundFn(dx, dz);
         const df = kit.f.sub(dx, dy - .1, dz, PI / 2);
         df.box(.5, .12, .5, 'mossStone', 0, 0, 0); df.box(.24, 1.15, .24, 'stoneGrey', 0, .1, 0); df.cone(.19, .14, 'stoneGrey', 0, 1.25, 0, { seg: 4, ry: PI / 4 });
         const tg = new THREE.PlaneGeometry(.2, .95); tg.translate(0, .65, .121);
         df.geom(tg, MMG.localMat('dohyo', stoneTextTex(['右本村', '左峠道']), { roughness: .95 }), 0, 0, 0, { local: true, cast: false });
         kit.circle(dx, dz, .3);
       }
-      { // 梯田：沿坡而下的田块，石砌田埂，收割后的稻茬，两座稻架与一个稻草人
+      {
         const gfn = kit.groundFn;
         const rowsN = Math.floor((TZ1 - TZ0) / 3.6), plots = [];
         for (let r = 0; r < rowsN; r++) {
@@ -985,7 +1534,7 @@ MMG.LOC = MMG.LOC || {};
             kit.f.box(W2 - .1, .1, D2 - .1, '#4b3d2a', cx, hi - .1, cz);
             [[0, -D2 / 2 + .15, W2, .3], [0, D2 / 2 - .15, W2, .3]].forEach(([ox, oz, ww, dd]) => kit.f.box(ww, .12, dd, 'grass', cx + ox, hi - .02, cz + oz));
             [-1, 1].forEach(s => kit.f.box(.3, .12, D2, 'grass', cx + s * (W2 / 2 - .15), hi - .02, cz));
-            for (let zz = za + .55; zz < zb - .4; zz += .4) kit.f.box(W2 - 1, .07, .07, '#a8925a', cx, hi - .01, zz, { cast: false }); // 稻茬列
+            for (let zz = za + .55; zz < zb - .4; zz += .4) kit.f.box(W2 - 1, .07, .07, '#a8925a', cx, hi - .01, zz, { cast: false });
             plots.push({ cx, cz, hi, W2, D2, xa, xb, za, zb });
           }
         }
@@ -995,7 +1544,6 @@ MMG.LOC = MMG.LOC || {};
         const kp = plots[Math.min(plots.length - 1, 1)];
         if (kp) kakashi(kit.f.sub(kp.cx - kp.W2 * .25, kp.hi, kp.cz, -PI / 2 + .3));
         if (plots[0]) { D.tawara(kit.f.sub(plots[0].xa + .8, plots[0].hi, plots[0].za + .9, .3)); D.tawara(kit.f.sub(plots[0].xa + 1.4, plots[0].hi, plots[0].za + 1.0, .1)); }
-        // 水渠：道路东侧，石砌的小沟，沿坡而下，每块田一个木闸
         const cxw = TX0 - .85;
         for (let z = zS + 1.8; z < TZ1; z += .9) {
           const ya = gfn(cxw, z), yb = gfn(cxw, z + .9);
@@ -1005,48 +1553,46 @@ MMG.LOC = MMG.LOC || {};
         }
         plots.filter(p => p.xa === TX0).forEach(p => { const y = gfn(cxw, p.cz) + .1; kit.f.box(.5, .5, .06, 'lightWood', cxw + .1, y - .12, p.cz, { ry: PI / 2 }); kit.f.box(.08, .65, .08, 'darkTimber', cxw + .1, y - .15, p.cz - .3); kit.f.box(.08, .65, .08, 'darkTimber', cxw + .1, y - .15, p.cz + .3); });
       }
-      if (plan.era.light === 'electric') { // 电线杆：沿道路西侧，最后一根把电线拉到主屋的玄关檐下
+      if (plan.era.light === 'electric') { // 电线杆：沿道路西侧，最后一根把电线拉到主屋土间的檐下
         const poles = [[gateX - 3.4, zS + 2.4], [gateX - 3.6, zS + 12.2], [gateX - 3.2, zS + 22]].map(([x, z]) => denchu(kit, x, z, PI / 2));
-        for (let i = 0; i < poles.length - 1; i++) { poles[i].top.forEach((p, k) => wire(kit, p, poles[i + 1].top[k], .35)); poles[i].low.forEach((p, k) => wire(kit, p, poles[i + 1].low[k], .3)); }
+        for (let i = 0; i < poles.length - 1; i++) { poles[i].top.forEach((p, k2) => wire(kit, p, poles[i + 1].top[k2], .35)); poles[i].low.forEach((p, k2) => wire(kit, p, poles[i + 1].low[k2], .3)); }
         const far = poles[poles.length - 1];
-        far.top.forEach((p, k) => wire(kit, p, new THREE.Vector3(p.x - 2 + k * .2, p.y + 1.5, zG + 14), .9));
-        const anchor = new THREE.Vector3(-4.2, 3.25, 1.98);
+        far.top.forEach((p, k2) => wire(kit, p, new THREE.Vector3(p.x - 2 + k2 * .2, p.y + 1.5, zG + 14), .9));
+        const anchor = new THREE.Vector3(X0 + .5, 3.4, ZF + .2);
         kit.f.box(.06, .06, .2, 'iron', anchor.x, anchor.y - .03, anchor.z - .1); kit.f.cyl(.035, .045, .1, 'porcelain', anchor.x, anchor.y - .05, anchor.z, { seg: 8 });
-        wire(kit, poles[0].top[1], anchor, .5); wire(kit, poles[0].top[0], new THREE.Vector3(anchor.x - .25, anchor.y, anchor.z), .55);
+        wire(kit, poles[0].top[1], anchor, .5); wire(kit, poles[0].top[0], new THREE.Vector3(anchor.x + .25, anchor.y, anchor.z), .55);
       }
-      // 门两侧、土塀外的生垣（修剪过的山茶）
       [-1, 1].forEach(s => {
-        const xa = gateX + s * 2.6, xb = Math.max(wx + .5, Math.min(ex1 - .5, gateX + s * 9));
+        const xa = gateX + s * 2.9 * GS, xb = Math.max(wx + .5, Math.min(ex1 - .5, gateX + s * 9.5));
         const L = Math.abs(xb - xa); if (L < 1) return;
         const cx = (xa + xb) / 2, gy = kit.groundFn(cx, zS + 1.0);
         kit.f.box(L, .95, .75, 'plantDark', cx, gy - .05, zS + 1.0);
         for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) kit.f.sphere(.33, 'plantDark', x, gy + .82, zS + 1.0 + (rng() - .5) * .2, { seg: 6, seg2: 4, sy: .6 });
-        for (let k = 0; k < L / 1.5; k++) kit.f.sphere(.05, '#b8263a', Math.min(xa, xb) + rng() * L, gy + .3 + rng() * .6, zS + 1.38, { seg: 5, seg2: 3, cast: false }); // 山茶花
+        for (let k2 = 0; k2 < L / 1.5; k2++) kit.f.sphere(.05, '#b8263a', Math.min(xa, xb) + rng() * L, gy + .3 + rng() * .6, zS + 1.38, { seg: 5, seg2: 3, cast: false });
       });
 
       /* —— 庭院：池、石灯笼、黑松、枯山水、踏石 —— */
-      const pcx = W * (rng.chance(.5) ? .35 : .65), pcz = 1.8 + GD * .55;
+      const pcx = W * (rng.chance(.5) ? .35 : .65), pcz = ZF + GD * .55;
       const prx = rng.pick([2.6, 3.2, 3.8]), prz = rng.pick([1.6, 2]);
       const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 28), MMG.mat('water')); pond.rotation.x = -PI / 2; pond.scale.set(prx, prz, 1); pond.position.set(pcx, .03, pcz); pond.receiveShadow = true; kit.dyn(pond, 'fx');
       for (let a = 0; a < PI * 2; a += .45) P.rock(kit.f.sub(pcx + Math.cos(a) * (prx + .2), 0, pcz + Math.sin(a) * (prz + .2), a), .25 + rng() * .25, 'mossStone');
       for (let j = -1; j <= 1; j++) kit.circle(pcx + j * prx * .55, pcz, prz * .9);
-      // 小石桥
       kit.f.box(.9, .12, prz * 2 + 1, 'stoneGrey', pcx + prx * .3, .02, pcz, { ry: .1 });
       const nL = 2 + rng.int(3);
-      for (let j = 0; j < nL; j++) P.stoneLantern(kit.f.sub(wx0 + 2 + rng() * (ex1 - wx0 - 4), 0, 1.8 + 1.5 + rng() * (GD - 3), rng() * 6));
+      for (let j = 0; j < nL; j++) { const x = 1 + rng() * (ex1 - 3), z = ZF + 3.5 + rng() * (GD - 5); if (Math.abs(x - gateX) < 2.5 || Math.hypot((x - pcx) / prx, (z - pcz) / prz) < 1.3) continue; P.stoneLantern(kit.f.sub(x, 0, z, rng() * 6)); }
       P.stoneLantern(kit.f.sub(pcx - prx - .8, 0, pcz - .3, 0));
-      for (let j = 0; j < 4; j++) { const x = wx0 + 1 + rng() * (ex1 - wx0 - 2), z = 2.6 + rng() * (GD - 2); if (Math.hypot((x - pcx) / prx, (z - pcz) / prz) < 1.4 || Math.abs(x - gateX) < 2) continue; P.jpPine(kit.f.sub(x, 0, z, rng() * 6), { h: 2.6 + rng() * 1.4 }); }
-      for (let j = 0; j < 6; j++) { const x = wx0 + .8 + rng() * (ex1 - wx0 - 1.6); P.bush(kit.f.sub(x, 0, zS - .9, rng() * 6), .7 + rng() * .4); }
+      for (let j = 0; j < 5; j++) { const x = wx0 + 1 + rng() * (ex1 - wx0 - 2), z = ZF + 3.6 + rng() * (GD - 4.2); if (Math.hypot((x - pcx) / prx, (z - pcz) / prz) < 1.4 || Math.abs(x - gateX) < 2.2) continue; P.jpPine(kit.f.sub(x, 0, z, rng() * 6), { h: 2.8 + rng() * 1.6 }); }
+      for (let j = 0; j < 7; j++) { const x = wx0 + .8 + rng() * (ex1 - wx0 - 1.6); if (Math.abs(x - gateX) < 2.6) continue; P.bush(kit.f.sub(x, 0, zS - .9, rng() * 6), .7 + rng() * .4); }
       for (let j = 0; j < 5; j++) P.rock(kit.f.sub(pcx + (rng() - .5) * 8, 0, pcz + prz + 1.2 + rng() * 2, rng() * 6), .3 + rng() * .4, 'mossStone');
-      // 鹿威（竹筒）
       const so = kit.f.sub(pcx + prx + .4, 0, pcz - prz * .4, -.6);
       so.cyl(.05, .05, .7, 'bamboo', -.3, 0, 0); so.cyl(.05, .05, .7, 'bamboo', .3, 0, 0); so.cyl(.06, .06, .9, 'bamboo', 0, .55, 0, { rz: 1.3 }); so.box(.6, .4, .5, 'mossStone', 0, 0, .4);
-      // 缘侧前的耙纹白砂（枯山水）与苔
-      kit.floor(MMG.rect(0, 1.8, W, 4.4), .01, 'gravel', { slab: false });
-      kit.floor(MMG.rect(wx0, 1.8, 0, 3.2), .008, 'doma', { slab: false });
-      for (let j = 0; j < 7; j++) P.rock(kit.f.sub(1 + rng() * (W - 2), 0, 2.6 + rng() * 1.4, rng() * 6), .18 + rng() * .3, 'mossStone');
-      MMG.S.path(kit, [[-2.25, 2.2], [gateX * .5 - 1, 1.8 + GD * .5], [gateX, zS - .6]], { r: .38, step: .85 });
-      MMG.S.path(kit, [[W * .25, 2.3], [W * .25, 3.6]], { r: .35 });
+      kit.floor(MMG.rect(0, ZF, W, ZF + 2.6), .01, 'gravel', { slab: false });
+      kit.floor(MMG.rect(wx0, ZF, 0, ZF + 1.6), .008, 'doma', { slab: false });
+      for (let j = 0; j < 7; j++) P.rock(kit.f.sub(1 + rng() * (W - 2), 0, ZF + .8 + rng() * 1.4, rng() * 6), .18 + rng() * .3, 'mossStone');
+      const porchX = (Xd + Xm) / 2, domaX = (X0 + Xd) / 2;
+      MMG.S.path(kit, [[porchX, ZF + 3.0], [(porchX + gateX) / 2, ZF + GD * .5], [gateX, zS - .6]], { r: .42, step: .9 });
+      MMG.S.path(kit, [[domaX, ZF + 1.8], [domaX + 1.5, ZF + 4], [(porchX + gateX) / 2 - 1, ZF + GD * .5]], { r: .35, step: .85 });
+      MMG.S.path(kit, [[W * .3, ZF + .7], [W * .3, ZF + 2.4]], { r: .35 });
       // 后院与侧院：避开所有门口与已有的障碍
       const doorPts = [];
       (kit.walls || []).forEach(w => { const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L; w.openings.forEach(o => { if (!/win/.test(o.kind)) doorPts.push([w.ax + dx * o.at, w.az + dz * o.at]); }); });
@@ -1058,79 +1604,112 @@ MMG.LOC = MMG.LOC || {};
         return !kit.circles.some(c => Math.hypot(c.x - x, c.z - z) < c.r + r);
       };
       const tryAt = (cands, r) => cands.find(([x, z]) => freeSpot(x, z, r));
-      // 薪小屋（靠西墙的单坡棚）与靠着它的备用车轮
       makigoya(kit, kit.f.sub(wx + .85, 0, zHB + 2.5, PI / 2), 3.2, rng);
-      { const wf = kit.f.sub(wx + 1.0, 0, zHB + 4.35, 0); wf.torus(.42, .04, 'darkTimber', 0, .44, 0, { rx: -.18, seg: 14 }); for (let k = 0; k < 8; k++) wf.box(.03, .4, .03, 'lightWood', 0, .44, -.04, { rz: k * PI / 8, rx: -.18 }); wf.cyl(.07, .07, .12, 'darkTimber', 0, .44, -.1, { rx: PI / 2 - .18 }); }
-      cart(kit.f.sub(wx0 + 2.6, 0, -1.5, .3)); kit.circle(wx0 + 2.6, -1.5, 1);
-      const ko = kit.f.sub(-4.6, 0, zHB + 2.4, -PI / 2); D.mino(ko.sub(-.5, 0, .1)); D.kasa(ko.sub(.3, 0, .1), 1.75); D.oke(ko.sub(.9, 0, .5));
+      { const wf = kit.f.sub(wx + 1.0, 0, zHB + 4.35, 0); wf.torus(.42, .04, 'darkTimber', 0, .44, 0, { rx: -.18, seg: 14 }); for (let k2 = 0; k2 < 8; k2++) wf.box(.03, .4, .03, 'lightWood', 0, .44, -.04, { rz: k2 * PI / 8, rx: -.18 }); wf.cyl(.07, .07, .12, 'darkTimber', 0, .44, -.1, { rx: PI / 2 - .18 }); }
+      { const c0 = tryAt([[wx0 + 2.6, -1.5], [wx0 + 2.6, zMid], [X0 - 2.6, zHB + 3]], 1.1); if (c0) { cart(kit.f.sub(c0[0], 0, c0[1], .3)); kit.circle(c0[0], c0[1], 1); } }
+      const ko = kit.f.sub(X0 - .12, 0, zHB + 2.4, -PI / 2); D.mino(ko.sub(-.5, 0, .1)); D.kasa(ko.sub(.3, 0, .1), 1.75); D.oke(ko.sub(.9, 0, .5));
       if (kura) { const kf = kit.f.sub(kx + KW + .9, 0, zk - 1.5, -PI / 2); D.tawara(kf.sub(0, 0, 0)); D.tawara(kf.sub(.55, 0, 0)); D.tawara(kf.sub(.28, .4, 0)); kit.circle(kx + KW + .9, zk - 1.5, .7); }
-      // 吊瓶井：台所旁的西侧院
-      { const w0 = tryAt([[-7.4, -4.6], [-7.6, -2.6], [wx0 + 1.6, -5.2], [-7.4, zHB + 1.4], [W + WL * .5, zHB + 1.6]], 1.0); if (w0) tsurube(kit, w0[0], w0[1], PI / 2); }
-      // 厕
+      { const w0 = tryAt([[X0 - 2.9, zMid - 1.2], [X0 - 3.1, zHB + 2.2], [wx0 + 1.8, zMid], [X0 - 2.9, zHB + 1.4], [W + WL * .5, zHB + 1.6]], 1.0); if (w0) tsurube(kit, w0[0], w0[1], PI / 2); }
       { const c0 = tryAt([[wx + 1.3, zHB - 2.4], [wx + 1.3, zk + 1.2], [xe - 1.3, zHB - 2.4], [xe - 1.3, zk + 1.2]], .9); if (c0) kawaya(kit, kit.f.sub(c0[0], 0, c0[1], c0[0] < 0 ? PI / 2 : -PI / 2)); }
-      // 柿树
       { const k0 = tryAt([[W + WL * .5, zHB + 2.2], [xe - 2.2, zHB - 2.8], [wx0 + 3, zHB - 2.8], [W * .5, zHB - 3.2]], .9); if (k0) kakiTree(kit, k0[0], k0[1], rng); }
-      // 北墙下、后院的苔
-      for (let k = 0; k < 26; k++) {
+      for (let k2 = 0; k2 < 26; k2++) {
         const x = wx + 1 + rng() * (ex1 - wx - 2), z = zN + .6 + rng() * (zHB - zN - 1);
         const rm = kit.roomAt(x, z); if (rm && !rm.outdoor) continue;
         kit.f.cyl(.4 + rng() * .7, .45 + rng() * .7, .02, rng() < .5 ? '#4d5a32' : '#5d6a3a', x, .003, z, { seg: 9, cast: false, sz: .5 + rng() * .6, ry: rng() * 3 });
       }
-      // 主屋檐下的柿饼、门牌
-      persimmons(kit.f.sub(W * .55, HY, 2.15, 0), 4);
+      persimmons(kit.f.sub(W * .55, HY, ZF + .15, 0), 4);
       const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(.9, .32), new THREE.MeshStandardMaterial({ map: MMG.signTex('本家', { bg: '#c9b48e' }), roughness: .9 }));
-      nameplate.position.set(gateX + 1.7, 1.9, zS + .2); kit.dyn(nameplate, 'fx');
+      nameplate.position.set(gateX + 1.7 * GS, 1.9 * GS, zS + .19 * GS + .02); kit.dyn(nameplate, 'fx');
 
-      /* —— 外观细节：柱、长押、腰板、缘下格子、格子窗、雾除庇、沓脱石、犬走 —— */
+      /* —— 屋顶 —— */
+      const rf = { rng, sp: .28 };
+      // 下屋 + 座敷栋：同一个大屋顶，挖去母屋（两层的母屋从中穿出，四周的下屋与座敷栋的长坡连成一条檐线）
+      const SKO = 1.3, SKY = 3.7, SKSL = .45, skHalf = (ZF - zHB) / 2 + SKO;
+      const Rz = JX.roof(kit, Object.assign({ x0: X0, z0: zHB, x1: W, z1: ZF, y: SKY, rise: SKSL * skHalf, over: SKO, irimoya: .42, noshi: 5, oniS: 1.15, hole: { x0: X0, z0: zHB, x1: 0, z1: ZF }, ridgeClip: { x0: 1.45 }, soffit: 'sugi', chains: true }, rf));
+      { const p = [1.45, Rz.top - .04, Rz.vc]; JX.oni(kit.f.sub(p[0], p[1], p[2], -PI / 2), 1.0, null, { layer: 'roof' }); } // 栋在母屋的檐下收头
+      // 母屋：两层高的入母屋大屋顶，比下屋陡
+      const MO = 1.15, MSL = .62, mHalf = (ZF - zHB) / 2 + MO;
+      const Rm = JX.roof(kit, Object.assign({ x0: X0, z0: zHB, x1: 0, z1: ZF, y: T2 - .15, rise: MSL * mHalf, over: MO, irimoya: .45, noshi: 7, oniS: 1.5, soffit: 'sugi' }, rf));
+      // 烟出し：土间正上方、骑在大栋上的小屋顶
+      {
+        const ex0 = X0 + DW * .5 - 1.2, ex1b = ex0 + 2.4, ey = Rm.top + .7, vz = Rm.vc;
+        [[ex0, -1], [ex0, 1], [ex1b, -1], [ex1b, 1]].forEach(([x, s]) => kit.f.box(.12, ey - Rm.top + .3, .12, 'darkTimber', x, Rm.top - .3, vz + s * .55, { layer: 'roof' }));
+        [-1, 1].forEach(s => { for (let x = ex0 + .15; x < ex1b - .1; x += .14) kit.f.box(.04, .5, .03, 'darkTimber', x, Rm.top + .12, vz + s * .55, { layer: 'roof', ry: .5 }); });
+        kit.f.box(2.5, .1, 1.25, 'darkTimber', (ex0 + ex1b) / 2, Rm.top + .05, vz, { layer: 'roof' });
+        JX.roof(kit, Object.assign({ x0: ex0, z0: vz - .55, x1: ex1b, z1: vz + .55, y: ey, rise: .55, over: .35, gable: true, gableMat: 'darkTimber', noshi: 2, oniS: .5, rafters: false, gegyo: false }, rf));
+      }
+      JX.roof(kit, Object.assign({ x0: W, z0: wz0, x1: xe, z1: wz1, y: HY + 2.3, rise: .5, over: .35, gable: true, gableMat: 'darkTimber', noshi: 1, oniS: .35, rafters: false, gegyo: false }, rf));
+      if (han) {
+        const hHalf = Math.min(HW, HD) / 2 + 1.0;
+        if (!twoH) JX.roof(kit, Object.assign({ x0: hx0, z0: hz0, x1: hx1, z1: hz1, y: T1 - .1, rise: .55 * hHalf, over: 1.0, irimoya: .45, noshi: 3, oniS: .85 }, rf));
+        else {
+          JX.roof(kit, Object.assign({ x0: hx0, z0: hz0, x1: hx1, z1: hz1, y: HY + HT1 - .15, rise: .45 * hHalf, over: 1.0, irimoya: .45, noshi: 3, hole: { x0: hx0, z0: hz0, x1: hx1, z1: hz1 }, soffit: 'sugi' }, rf));
+          JX.roof(kit, Object.assign({ x0: hx0, z0: hz0, x1: hx1, z1: hz1, y: HY2 + HH2 - .1, rise: .55 * hHalf, over: 1.0, irimoya: .45, noshi: 4, oniS: .9, soffit: 'sugi' }, rf));
+        }
+      }
+      if (kura) {
+        JX.roof(kit, Object.assign({ x0: kx, z0: zk - KD, x1: kx + KW, z1: zk, y: KT + .05, rise: 2.4, over: .5, gable: true, gableMat: 'plasterWhite', noshi: 6, oniS: 1.15, rafters: false, gegyo: false, soffit: 'sugi' }, rf));
+        const kind = rng.pick(['igeta', 'uroko', 'tomoe', 'ichi']);
+        const cm = MMG.localMat('crest' + kind, crestTex(kind), { roughness: .85 });
+        [[zk + .07, 0], [zk - KD - .07, PI]].forEach(([z, ry]) => kit.f.geom(new THREE.CircleGeometry(.5, 28), cm, kx + KW / 2, KT + 1.0, z, { ry, local: true, cast: false, layer: 'roof' }));
+        // 二楼的小屋组：梁 + 束 + 栋木
+        for (let z = zk - KD + 1.2; z < zk - .6; z += 2.2) {
+          JX.bar(kit, [kx + .2, KT - .1, z], [kx + KW - .2, KT - .1, z], .22, .26, 'darkTimber');
+          kit.f.box(.14, 2.4 - .35, .14, 'darkTimber', kx + KW / 2, KT + .03, z);
+        }
+        JX.bar(kit, [kx + KW / 2, KT + 2.05, zk - KD + .1], [kx + KW / 2, KT + 2.05, zk - .1], .2, .24, 'darkTimber');
+      }
+      if (wellR) {
+        const wy = loft ? LY2 + LH2 : 2.9;
+        JX.roof(kit, Object.assign({ x0: whx, z0: zk - WS, x1: whx + WS, z1: zk, y: wy, rise: 1.3, over: .55, gable: true, gableMat: 'darkTimber', noshi: 2, oniS: .55, gegyo: false }, rf));
+        if (loft) JX.roof(kit, Object.assign({ x0: whx, z0: zk - WS, x1: whx + WS, z1: zk, y: 2.55, rise: .4 * (WS / 2 + .7), over: .7, irimoya: .4, hole: { x0: whx, z0: zk - WS, x1: whx + WS, z1: zk }, noshi: 1 }, rf));
+      }
+      /* —— 外观细节：柱、胴差、长押、腰板、缘下格子、格子窗、雾除庇、沓脱石、虫笼窗、犬走、海鼠壁 —— */
       const houseIds = new Set(rooms.filter(r => !r.outdoor).map(r => r.id));
       const isWin = o => /win|glass/.test(o.kind) && o.kind !== 'glassdoor';
       const minus = (ivs, cuts) => { let r = ivs; cuts.forEach(([c0, c1]) => { const n = []; r.forEach(([a, b]) => { if (c1 <= a || c0 >= b) n.push([a, b]); else { if (c0 > a) n.push([a, c0]); if (c1 < b) n.push([c1, b]); } }); r = n; }); return r.filter(([a, b]) => b - a > .12); };
-      (kit.walls || []).forEach(w => {
-        if (w.B || w.open || !houseIds.has(w.A.id)) return;
+      const exterior = (kit.walls || []).filter(w => !w.B && !w.open && houseIds.has(w.A.id));
+      exterior.forEach(w => {
         const A = w.A, L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L;
         let nx = -dz, nz = dx, flip = 1;
         if (MMG.pip((w.ax + w.bx) / 2 + nx * .3, (w.az + w.bz) / 2 + nz * .3, A.poly)) { nx = -nx; nz = -nz; flip = -1; }
-        const te = A.te || .26, off = te / 2 + .05, top = A.y + A.h, fz = te / 2;
-        const isKura = A.kind === 'kura';
+        const te = A.te || .26, off = te / 2 + .05, fz = te / 2;
+        const [y0w, topw] = JX.wallSpan(w), ground = y0w < .3 && !w.leftover;
         const wf = kit.f.sub((w.ax + w.bx) / 2, 0, (w.az + w.bz) / 2, Math.atan2(-dz, dx) + (flip < 0 ? PI : 0));
         const lx = at => (at - L / 2) * flip;
-        // 柱
-        const n = Math.max(1, Math.round(L / 1.8)), postAt = [];
-        for (let i = 0; i <= n; i++) {
-          const at = i * L / n;
-          if (!isKura && w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + .1)) continue;
-          if (isKura && i > 0 && i < n) continue;
-          wf.box(.15, top, .15, isKura ? 'plasterWhite' : 'darkTimber', lx(at), 0, off);
-          postAt.push(at);
-        }
-        if (isKura) {
-          const dcut = w.openings.filter(o => o.kind === 'kura').map(o => [o.at - o.w / 2 - .45, o.at + o.w / 2 + .45]);
-          minus([[-.15, L + .15]], dcut).forEach(([s0, s1]) => {
-            const m = lx((s0 + s1) / 2), ww = s1 - s0, e0 = s0 < 0 ? .1 : 0, e1 = s1 > L ? .1 : 0;
-            wf.box(ww, 1.1, .08, namako(), m, 0, off);                                     // 海鼠壁
-            wf.box(ww + e0 + e1, .06, .28, 'kawara', m + (e1 - e0) / 2 * flip, 1.1, off + .08, { rx: .28 }); // 水切瓦
-            wf.box(ww + e0 + e1, .08, .08, '#3b3e44', m + (e1 - e0) / 2 * flip, 1.05, off + .2);
-          });
-          wf.box(L + .4, .4, .16, 'plasterWhite', 0, top - .45, off + .02);   // 钵卷
-          wf.box(L + .5, .14, .24, 'plasterWhite', 0, top - .12, off + .05);
+        const outPt = (at, d, y) => wf.world(lx(at), y, fz + d);
+        if (A.kuraPart) {
+          [0, L].forEach(at => wf.box(.22, topw - y0w, .22, 'plasterWhite', lx(at), y0w, off));
+          if (ground) {
+            const dcut = w.openings.filter(o => o.kind === 'kura').map(o => [o.at - o.w / 2 - .45, o.at + o.w / 2 + .45]);
+            minus([[-.15, L + .15]], dcut).forEach(([s0, s1]) => {
+              const m = lx((s0 + s1) / 2), ww = s1 - s0, e0 = s0 < 0 ? .1 : 0, e1 = s1 > L ? .1 : 0;
+              wf.box(ww, 1.25, .08, namako(), m, 0, off);
+              wf.box(ww + e0 + e1, .06, .28, 'kawara', m + (e1 - e0) / 2 * flip, 1.25, off + .08, { rx: .28 });
+              wf.box(ww + e0 + e1, .08, .08, '#3b3e44', m + (e1 - e0) / 2 * flip, 1.2, off + .2);
+            });
+          }
+          if (topw > KT - .2) { wf.box(L + .4, .4, .16, 'plasterWhite', 0, topw - .45, off + .02); wf.box(L + .5, .14, .24, 'plasterWhite', 0, topw - .12, off + .05); } // 钵卷
+          else if (topw < KY2) { wf.box(L + .44, .22, .14, 'plasterWhite', 0, topw - .02, off + .02); wf.box(L + .5, .06, .2, 'plasterWhite', 0, topw + .2, off + .03); } // 一、二楼之间的腰带
           w.openings.forEach(o => {
-            const x = lx(o.at);
+            const x = lx(o.at), base = o.base != null ? o.base : 0, hh = o.hh || 2.2;
             if (o.kind === 'kura') { // 戸前：三段的厚框、两扇敞开的土扉、门庇、石阶
+              const H = base + hh;
               [-1, 1].forEach(s => {
-                [.32, .22, .12].forEach((d, k) => wf.box(.14, 2.42 + k * .1, d, 'plasterWhite', x + s * (o.w / 2 + .07 + k * .14), 0, fz + d / 2));
+                [.32, .22, .12].forEach((d, k2) => wf.box(.14, H + .2 + k2 * .1, d, 'plasterWhite', x + s * (o.w / 2 + .07 + k2 * .14), 0, fz + d / 2));
                 const lxx = x + s * (o.w / 2 + .5 + .38);
-                wf.box(.76, 2.3, .22, 'plasterWhite', lxx, .02, fz + .11); wf.box(.62, 2.12, .08, 'plasterWhite', lxx, .11, fz + .26);
-                wf.box(.5, 1.9, .03, '#e2ddd0', lxx, .22, fz + .31);
-                wf.torus(.06, .012, 'iron', lxx - s * .22, 1.2, fz + .33, { seg: 10 });
+                wf.box(.76, H + .08, .22, 'plasterWhite', lxx, .02, fz + .11); wf.box(.62, H - .1, .08, 'plasterWhite', lxx, .11, fz + .26);
+                wf.box(.5, H - .3, .03, '#e2ddd0', lxx, .22, fz + .31);
+                wf.torus(.06, .012, 'iron', lxx - s * .22, H * .5, fz + .33, { seg: 10 });
                 const q = wf.world(lxx + s * .38, 0, fz + .2), r0 = wf.world(lxx - s * .38, 0, fz + .2);
                 kit.seg(q.x, q.z, r0.x, r0.z, .2);
               });
-              wf.box(o.w + .7, .22, .32, 'plasterWhite', x, 2.2, fz + .16); wf.box(o.w + 1.0, .2, .2, 'plasterWhite', x, 2.42, fz + .1);
-              JX.hisashi(wf.sub(x, 0, fz + .3), o.w + 2.2, .85, 3.0);
-              wf.box(1.9, .18, .55, 'stoneGrey', x, 0, fz + .42); wf.box(1.4, .1, .42, 'mossStone', x, 0, fz + 1.0);
+              wf.box(o.w + .7, .22, .32, 'plasterWhite', x, H, fz + .16); wf.box(o.w + 1.0, .2, .2, 'plasterWhite', x, H + .22, fz + .1);
+              JX.hisashi(wf.sub(x, 0, fz + .3), o.w + 2.4, .95, H + .75);
+              wf.box(1.9, base - .12, .55, 'stoneGrey', x, 0, fz + .42); wf.box(1.4, .12, .42, 'mossStone', x, 0, fz + 1.0);
             } else if (isWin(o)) { // 小窗：铁格、两扇敞开的土扉
-              const oh = o.h || .6, sill = o.sill != null ? o.sill : 2.4;
-              for (let k = -1; k <= 1; k++) wf.box(.03, oh - .04, .03, 'iron', x + k * o.w / 4, sill + .02, fz - .08);
+              const oh = o.hh || .6, sill = base + (o.sill != null ? o.sill : .9);
+              for (let k2 = -1; k2 <= 1; k2++) wf.box(.03, oh - .04, .03, 'iron', x + k2 * o.w / 4, sill + .02, fz - .08);
               wf.box(o.w + .5, .1, .16, 'plasterWhite', x, sill - .12, fz + .08); wf.box(o.w + .5, .14, .16, 'plasterWhite', x, sill + oh, fz + .08);
               [-1, 1].forEach(s => {
                 wf.box(.14, oh + .2, .16, 'plasterWhite', x + s * (o.w / 2 + .18), sill - .05, fz + .08);
@@ -1141,113 +1720,250 @@ MMG.LOC = MMG.LOC || {};
           });
           return;
         }
-        if (A.kind !== 'engawa' && A.kind !== 'genkan' && A.kind !== 'wellhut') wf.box(L, .12, .06, 'darkTimber', 0, top - .55, off); // 长押
+        // 柱（避开门窗）
+        const n = Math.max(1, Math.round(L / 1.82)), postAt = [];
+        for (let i = 0; i <= n; i++) {
+          const at = i * L / n;
+          if (w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + .1)) continue;
+          wf.box(.15, topw - y0w, .15, 'darkTimber', lx(at), y0w, off);
+          postAt.push(at);
+        }
+        const plain = /engawa|wellhut|vLoft|vStair/.test(A.kind) || A.wall === 'darkTimber';
+        // 胴差：下屋屋顶与二楼墙面交接处的横材；高墙再加一道贯
+        if (y0w < 4.3 && topw > 5) wf.box(L + .02, .26, .2, 'darkTimber', 0, 4.3, off - .02);
+        if (topw > 6.6 && y0w < 6) wf.box(L + .02, .12, .1, 'darkTimber', 0, 6.25, off);
+        if (A.level > 0 && y0w > 3 && topw - y0w < 4.5 && y0w < 4.3) wf.box(L + .02, .14, .1, 'darkTimber', 0, A.y + .02, off); // 二楼地板线
+        if (!plain && ground && topw < 4.5 && A.y > .2) wf.box(L, .12, .06, 'darkTimber', 0, A.y + DOOR + .05, off); // 长押
         // 缘下：暗处 + 竖格子 + 地覆 + 束石
-        if (A.y > .2) {
+        if (ground && A.y > .2) {
           wf.box(L, A.y - .12, .02, '#191410', 0, .02, fz + .01);
           for (let s = .1; s < L - .05; s += .13) wf.box(.035, A.y - .2, .03, 'darkTimber', lx(s), .06, fz + .04);
           wf.box(L + .02, .14, .09, 'darkTimber', 0, A.y - .12, fz + .045);
           wf.box(L + .06, .07, .1, 'stoneGrey', 0, 0, fz + .05);
           postAt.forEach(at => wf.box(.3, .12, .3, 'stoneGrey', lx(at), 0, off));
         }
-        // 腰板（烧杉的竖板 + 押缘 + 水切）
-        if (A.kind !== 'engawa' && A.kind !== 'genkan' && A.kind !== 'wellhut') {
-          const y0 = A.y + .04;
-          const cuts = w.openings.filter(o => (isWin(o) ? (o.sill || 0) : 0) < y0 + .8).map(o => [o.at - o.w / 2 - .05, o.at + o.w / 2 + .05]);
+        // 腰板（烧杉的竖板 + 押缘 + 水切）；土间是更高的下见板
+        if (ground && !plain) {
+          const doma = A.y < .2, y0 = A.y + .04, kh = doma ? 1.2 : .9;
+          const cuts = w.openings.filter(o => (isWin(o) ? (o.base || 0) + (o.sill || 0) : 0) < y0 + kh - .05).map(o => [o.at - o.w / 2 - .05, o.at + o.w / 2 + .05]);
           minus([[0, L]], cuts).forEach(([s0, s1]) => {
             const m = lx((s0 + s1) / 2);
-            wf.box(s1 - s0, .9, .025, 'darkTimber', m, y0, fz + .013);
-            for (let s = s0 + .225; s < s1 - .05; s += .45) wf.box(.035, .9, .025, '#17110c', lx(s), y0, fz + .03);
-            wf.box(s1 - s0 + .02, .035, .07, 'darkTimber', m, y0 + .9, fz + .035);
+            wf.box(s1 - s0, kh, .025, 'darkTimber', m, y0, fz + .013);
+            if (doma) for (let y = y0 + .15; y < y0 + kh; y += .15) wf.box(s1 - s0, .02, .02, '#17110c', m, y, fz + .03);
+            else for (let s = s0 + .225; s < s1 - .05; s += .45) wf.box(.035, kh, .025, '#17110c', lx(s), y0, fz + .03);
+            wf.box(s1 - s0 + .02, .035, .07, 'darkTimber', m, y0 + kh, fz + .035);
           });
         }
         // 门窗外侧
         w.openings.forEach(o => {
           const x = lx(o.at), c = o.conn, other = c && kit.roomById[c.a === A.id ? c.b : c.a];
+          const base = o.base != null ? o.base : A.y;
+          const roofed = y => { const p = outPt(o.at, .45, y); return JX.covered(kit, p.x, p.y, p.z); };
           if (o.kind === 'shojiwin') {
-            const oh = o.h || 1.4, sill = o.sill != null ? o.sill : .9;
-            if (A.kind === 'kitchen') JX.koshi(wf.sub(x, 0, fz), o.w + .06, oh, sill, .34);
-            else if (A.kind === 'corridor') JX.koshi(wf.sub(x, 0, fz), o.w + .04, oh, sill, 0);
-            else JX.hisashi(wf.sub(x, 0, fz), o.w + .5, .55, sill + oh + .32);
+            const oh = o.hh || 1.1, sill = base + (o.sill != null ? o.sill : .9);
+            if (/vDaidokoro|vDomaF/.test(A.kind)) JX.koshi(wf.sub(x, 0, fz), o.w + .06, oh, sill, 0);
+            else if (A.kind === 'corridor' || A.level > 0 || A.tall) JX.koshi(wf.sub(x, 0, fz), o.w + .04, oh, sill, 0);
+            else if (!roofed(sill + oh + .45)) JX.hisashi(wf.sub(x, 0, fz), o.w + .5, .55, sill + oh + .32);
           } else if (!isWin(o) && other && other.outdoor && other.id !== 'watari') {
-            if (A.kind !== 'engawa') JX.hisashi(wf.sub(x, 0, fz), o.w + (A.kind === 'genkan' ? 1.4 : .7), A.kind === 'genkan' ? 1.0 : .75, (o.h || 2.2) + (A.kind === 'genkan' ? .55 : .35));
-            if (A.y > .2) { wf.box(1.15, A.y - .16, .55, 'stoneGrey', x, 0, fz + .42); wf.box(.7, .1, .45, 'mossStone', x + .1, 0, fz + 1.05); } // 沓脱石
+            if (A.id === 'genkanMa') return; // 式台玄关单独搭建
+            const hy = base + (o.hh || 2.2) + .35;
+            if (A.kind !== 'engawa' && !roofed(hy + .2)) JX.hisashi(wf.sub(x, 0, fz), o.w + .7, .75, hy);
+            if (A.y > .2 && A.level === 0) { wf.box(1.15, A.y - .16, .55, 'stoneGrey', x, 0, fz + .42); wf.box(.7, .1, .45, 'mossStone', x + .1, 0, fz + 1.05); } // 沓脱石
+            if (A.id === 'genkan') { // 大户：门槛石、上方的大庇格子与家号的暖帘
+              wf.box(o.w + .5, .1, .5, 'stoneGrey', x, 0, fz + .3);
+              const nm = MMG.localMat('norenHonke', MMG.tex('noren', { char: '本', color: '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
+              const g = new THREE.PlaneGeometry(o.w + .2, .7); g.translate(0, base + (o.hh || 2.4) - .35, 0);
+              wf.geom(g, nm, x, 0, fz + .1, { local: true, cast: false });
+              wf.box(o.w + .4, .06, .06, 'bamboo', x, base + (o.hh || 2.4) + .02, fz + .1);
+            }
           }
         });
-        // 玄关上方的虫笼窗（涂笼的竖棂）
-        if (A.kind === 'genkan' && w.out && w.out.id === 'garden') {
-          const d = w.openings.find(o => !isWin(o)), x = d ? lx(d.at) : 0, mw = Math.min(2.0, L - .8);
-          wf.box(mw, .4, .02, '#1a1410', x, 3.03, fz + .01);
-          for (let b = -mw / 2 + .07; b < mw / 2; b += .14) wf.box(.07, .4, .08, 'plasterSand', x + b, 3.03, fz + .05);
-          wf.box(mw + .16, .06, .1, 'plasterSand', x, 2.97, fz + .05); wf.box(mw + .16, .06, .1, 'plasterSand', x, 3.43, fz + .05);
+        // 土间高墙上的虫笼窗（涂笼的竖棂）
+        if ((A.id === 'genkan' || A.id === 'kitchen') && topw > 6 && L > 3) {
+          [L * .3, L * .7].forEach(at => {
+            if (w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + 1.1)) return;
+            const x = lx(at), mw = Math.min(1.6, L * .3);
+            wf.box(mw, .55, .02, '#1a1410', x, 5.35, fz + .01);
+            for (let b = -mw / 2 + .07; b < mw / 2; b += .14) wf.box(.07, .55, .08, 'plasterWhite', x + b, 5.35, fz + .05);
+            wf.box(mw + .16, .06, .1, 'plasterWhite', x, 5.29, fz + .05); wf.box(mw + .16, .06, .1, 'plasterWhite', x, 5.9, fz + .05);
+          });
         }
         // 犬走（面向庭院的一侧已有白砂，不重复）
-        if (!(w.out && w.out.id === 'garden')) {
+        if (ground && !(w.out && w.out.id === 'garden')) {
           const ok = [.1, .5, .9].every(t => { const p = wf.world(lx(t * L), 0, fz + .35); const r = kit.roomAt(p.x, p.z); return !r || r.outdoor; });
           if (ok) { wf.box(L + .5, .03, .5, 'gravel', 0, 0, fz + .3, { cast: false }); wf.box(L + .6, .08, .08, 'stoneGrey', 0, 0, fz + .58); }
         }
       });
       // 缘侧外的雨户：敷居、鸭居与东端的户袋
       {
-        const zf = 1.8 + .13;
-        kit.f.box(W + 1.1, .07, .12, 'darkTimber', (W + 1.1) / 2 - .05, .48, zf + .07);
-        kit.f.box(W + 1.1, .1, .12, 'darkTimber', (W + 1.1) / 2 - .05, 2.62, zf + .07);
+        const zf = ZF + .13;
+        kit.f.box(W + 1.1, .07, .12, 'darkTimber', (W + 1.1) / 2 - .05, HY - .12, zf + .07);
+        const EH = 2.25; // 缘侧开口的高度
+        kit.f.box(W + 1.1, .1, .12, 'darkTimber', (W + 1.1) / 2 - .05, HY + EH + .02, zf + .07);
         const tb = kit.f.sub(W + .58, 0, zf + .2, 0);
-        tb.box(.95, 2.3, .3, 'darkTimber', 0, .42, 0);
-        for (let k = 0; k < 6; k++) tb.box(.02, 2.2, .02, '#17110c', -.4 + k * .16, .47, .155);
-        tb.box(1.02, .1, .36, 'darkTimber', 0, 2.72, 0);
-        [-.4, .4].forEach(x => tb.box(.08, .42, .08, 'darkTimber', x, 0, .1));
+        tb.box(.95, EH + .3, .3, 'darkTimber', 0, HY - .18, 0);
+        for (let k2 = 0; k2 < 6; k2++) tb.box(.02, EH + .2, .02, '#17110c', -.4 + k2 * .16, HY - .13, .155);
+        tb.box(1.02, .1, .36, 'darkTimber', 0, HY + EH + .12, 0);
+        [-.4, .4].forEach(x => tb.box(.08, HY - .18, .08, 'darkTimber', x, 0, .1));
         kit.seg(W + .1, zf + .35, W + 1.05, zf + .35, .05);
       }
       // 渡廊：柱、北侧栏杆、南侧踏石与屋顶
-      for (let x = W + .3; x <= xe - .2; x += 1.5) [wz0 + .1, wz1 - .1].forEach(z => { kit.f.box(.12, HY + 2.45, .12, 'darkTimber', x, 0, z); kit.f.box(.26, .1, .26, 'stoneGrey', x, 0, z); kit.circle(x, z, .1); });
+      for (let x = W + .3; x <= xe - .2; x += 1.5) [wz0 + .1, wz1 - .1].forEach(z => { kit.f.box(.12, HY + 2.3, .12, 'darkTimber', x, 0, z); kit.f.box(.26, .1, .26, 'stoneGrey', x, 0, z); kit.circle(x, z, .1); });
       kit.f.box(xe - W - .3, .06, .07, 'darkTimber', (W + xe) / 2, HY + .75, wz0 + .1); kit.f.box(xe - W - .3, .05, .05, 'darkTimber', (W + xe) / 2, HY + .35, wz0 + .1);
       kit.f.box(1.0, HY - .14, .45, 'stoneGrey', (W + xe) / 2, 0, wz1 + .35);
 
-      /* —— 屋顶：本瓦葺（主屋入母屋、离屋入母屋、土藏切妻、井屋切妻） —— */
-      const rf = { rng, sp: .28 };
-      JX.roof(kit, Object.assign({ x0: -4.5, z0: zHB, x1: W, z1: 1.8, y: 3.6, rise: 3.0, over: 1.1, irimoya: .42, noshi: 5, oniS: 1.15 }, rf));
-      JX.roof(kit, Object.assign({ x0: W, z0: wz0, x1: xe, z1: wz1, y: HY + 2.45, rise: .5, over: .35, gable: true, gableMat: 'darkTimber', noshi: 1, oniS: .35, rafters: false, gegyo: false }, rf));
-      if (han) JX.roof(kit, Object.assign({ x0: xe, z0: mz - HD / 2, x1: xe + HW, z1: mz + HD / 2, y: HY + HH, rise: 2.0, over: .9, irimoya: .45, noshi: 3, oniS: .8 }, rf));
-      if (kura) {
-        JX.roof(kit, Object.assign({ x0: kx, z0: zk - KD, x1: kx + KW, z1: zk, y: 3.7, rise: 2.2, over: .45, gable: true, gableMat: 'plasterWhite', noshi: 6, oniS: 1.1, rafters: false, gegyo: false }, rf));
-        // 山墙上的家纹
-        const kind = rng.pick(['igeta', 'uroko', 'tomoe', 'ichi']);
-        const cm = MMG.localMat('crest' + kind, crestTex(kind), { roughness: .85 });
-        [[zk + .07, 0], [zk - KD - .07, PI]].forEach(([z, ry]) => kit.f.geom(new THREE.CircleGeometry(.42, 28), cm, kx + KW / 2, 3.7 + .85, z, { ry, local: true, cast: false, layer: 'roof' }));
+      /* —— 式台玄关：唐破风的门廊、柱与虹梁、式台、沓脱石 —— */
+      {
+        const cx = porchX, pz1 = ZF + 2.5, hw = 1.7, py = 3.3;
+        const pf = kit.f.sub(cx, 0, ZF, 0);
+        [[-1, pz1 - ZF - .3], [1, pz1 - ZF - .3], [-1, .3], [1, .3]].forEach(([s, z]) => {
+          pf.box(.42, .16, .42, 'stoneGrey', s * (hw - .25), 0, z);
+          pf.box(.22, py - .2, .22, 'keyaki', s * (hw - .25), .16, z);
+          pf.box(.5, .14, .2, 'keyaki', s * (hw - .25), py - .1, z); // 舟肘木
+          const p = pf.world(s * (hw - .25), 0, z); kit.circle(p.x, p.z, .16);
+        });
+        [.45, pz1 - ZF - .3].forEach(z => { // 虹梁
+          logBeam(kit, pf.world(-(hw - .25), py - .32, z).toArray(), pf.world(hw - .25, py - .32, z).toArray(), .13, .12, 'keyaki');
+        });
+        [-1, 1].forEach(s => JX.bar(kit, pf.world(s * (hw - .25), py - .3, .3).toArray(), pf.world(s * (hw - .25), py - .3, pz1 - ZF - .3).toArray(), .14, .2, 'keyaki'));
+        const kara = JX.karahafu(kit, { cx, z0: ZF + .14, z1: pz1 + .35, hw: hw + .35, y: py, H: 1.0 });
+        void kara;
+        // 格天井（门廊的顶）
+        pf.box(2 * hw - .4, .03, pz1 - ZF - .3, 'keyaki', 0, py - .02, (pz1 - ZF) / 2);
+        for (let x = -hw + .45; x < hw - .3; x += .32) pf.box(.04, .05, pz1 - ZF - .3, 'darkTimber', x, py - .07, (pz1 - ZF) / 2);
+        // 式台：比土地高一段、比地板低一段的宽踏板
+        pf.box(2.6, .16, .9, 'darkTimber', 0, .14, .58); pf.box(2.6, .05, .9, 'keyaki', 0, .3, .58);
+        pf.box(1.5, .16, .6, 'stoneGrey', 0, 0, 1.4); pf.box(2 * hw, .03, pz1 - ZF, 'flagstone', 0, 0, (pz1 - ZF) / 2, { cast: false });
+        // 门楣上的匾额（门洞顶 2.65 与虹梁之间）
+        pf.box(.78, .26, .03, 'darkTimber', 0, 2.66, .15);
+        const plate = new THREE.Mesh(new THREE.PlaneGeometry(.7, .2), new THREE.MeshStandardMaterial({ map: MMG.signTex('玄关', { bg: '#2b2018', fg: '#d8c9a0' }), roughness: .8 }));
+        plate.position.copy(pf.world(0, 2.79, .172)); kit.dyn(plate, 'fx');
+        P.chochin(pf.sub(0, 0, 1.4), py - .05, { white: true, i: 3 });
       }
-      if (wellR) JX.roof(kit, Object.assign({ x0: whx, z0: zk - 3.8, x1: whx + 3.8, z1: zk, y: 2.7, rise: 1.2, over: .5, gable: true, gableMat: 'darkTimber', noshi: 2, oniS: .55, gegyo: false }, rf));
-      JX.eaveBands(kit, A => houseIds.has(A.id), .26, A => A.kind === 'kura' ? 'plasterWhite' : A.kind === 'wellhut' ? 'darkTimber' : 'plasterSand');
+
+      JX.eaveBands(kit, A => houseIds.has(A.id), .26, A => A.kuraPart ? 'plasterWhite' : A.wall === 'darkTimber' ? 'darkTimber' : A.ext || 'plasterSand');
       JX.finishRoofs(kit);
+
+      /* —— 吹拔的小屋组：大黑柱、上框、牛梁、太鼓梁、小屋束、贯、母屋桁、栋木、垂木 —— */
+      {
+        const BM = '#2b2018';
+        kit.f.box(.36, 4.42, .36, 'keyaki', Xd, 0, zMid); kit.circle(Xd, zMid, .24);                       // 大黑柱
+        kit.f.box(.28, 4.42, .28, 'keyaki', Xd, 0, (zHB + zMid) / 2); kit.circle(Xd, (zHB + zMid) / 2, .2); // 小黑柱
+        kit.f.box(.2, HY, zMid - zHB, 'keyaki', Xd - .1, 0, (zHB + zMid) / 2);                              // 上框
+        kit.f.box(1.8, .3, .42, 'keyaki', Xd - .45, 0, zHB + (zMid - zHB) * .3); kit.f.box(1.0, .16, .6, 'stoneGrey', Xd - .55, 0, zHB + (zMid - zHB) * .7); // 踏台、沓脱石
+        // 土间通往玄关之间的拉门：门下的上框与一块沓脱石
+        (kit.walls || []).forEach(w => {
+          if (!w.B || ![w.A.id, w.B.id].includes('genkan') || ![w.A.id, w.B.id].includes('genkanMa')) return;
+          w.openings.forEach(o => {
+            const t = o.at / w.len, z = w.az + (w.bz - w.az) * t;
+            kit.f.box(.14, HY, o.w + .3, 'keyaki', Xd - .15, 0, z);
+            kit.f.box(.55, .3, o.w * .7, 'stoneGrey', Xd - .5, 0, z);
+          });
+        });
+        logBeam(kit, [X0 + .15, 4.42, zMid - .2], [Xd, 4.42, zMid - .2], .27, .22, BM);                    // 牛梁
+        JX.bar(kit, [Xd, 4.3, zMid - .16], [-SW, 4.3, zMid - .16], .3, .44, BM);                          // 二楼楼板边的胴差
+        JX.bar(kit, [X0 + .15, 4.6, zMid + .05], [Xd, 4.6, zMid + .05], .2, .2, BM);
+        const vz = Rm.vc, q = (Rm.half) * .5;
+        const beams = [];
+        for (let i = 0; i < 3; i++) beams.push({ x: X0 + DW * (i + .5) / 3, z0: zHB + .12, z1: ZF - .12, y: 4.62, arch: .38, r: .21 });
+        const hx = (Xd - SW) / 2, hz = (zHB + zMid) / 2;
+        beams.push({ x: hx, z0: zHB + .12, z1: zMid - .3, y: 4.6, arch: .22, r: .19 }, { x: -SW - .45, z0: zHB + .12, z1: zMid - .3, y: 4.6, arch: .18, r: .16 });
+        const beamY = (b, z) => b.y + Math.sin(Math.max(0, Math.min(1, (z - b.z0) / (b.z1 - b.z0))) * PI) * b.arch;
+        beams.forEach(b => logBeam(kit, [b.x, b.y, b.z0], [b.x, b.y, b.z1], b.r, b.arch, BM));
+        const ridgeU = [X0 - MO + Rm.half - Rm.e, MO - Rm.half + Rm.e];
+        const pz = [vz - q, vz, vz + q];
+        const purY = z => Rm.h(X0 + (0 - X0) / 2, z) - .16 - .32;
+        // 母屋桁与栋木（只在长坡的范围内）
+        pz.forEach(z => {
+          const dl = Math.min(z - Rm.Z0, Rm.Z1 - z), lim = Math.min(dl, Rm.half - Rm.e);
+          const xa = X0 - MO + lim + .2, xb = MO - lim - .2;
+          if (xb - xa > .5) JX.bar(kit, [xa, purY(z), z], [xb, purY(z), z], .2, .24, BM);
+        });
+        // 小屋束与贯
+        beams.forEach(b => {
+          const zs = pz.filter(z => z > b.z0 + .3 && z < b.z1 - .3);
+          zs.forEach(z => { const y0 = beamY(b, z) + b.r * .8, y1 = purY(z) - .1; if (y1 - y0 > .3) kit.f.box(.15, y1 - y0, .15, BM, b.x, y0, z); });
+          if (zs.length > 1) { const ym = (beamY(b, zs[0]) + purY(zs[0])) / 2 + .2; JX.bar(kit, [b.x, ym, zs[0]], [b.x, ym, zs[zs.length - 1]], .05, .14, BM); }
+          if (zs.length) { const z = zs[zs.length - 1], ym = purY(z) - .6; JX.bar(kit, [b.x, ym, zs[0]], [b.x, ym, z], .04, .12, BM); }
+        });
+        // 内侧的垂木（野地板下面），只在吹拔看得见的地方
+        for (let x = X0 + .25; x < -SW - .1; x += .5) {
+          const de = x - (X0 - MO);
+          [[Rm.Z0 + MO, -1], [Rm.Z1 - MO, 1]].forEach(([zw, s]) => {
+            if (s > 0 && x > Xd) return; // 二楼上方看不见
+            const dlEnd = Math.min(Rm.half, de < Rm.half - Rm.e ? de : Rm.half);
+            const zEnd = s < 0 ? Rm.Z0 + dlEnd : Rm.Z1 - dlEnd;
+            const a = [x, Rm.h(x, zw) - .2, zw], b = [x, Rm.h(x, zEnd) - .2, zEnd];
+            if (Math.abs(zEnd - zw) > .4) JX.bar(kit, a, b, .07, .09, BM);
+          });
+        }
+        // 西端寄栋面下的垂木
+        for (let z = zHB + .4; z < ZF - .3; z += .5) {
+          const dl = Math.min(z - Rm.Z0, Rm.Z1 - z), run = Math.min(dl, Rm.half - Rm.e) - MO;
+          if (run > .4) JX.bar(kit, [X0, Rm.h(X0, z) - .2, z], [X0 + run, Rm.h(X0 + run, z) - .2, z], .07, .09, BM);
+        }
+        // 室内高墙上的柱与贯
+        ['genkan', 'kitchen', 'irori'].forEach(id => {
+          const r = kit.roomById[id];
+          (kit.walls || []).forEach(w => {
+            if (w.open || (w.A !== r && w.B !== r)) return;
+            const span = JX.wallSpan(w); if (span[1] < 6) return;
+            const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L; let nx = -dz, nz = dx;
+            const mx = (w.ax + w.bx) / 2, mz2 = (w.az + w.bz) / 2;
+            if (!MMG.pip(mx + nx * .3, mz2 + nz * .3, r.poly)) { nx = -nx; nz = -nz; }
+            const t = (w.B ? .16 : (w.A.te || .26)) / 2 + .03, ry = Math.atan2(-dz, dx);
+            const y0 = Math.max(span[0], r.y);
+            [2.4 + r.y, 4.4].forEach(y => { if (y > y0 + .3) kit.f.box(L - .05, .12, .05, BM, mx + nx * t, y, mz2 + nz * t, { ry, cast: false }); });
+            const n = Math.max(1, Math.round(L / 1.82));
+            for (let i = 0; i <= n; i++) {
+              const at = i * L / n; if (w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + .12)) continue;
+              kit.f.box(.13, span[1] - y0, .05, BM, w.ax + dx * at + nx * t, y0, w.az + dz * at + nz * t, { ry, cast: false });
+            }
+          });
+        });
+        // 地炉（吊在地炉间的太鼓梁下）
+        irori(kit, kit.roomById.irori, hx, hz, plan.era, beamY(beams[3], hz));
+        kit.roomById.genkan.hangY = kit.roomById.kitchen.hangY = 4.62 + .35;
+      }
 
       /* —— 陈设 —— */
       rooms.forEach(r => {
         if (r.outdoor) return;
+        // 靠墙的槽位只用落到本层地板的墙（高房间旁边的跨楼层隔墙、夹层的墙段在半空，不能在它们前面摆家具）
+        r._slots = MMG.F.slots(kit, r).filter(s => { const sp = JX.wallSpan(s.w); return sp[0] <= r.y + .5 && sp[1] >= r.y + 1.8; });
         const c = plan.furnishCtx(r);
         if (r.guest) c.futon = rng.chance(.55);
         MMG.furnish(kit, r, c);
+        if (r.floor === 'tatami') nageshi(kit, r);
       });
-      // 时代细节：玄关的电话、台所的日历、柱上的护符、神棚的注连绳
+      // 吹拔里的灯笼：绳子一直接到梁上
+      ['genkan', 'kitchen'].forEach(id => { const r = kit.roomById[id]; const c = MMG.F.center(kit, r); c.cyl(.006, .006, r.hangY - 3.2, 'rope', 0, 3.2, 0, { seg: 3 }); });
+      // 时代细节：玄关的电话、大广间的护符、缘侧的油灯
       const gk = kit.roomById.genkan;
       if (plan.era.phone === 'wall') { const ph = MMG.F.onWall(kit, gk, .5, { rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), plan.era); }
       else { const ph = MMG.F.against(kit, gk, .5, { depth: .4, rng }); if (ph) { P.cabinet(ph, { w: .5, h: .8, wood: 'darkTimber' }); D.phone(ph.sub(0, .8, 0), plan.era); } }
-      const kc = kit.roomById.kitchen;
-      const cal = MMG.F.onWall(kit, kc, .4, { rng }); if (cal) D.calendar(cal, plan.era);
-      const sn = MMG.F.onWall(kit, kc, 1.2, { rng }); if (sn) { P.kamidana(sn.sub(0, 0, .15), 2.3); D.shimenawa(sn.sub(0, 0, .3), 1.0, 2.25); }
       const ohr = kit.roomById[oh.id];
       for (let j = 0; j < 2; j++) { const fr = MMG.F.onWall(kit, ohr, .2, { rng }); if (fr) D.ofuda(fr, 2.1); }
       for (let j = 0; j < 3; j++) { const e = kit.roomById[eng.id]; const fr = MMG.F.against(kit, e, .4, { depth: .3, rng }); if (fr) D.oilLamp(fr); }
 
-      plan.spawn = { arrive: [gateX, zS + 9], arriveFace: PI, porch: [-2.25, 3.4], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
+      plan.spawn = { arrive: [gateX, zS + 9], arriveFace: PI, porch: [porchX, ZF + 3.6], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
       plan.closureFx = (world, text) => {
         if (/山崩|落石|土石/.test(text)) { slide.visible = true; }
         else {
-          // 吊桥中段被冲走，只剩两端垂下的残骸
           planks.forEach((m, i) => { if (i > 4 && i < 14) m.visible = false; else if (i <= 4) { m.position.y -= (i) * .5; m.rotation.x = .6; } else { m.position.y -= (17 - i) * .5; m.rotation.x = -.6; } });
           ropes.forEach(r => { r.visible = false; });
         }
       };
-      plan.outsideNear = r => MMG.L.outsideNear(kit, r);
+      // 房间外侧最近的室外点：优先用落地的外墙
+      plan.outsideNear = r => {
+        const ws = (kit.walls || []).filter(w => w.A === r && !w.B && !w.open && !w.leftover).sort((a, b) => b.len - a.len);
+        const w = ws[0];
+        if (!w) return MMG.L.outsideNear(kit, r);
+        const mx = (w.ax + w.bx) / 2, mz2 = (w.az + w.bz) / 2, L = w.len;
+        let nx = -(w.bz - w.az) / L, nz = (w.bx - w.ax) / L;
+        if (MMG.pip(mx + nx * .3, mz2 + nz * .3, r.poly)) { nx = -nx; nz = -nz; }
+        return { x: mx + nx * 1.2, z: mz2 + nz * 1.2, nx, nz };
+      };
     }
   };
 })();

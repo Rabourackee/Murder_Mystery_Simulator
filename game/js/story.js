@@ -215,6 +215,18 @@ window.MMG = window.MMG || {};
     C.plan.ctxByRoom = {};
     C.plan.furnishCtx = room => (C.plan.ctxByRoom[room.id] = { era: C.era, rng: MMG.rng(C.seed + '|f|' + room.id), style: loc.style === 'jp' || /tatami|ryokan|ohiroma|butsuma|kura|hanare|engawa|genkan|lobby|banquet|wellhut/.test(room.kind) ? 'jp' : 'west', seatsNeeded: C.people.length, occupant: room.owner });
     C.crimeRoom = crime; C.secondRoom = second;
+    /* 楼层的需求（由剧情决定）：
+     *  - 名字里写明在楼上的房间（二楼…、阁楼、塔）
+     *  - 需要高度的诡计：秘密通道、建筑机关、从屋外远程杀人、没有足迹的现场、移动尸体、人间蒸发、针线密室、延时机关 → 现场放在楼上
+     *  - 西式宅邸的客房按惯例在二楼；和式建筑以平屋为主 */
+    const UP_TRICKS = new Set(['architecture', 'passage', 'remote', 'snowprint', 'movebody', 'vanish', 'thread', 'timer']);
+    const upper = new Set();
+    all.forEach(r => { if (/二楼|楼上|阁楼|塔|钟楼|顶层|屋顶/.test(r.name)) upper.add(r.id); });
+    if (g.tricks.some(t => UP_TRICKS.has(t.id)) && !/dining|kitchen|lounge|hall|cellar|bath|lobby|banquet|genkan|rotenburo|boiler|yard|garden|well|pier|conservatory/.test(crime.kind || '')) upper.add(crime.id);
+    if (loc.style !== 'jp') guests.forEach(gr => upper.add(gr.id));
+    C.plan.upper = upper;
+    C.plan.wantsUpper = r => upper.has(r.id || r);
+    C.plan.passageBetweenFloors = g.tricks.some(t => t.id === 'passage');
   }
 
   /* ================= 线索落位 ================= */

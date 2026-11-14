@@ -92,3 +92,8 @@ body.locked #stage canvas { cursor: none; }
 .rm.dest { background: #f3e5b5; }
 .rm.unk { opacity: .7; }
 @media (max-width: 900px) { .map-layout { flex-direction: column; } .map-list { width: 100%; max-height: none; } }
+
+.map-floors { display: flex; gap: 4px; align-self: flex-start; margin-bottom: 6px; }
+.map-floors button { background: #fbf6ea; border: 1px solid rgba(42, 32, 23, .3); padding: 3px 14px; color: var(--paper-ink); font-weight: 600; }
+.map-floors button.on { background: var(--paper-ink); color: var(--paper); }
+.rm .lvtag { font-style: normal; font-size: 11px; color: #8b7a62; margin-left: 6px; }

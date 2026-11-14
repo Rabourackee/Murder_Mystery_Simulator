@@ -1,120 +1,735 @@
-/* 家具与道具库：全部由基本体拼成。约定：局部坐标里家具“正面”朝 +z，y=0 是地面 */
+/* 家具与道具库：全部由基本体、车削体、扫掠管、挤出形拼成。
+ * 约定：局部坐标里家具“正面”朝 +z，y=0 是地面。
+ * 木料一律用“纹理方向对齐长边”的米制 UV（MMG.PK.wb），所以竖梃是竖纹、横档是横纹，板与板之间纹理错开。 */
 window.MMG = window.MMG || {};
 
 (function () {
   const P = MMG.P = {};
-  const PI = Math.PI;
+  const PI = Math.PI, TAU = PI * 2;
+  const ERA = () => (MMG.game && MMG.game.C && MMG.game.C.era) || { id: 'taisho', light: 'gas', phone: 'wall' };
 
-  /* ================= 门窗 ================= */
+  /* ================= 造型工具 ================= */
+  function hash(a, b, c) { const s = Math.sin(a * 12.9898 + b * 78.233 + (c || 0) * 37.719) * 43758.5453; return s - Math.floor(s); }
+  /* 纹理方向对齐长边的长方体（UV 以米计） */
+  function grainBox(w, h, d, seed) {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const uv = g.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+    const ou = (seed * 13.7) % 1, ov = (seed * 7.3) % 1;
+    for (let f = 0; f < 6; f++) {
+      const [du, dv] = dims[f];
+      for (let k = 0; k < 4; k++) { const i = f * 4 + k, u = uv.getX(i), v = uv.getY(i); if (du >= dv) uv.setXY(i, u * du + ou, v * dv + ov); else uv.setXY(i, v * dv + ou, u * du + ov); }
+    }
+    return g;
+  }
+  /* 车削体：pts = [[r, y], …]（由下往上），UV：u 沿轮廓（纹理方向），v 绕周 */
+  /* 细小的车削件不需要那么多段：按最大半径限制分段数（第一人称 1 米内也看不出棱） */
+  const segCap = (R, seg) => Math.min(seg, R < .02 ? 5 : R < .045 ? 6 : R < .1 ? 8 : R < .2 ? 10 : 16);
+  function latheGeo(pts, seg) {
+    let L = 0, R = .01; for (let i = 1; i < pts.length; i++) { L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); R = Math.max(R, pts[i][0]); }
+    const g = new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(Math.max(0, p[0]), p[1])), segCap(R, seg || 10));
+    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); uv.setXY(i, v * L, u * TAU * R); }
+    return g;
+  }
+  /* 扫掠管：pts = [[x, y, z, r], …]，半径可变；caps 封两端。用于弯腿、灯臂、鹿角、藤条、流苏…… */
+  function sweepGeo(pts, seg, caps) {
+    seg = Math.min(seg || 6, Math.max(3, segCap(pts.reduce((m, p) => Math.max(m, p[3]), 0), 8) - 1));
+    const n = pts.length, P3 = pts.map(p => new THREE.Vector3(p[0], p[1], p[2]));
+    const T = P3.map((p, i) => P3[Math.min(n - 1, i + 1)].clone().sub(P3[Math.max(0, i - 1)]).normalize());
+    const N = Math.abs(T[0].y) > .9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+    N.sub(T[0].clone().multiplyScalar(N.dot(T[0]))).normalize();
+    const pos = [], nor = [], uv = [], idx = [];
+    let len = 0;
+    const B = new THREE.Vector3(), ax = new THREE.Vector3();
+    const rings = [];
+    for (let i = 0; i < n; i++) {
+      if (i > 0) { len += P3[i].distanceTo(P3[i - 1]); ax.crossVectors(T[i - 1], T[i]); const s = ax.length(); if (s > 1e-6) N.applyAxisAngle(ax.normalize(), Math.atan2(s, T[i - 1].dot(T[i]))); }
+      B.crossVectors(T[i], N).normalize();
+      const r = pts[i][3], ring = [];
+      for (let j = 0; j <= seg; j++) {
+        const a = j / seg * TAU, c = Math.cos(a), s2 = Math.sin(a);
+        const dx = N.x * c + B.x * s2, dy = N.y * c + B.y * s2, dz = N.z * c + B.z * s2;
+        ring.push([P3[i].x + dx * r, P3[i].y + dy * r, P3[i].z + dz * r]);
+        pos.push(P3[i].x + dx * r, P3[i].y + dy * r, P3[i].z + dz * r); nor.push(dx, dy, dz); uv.push(len, a * Math.max(r, .01));
+      }
+      rings.push(ring);
+    }
+    for (let i = 0; i < n - 1; i++) for (let j = 0; j < seg; j++) { const a = i * (seg + 1) + j, b = a + seg + 1; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+    if (caps) [[0, -1], [n - 1, 1]].forEach(([i, sg]) => {
+      if (pts[i][3] < 1e-4) return;
+      const c0 = pos.length / 3, t = T[i];
+      pos.push(P3[i].x, P3[i].y, P3[i].z); nor.push(t.x * sg, t.y * sg, t.z * sg); uv.push(0, 0);
+      rings[i].forEach(p => { pos.push(p[0], p[1], p[2]); nor.push(t.x * sg, t.y * sg, t.z * sg); uv.push(p[0], p[2]); });
+      for (let j = 0; j < seg; j++) sg < 0 ? idx.push(c0, c0 + 2 + j, c0 + 1 + j) : idx.push(c0, c0 + 1 + j, c0 + 2 + j);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    return g;
+  }
+  /* 挤出形：平面轮廓在 XY 上，沿 z 挤出（居中） */
+  function extGeo(pts, depth, bevel, curve) {
+    const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
+    const g = new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: !!bevel, bevelSize: bevel || 0, bevelThickness: bevel || 0, bevelSegments: 1, curveSegments: curve || 6 });
+    g.translate(0, 0, -depth / 2);
+    return g;
+  }
+  /* 圆角矩形轮廓 */
+  function rrect(w, h, r, n) {
+    n = n || 3; r = Math.min(r, w / 2 - .001, h / 2 - .001);
+    const pts = [];
+    [[w / 2 - r, h / 2 - r, 0], [-w / 2 + r, h / 2 - r, PI / 2], [-w / 2 + r, -h / 2 + r, PI], [w / 2 - r, -h / 2 + r, PI * 1.5]].forEach(([cx, cy, a0]) => { for (let k = 0; k <= n; k++) { const a = a0 + k / n * PI / 2; pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } });
+    return pts;
+  }
+  /* 书：只保留看得见的四个面（去掉背面与底面） */
+  function bookGeo(w, h, d) {
+    const g = new THREE.BoxGeometry(w, h, d), idx = g.index.array, keep = [];
+    for (let i = 0; i < idx.length; i += 6) { const face = i / 6; if (face === 3 || face === 5) continue; for (let k = 0; k < 6; k++) keep.push(idx[i + k]); }
+    g.setIndex(keep); g.translate(0, h / 2, 0); return g;
+  }
+  /* 细环：径向只用 4 段（Frame.torus 固定 6 段，太贵） */
+  const ring4 = (f, r, t, mat, x, y, z, o) => f.geom(new THREE.TorusGeometry(r, t, (o && o.rs) || 4, (o && o.seg) || 12, (o && o.arc) || TAU), mat, x, y, z, Object.assign({ local: true }, o));
+  const fseed = (f, x, y, z) => { const e = f.m.elements; return hash(e[12] + x, e[13] + y, e[14] + z); };
+  /* —— 直接画进 Frame（静态合批）的工具 —— */
+  const wb = (f, w, h, d, mat, x, y, z, o) => { const g = grainBox(w, h, d, fseed(f, x, y, z)); g.translate(0, h / 2, 0); return f.geom(g, mat, x, y, z, Object.assign({ local: true }, o)); };
+  const lt = (f, pts, mat, x, y, z, o) => f.geom(latheGeo(pts, (o && o.seg) || 10), mat, x, y, z, Object.assign({ local: true }, o));
+  const sw = (f, pts, mat, o) => f.geom(sweepGeo(pts, (o && o.seg) || 6, !o || o.caps !== false), mat, 0, 0, 0, Object.assign({ local: true }, o));
+  const ex = (f, pts, depth, mat, x, y, z, o) => f.geom(extGeo(pts, depth, o && o.bevel, o && o.curve), mat, x, y, z, Object.assign({ local: true }, o));
+  const pl = (f, w, h, mat, x, y, z, o) => { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return f.geom(g, mat, x, y, z, Object.assign({ local: true, cast: false }, o)); };
+  /* 竖直面上的线脚框（外框 w×h，条宽 b，凸出 p，底边 y，面在 z，sg=朝向） */
+  const mould = (f, w, h, b, p, mat, x, y, z, sg, o) => {
+    sg = sg || 1; const zc = z + sg * p / 2;
+    wb(f, w, b, p, mat, x, y, zc, o); wb(f, w, b, p, mat, x, y + h - b, zc, o);
+    wb(f, b, h - 2 * b, p, mat, x - w / 2 + b / 2, y + b, zc, o); wb(f, b, h - 2 * b, p, mat, x + w / 2 - b / 2, y + b, zc, o);
+  };
+  /* 软垫：圆角矩形挤出（带倒角），底面在 y */
+  const cushion = (f, w, d, t, mat, x, y, z, o) => {
+    const bv = Math.min(t * .45, .03, w * .2, d * .2);
+    return f.geom(extGeo(rrect(w - 2 * bv, d - 2 * bv, (o && o.r) || .04, 1), t - 2 * bv, bv), mat, x, y + t / 2, z, Object.assign({ local: true, rx: -PI / 2 }, o));
+  };
+  /* 车削轮廓（归一化：r 以最大半径为 1，y 以高度为 1） */
+  const TURN = {
+    leg: [[0, 0], [.55, 0], [.5, .06], [.62, .14], [.7, .26], [.52, .48], [.68, .62], [.56, .68], [1, .74], [1, 1], [0, 1]],
+    baluster: [[0, 0], [.8, 0], [.8, .06], [.55, .1], [.6, .18], [1, .4], [.85, .55], [.45, .7], [.4, .8], [.7, .86], [.7, .94], [.85, .97], [.85, 1], [0, 1]],
+    column: [[0, 0], [1, 0], [1, .05], [.8, .08], [.72, .12], [.68, .88], [.8, .92], [1, .95], [1, 1], [0, 1]],
+    finial: [[0, 0], [.45, 0], [.3, .18], [.6, .3], [1, .5], [.7, .7], [.35, .76], [.4, .82], [.1, .96], [0, 1]],
+    bun: [[0, 0], [.7, 0], [1, .3], [.95, .6], [.6, .85], [.5, 1], [0, 1]],
+    knob: [[0, 0], [.4, 0], [.35, .3], [.7, .45], [1, .7], [.8, .95], [0, 1]],
+    vase: [[0, 0], [.55, 0], [.6, .05], [.85, .25], [1, .45], [.9, .62], [.45, .8], [.38, .88], [.55, .96], [.5, 1], [.4, 1], [.35, .9], [0, .9]],
+    urnLamp: [[0, 0], [.6, 0], [.6, .05], [.35, .1], [.4, .2], [.9, .4], [1, .55], [.8, .7], [.3, .8], [.25, 1], [0, 1]],
+    bottle: [[0, 0], [.95, 0], [1, .05], [1, .55], [.9, .65], [.38, .78], [.32, .95], [.38, .97], [.38, 1], [0, 1]],
+    cup: [[0, 0], [.55, 0], [.6, .05], [.85, .3], [1, 1], [.92, 1], [.78, .3], [0, .08]],
+    bowl: [[0, 0], [.45, 0], [.5, .08], [.85, .45], [1, 1], [.92, 1], [.78, .45], [0, .12]],
+    wine: [[0, 0], [.7, 0], [.7, .02], [.1, .04], [.08, .45], [.25, .5], [.85, .7], [1, 1], [.94, 1], [.78, .72], [0, .55]]
+  };
+  const turned = (f, prof, R, H, mat, x, y, z, o) => lt(f, prof.map(([r, yy]) => [r * R, yy * H]), mat, x, y, z, o);
+  /* 弯腿（cabriole）：自膝部 (y=h) 到足部 (y=0)，(ox, oz) 为向外的方向 */
+  const cabriole = (f, h, r, ox, oz, mat, x, y, z, o) => {
+    const D = [[0, 1, 1], [.55, .9, 1.15], [.2, .72, .85], [-.25, .48, .62], [-.3, .22, .48], [-.1, .08, .55], [.25, .03, .7], [.3, 0, .7]];
+    sw(f, D.map(([d, yy, rr]) => [x + ox * d * r * 1.6, y + yy * h, z + oz * d * r * 1.6, rr * r]), mat, Object.assign({ seg: 5 }, o));
+  };
+  /* 铜质把手：背板 + 半圆提环（bail pull） */
+  const bail = (f, x, y, z, s, mat) => {
+    s = s || 1; mat = mat || 'brass';
+    wb(f, .09 * s, .022 * s, .004, mat, x, y - .011 * s, z + .002);
+    const r = .03 * s, pts = []; for (let k = 0; k <= 4; k++) { const a = PI + k / 4 * PI; pts.push([x + Math.cos(a) * r, y - .002 + Math.sin(a) * r * .8, z + .01, .0035 * s]); }
+    sw(f, pts, mat, { seg: 4 });
+  };
+  const escutcheon = (f, x, y, z, mat) => { f.cyl(.012, .012, .004, mat || 'brass', x, y, z, { rx: PI / 2, seg: 8 }); wb(f, .005, .012, .006, 'black', x, y - .008, z + .001); };
+  /* 抽屉面：板 + 内凹框线 + 提环 + 锁眼 */
+  const drawer = (f, w, h, mat, x, y, z, o) => {
+    o = o || {};
+    wb(f, w, h, .02, mat, x, y, z + .01);
+    if (w > .2 && h > .1) mould(f, w - .03, h - .03, .012, .006, mat, x, y + .015, z + .02, 1);
+    if (o.knobs) [-1, 1].forEach(k => turned(f, TURN.knob, .016, .03, o.metal || mat, x + k * w * .28, y + h / 2, z + .02, { rx: PI / 2, seg: 8 }));
+    else if (w > .5) [-1, 1].forEach(k => bail(f, x + k * w * .28, y + h * .62, z + .02, 1, o.metal));
+    else bail(f, x, y + h * .62, z + .02, .85, o.metal);
+    if (o.lock !== false && w > .25) escutcheon(f, x, y + h * .3, z + .02, o.metal);
+  };
+  /* 镶板门（柜门、衣柜门）：框 + 凸起的芯板 */
+  const panelDoor = (f, w, h, mat, x, y, z, o) => {
+    o = o || {};
+    const b = Math.min(.07, w * .15);
+    wb(f, w, h, .022, mat, x, y, z + .011);
+    mould(f, w - 2 * b + .02, h - 2 * b + .02, .014, .008, mat, x, y + b - .01, z + .022, 1);
+    if (o.mirror) { pl(f, w - 2 * b, h - 2 * b, 'mirror', x, y + b, z + .024, { cast: false }); }
+    else if (o.glass) pl(f, w - 2 * b, h - 2 * b, 'glass', x, y + b, z + .012, { cast: false });
+    else wb(f, w - 2 * b - .04, h - 2 * b - .04, .008, mat, x, y + b + .02, z + .026);
+  };
+  MMG.PK = { tor: (...a) => ring4(...a), wb, lt, sw, ex, pl, mould, cushion, turned, cabriole, bail, drawer, panelDoor, escutcheon, TURN, rrect, grainBox, latheGeo, sweepGeo, extGeo, hash, ERA };
+
+  /* —— 动态物体（门扇）用的几何体袋子：按材质收集，最后每种材质合成一个网格 —— */
+  class Bag {
+    constructor() { this.m = new Map(); }
+    put(mat, g, x, y, z, o) {
+      o = o || {};
+      const M = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx || 0, o.ry || 0, o.rz || 0, 'YXZ')), new THREE.Vector3(o.sx || 1, o.sy || 1, o.sz || 1));
+      g.applyMatrix4(M);
+      const k = typeof mat === 'string' ? MMG.mat(mat) : mat;
+      if (!this.m.has(k)) this.m.set(k, []);
+      this.m.get(k).push(g); return g;
+    }
+    box(mat, w, h, d, x, y, z, o) { const g = grainBox(Math.max(w, .001), Math.max(h, .001), Math.max(d, .001), hash(x, y, z)); g.translate(0, h / 2, 0); return this.put(mat, g, x, y, z, o); }
+    cyl(mat, rt, rb, h, x, y, z, o) { const g = new THREE.CylinderGeometry(rt, rb, h, (o && o.seg) || 10, 1, !!(o && o.open)); g.translate(0, h / 2, 0); return this.put(mat, g, x, y, z, o); }
+    sph(mat, r, x, y, z, o) { return this.put(mat, new THREE.SphereGeometry(r, (o && o.seg) || 8, (o && o.seg2) || 6), x, y, z, o); }
+    torus(mat, r, t, x, y, z, o) { return this.put(mat, new THREE.TorusGeometry(r, t, (o && o.rs) || 5, (o && o.seg) || 12, (o && o.arc) || TAU), x, y, z, o); }
+    lathe(mat, pts, x, y, z, o) { return this.put(mat, latheGeo(pts, (o && o.seg) || 10), x, y, z, o); }
+    plane(mat, w, h, x, y, z, o) { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return this.put(mat, g, x, y, z, o); }
+    ext(mat, pts, depth, x, y, z, o) { return this.put(mat, extGeo(pts, depth, o && o.bevel, o && o.curve), x, y, z, o); }
+    sweep(mat, pts, o) { return this.put(mat, sweepGeo(pts, (o && o.seg) || 6, true), 0, 0, 0, o); }
+    static merge(list) {
+      const flat = list.some(g => !g.index);
+      const L = list.map(g => { const q = flat && g.index ? g.toNonIndexed() : g; ['color', 'uv1', 'uv2'].forEach(a => q.deleteAttribute(a)); return q; });
+      return THREEX.mergeGeometries(L, false);
+    }
+    meshes() {
+      const out = [];
+      for (const [mat, list] of this.m) {
+        const g = Bag.merge(list); if (!g) continue;
+        g.computeBoundingSphere();
+        const mesh = new THREE.Mesh(g, mat); mesh.castShadow = !mat.transparent; mesh.receiveShadow = true;
+        out.push(mesh);
+      }
+      return out;
+    }
+    /* 静态：全部倒进 Frame（由 kit 合批） */
+    into(f, o) { for (const [mat, list] of this.m) list.forEach(g => f.geom(g, mat, 0, 0, 0, Object.assign({ local: true }, o))); this.m.clear(); }
+  }
+  MMG.PK.Bag = Bag;
+
+  /* ================= 门窗 =================
+   * openingDress 的局部坐标：原点在洞口底边中点（地板高度）、墙体中线上；+x 沿墙，+z 为墙的法线。
+   * w / h 为实际洞口尺寸（kit 记录在 op.base / op.hh），t 为墙厚。 */
+  const JPROOM = /tatami|ryokan|ohiroma|butsuma|hanare|banquet|engawa|genkan|lobby/;
+  function sideInfo(kit, fr, t) {
+    const probe = s => { const p = fr.world(0, 0, s * (t / 2 + .35)); const r = kit.roomAt(p.x, p.z); return r && !r.outdoor ? r : null; };
+    const rp = probe(1), rm = probe(-1);
+    return { rp, rm, si: rp && !rm ? 1 : rm && !rp ? -1 : 0, room: rp || rm };
+  }
+  const connRooms = (kit, op) => { const c = op.conn || {}; return [kit.roomById[c.a], c.b && c.b !== '@ext' ? kit.roomById[c.b] : null]; };
+
+  /* —— 西式门套：内衬板、贴脸（带背带线与小圆线）、踢脚墩、门楣（角花 / 檐口 / 山花） —— */
+  function westCasing(B, w, h, t, faces, trim, head, o) {
+    o = o || {};
+    const cw = o.cw || .11, ct = .022, y0 = o.y0 || 0;
+    faces.forEach(sg => {
+      const zf = sg * t / 2, Z = d => zf + sg * d / 2;
+      [-1, 1].forEach(k => {
+        const xc = k * (w / 2 + cw / 2);
+        let yb = y0;
+        if (o.plinth) { B.box(trim, cw + .03, .26, ct + .016, xc + k * .004, 0, Z(ct + .016)); yb = .26; }
+        B.box(trim, cw, h - yb, ct, xc, yb, Z(ct));
+        B.box(trim, .026, h - yb, ct + .012, k * (w / 2 + cw - .013), yb, Z(ct + .012));
+        B.box(trim, .014, h - yb, .012, k * (w / 2 + .01), yb, zf + sg * (ct + .004));
+      });
+      if (head === 'rosette') {
+        [-1, 1].forEach(k => {
+          const xc = k * (w / 2 + cw / 2);
+          B.box(trim, cw + .024, cw + .024, ct + .014, xc, h, Z(ct + .014));
+          B.cyl(trim, .03, .045, .014, xc, h + (cw + .024) / 2, zf + sg * (ct + .014), { rx: sg * PI / 2, seg: 8 });
+        });
+        B.box(trim, w, cw, ct, 0, h, Z(ct)); B.box(trim, w, .026, ct + .014, 0, h + cw - .026, Z(ct + .014));
+        B.box(trim, w, .014, .012, 0, h + .004, zf + sg * (ct + .004));
+      } else if (head === 'cornice' || head === 'pediment') {
+        const W2 = w + 2 * cw;
+        B.box(trim, W2, cw, ct, 0, h, Z(ct));
+        B.box(trim, W2, .16, ct + .006, 0, h + cw, Z(ct + .006)); // 楣板（frieze）
+        B.box(trim, W2 - .1, .1, ct + .012, 0, h + cw + .03, Z(ct + .012));
+        B.box(trim, W2 + .04, .03, ct + .03, 0, h + cw + .16, Z(ct + .03)); // 托线
+        B.box(trim, W2 + .02, .024, ct + .042, 0, h + cw + .178, Z(ct + .042));
+        B.box(trim, W2 + .12, .05, ct + .07, 0, h + cw + .2, Z(ct + .07)); // 檐口
+        B.box(trim, W2 + .14, .018, ct + .08, 0, h + cw + .25, Z(ct + .08));
+        if (head === 'pediment' && (o.avail == null || o.avail > cw + .62)) {
+          const pw = W2 + .14, ph = Math.min(.34, pw * .2);
+          B.ext(trim, [[-pw / 2, 0], [pw / 2, 0], [0, ph]], .03, 0, h + cw + .268, zf + sg * .015);
+          const ang = Math.atan2(ph, pw / 2), L = Math.hypot(pw / 2, ph) + .04;
+          [-1, 1].forEach(k => B.box(trim, L, .045, ct + .07, k * pw / 4, h + cw + .25 + ph / 2 - .01, Z(ct + .07), { rz: -k * ang }));
+          B.sph(trim, .035, 0, h + cw + .27 + ph, zf + sg * .03, { seg: 8, sz: .5 });
+        }
+      } else B.box(trim, w + 2 * cw, cw, ct, 0, h, Z(ct));
+    });
+  }
+  /* —— 西式门扇 —— X(u) 把门扇坐标（0 = 铰链边）映射到 leaf 局部 x；of 为开启方向一侧的 z 符号 */
+  const RAILS = {
+    six: lh => [[0, .235], [.88, 1.06], [lh * .74, lh * .74 + .1], [lh - .12, lh]],
+    four: lh => [[0, .235], [.88, 1.07], [lh - .125, lh]],
+    five: lh => { const r = [[0, .2]], top = lh - .12, step = (top - .2) / 5; for (let k = 1; k < 5; k++) r.push([.2 + k * step - .038, .2 + k * step + .038]); r.push([top, lh]); return r; },
+    half: lh => [[0, .235], [.88, 1.05], [lh - .12, lh]],
+    glazed: lh => [[0, .26], [.5, .58], [lh - .11, lh]]
+  };
+  const ROWS = { six: ['p2', 'p2', 'p2'], four: ['p2', 'p2'], five: ['p1', 'p1', 'p1', 'p1', 'p1'], half: ['p2', 'g2x3'], glazed: ['p1', 'g2x4'] };
+  function westLeaf(B, lw, lh, X, style, M, T, of, o) {
+    o = o || {};
+    const st = Math.min(.115, lw * .14), wood = M.wood;
+    const bx = (u0, u1, y0, y1, d, z, mat) => B.box(mat || wood, Math.abs(u1 - u0), y1 - y0, d, (X(u0) + X(u1)) / 2, y0, z || 0);
+    bx(0, st, 0, lh, T); bx(lw - st, lw, 0, lh, T);
+    const rails = RAILS[style](lh), rows = ROWS[style];
+    rails.forEach(([a, b]) => bx(st, lw - st, a, b, T));
+    const ring = (u0, u1, y0, y1, bw, p, sg) => { const z = sg * (T / 2 + p / 2); bx(u0, u1, y0, y0 + bw, p, z); bx(u0, u1, y1 - bw, y1, p, z); bx(u0, u0 + bw, y0 + bw, y1 - bw, p, z); bx(u1 - bw, u1, y0 + bw, y1 - bw, p, z); };
+    const panel = (u0, u1, y0, y1) => {
+      bx(u0 - .01, u1 + .01, y0 - .01, y1 + .01, .022);
+      [-1, 1].forEach(sg => {
+        ring(u0 - .006, u1 + .006, y0 - .006, y1 + .006, .03, .012, sg);
+      });
+    };
+    const glaze = (u0, u1, y0, y1, cols, rws) => {
+      B.plane(M.glass, Math.abs(u1 - u0), y1 - y0, (X(u0) + X(u1)) / 2, y0, 0);
+      for (let c = 1; c < cols; c++) { const u = u0 + (u1 - u0) * c / cols; bx(u - .01, u + .01, y0, y1, .028); }
+      for (let r = 1; r < rws; r++) { const y = y0 + (y1 - y0) * r / rws; bx(u0, u1, y - .01, y + .01, .028); }
+      [-1, 1].forEach(sg => ring(u0, u1, y0, y1, .014, .01, sg)); // 压条
+    };
+    for (let r = 0; r < rows.length; r++) {
+      const y0 = rails[r][1], y1 = rails[r + 1][0], kind = rows[r];
+      if (kind === 'p2') { const m0 = lw / 2 - .05, m1 = lw / 2 + .05; bx(m0, m1, y0, y1, T); panel(st, m0, y0, y1); panel(m1, lw - st, y0, y1); }
+      else if (kind === 'p1') panel(st, lw - st, y0, y1);
+      else { const [c, rr] = kind.slice(1).split('x').map(Number); glaze(st, lw - st, y0, y1, c, rr); }
+    }
+    // —— 五金 ——
+    const metal = M.metal, ku = lw - .07, ky = o.knobY || Math.min(.98, lh * .45);
+    const knobMat = M.knob || metal;
+    [-1, 1].forEach(sg => {
+      const z0 = sg * T / 2;
+      if (o.handle === 'latch') { // 拇指插销（山庄的木板门）
+        B.box(metal, .03, .2, .01, X(ku), ky - .1, z0 + sg * .005);
+        if (sg === -of) B.sweep(metal, [[X(ku), ky - .08, z0 + sg * .01, .007], [X(ku), ky - .07, z0 + sg * .05, .007], [X(ku), ky + .07, z0 + sg * .05, .007], [X(ku), ky + .08, z0 + sg * .01, .007]], { seg: 5 });
+        B.box(metal, .02, .015, .05, X(ku), ky + .09, z0 + sg * .025);
+        return;
+      }
+      B.cyl(metal, .028, .031, .01, X(ku), ky, z0, { rx: sg * PI / 2, seg: 10 });
+      B.cyl(metal, .009, .012, .05, X(ku), ky, z0, { rx: sg * PI / 2, seg: 6 });
+      if (o.handle === 'lever') {
+        B.box(metal, .12, .016, .02, X(ku - .055), ky - .008, z0 + sg * .055);
+        B.sph(metal, .014, X(ku - .115), ky, z0 + sg * .055, { seg: 8 });
+      } else B.sph(knobMat, .029, X(ku), ky, z0 + sg * .066, { seg: 8, seg2: 5, sz: .82 });
+      // 锁眼盖板（中间留一道缝，透出门板的深色 = 锁孔）
+      const yk = ky - .13, pw = .038, kw = .009;
+      B.box(metal, pw, .026, .004, X(ku), yk + .008, z0 + sg * .002);
+      B.box(metal, pw, .044, .004, X(ku), yk - .036, z0 + sg * .002);
+      B.box(M.wood === 'paintCream' ? metal : 'castIron' === M.knob ? metal : M.wood, kw, .02, .002, X(ku), yk - .014, z0 + sg * .0045);
+    });
+    // 铰链节（露在开启的一面）与球形端饰
+    const hz = of * (T / 2 - .002), hy = lh > 2.2 ? [.22, lh / 2, lh - .25] : [.22, lh - .25];
+    hy.forEach(y => { B.cyl(metal, .0095, .0095, .1, X(0), y, hz, { seg: 6 }); B.cyl(metal, .002, .008, .012, X(0), y + .1, hz, { seg: 5 }); });
+    const pf = -of; // 推门的一面
+    if (o.finger) B.box(metal, .075, .28, .003, X(ku), 1.22, pf * (T / 2 + .0015));
+    if (o.kick) B.box(metal, lw - .08, .2, .003, X(lw / 2), .02, pf * (T / 2 + .0015));
+    if (o.astragal) [-1, 1].forEach(sg => B.box(wood, .034, lh, .012, X(lw) - Math.sign(X(lw) - X(0)) * .004, 0, sg * (T / 2 + .006)));
+  }
+  /* —— 板门（山庄、锅炉房）：竖板、三道横带、斜撑、T 形铰链、拇指插销 —— */
+  function plankLeaf(B, lw, lh, X, M, T, of) {
+    const n = Math.max(4, Math.round(lw / .14)), bw = lw / n;
+    for (let k = 0; k < n; k++) B.box(M.wood, bw - .004, lh, T * .7, X(k * bw + bw / 2), 0, 0);
+    const lz = of * (T * .35 + .0125);
+    [.18, lh / 2 - .06, lh - .3].forEach(y => B.box(M.wood, lw - .04, .12, .025, X(lw / 2), y, lz));
+    const yb = [[.3, lh / 2 - .06], [lh / 2 + .06, lh - .3]];
+    yb.forEach(([a, b]) => { const dy = b - a, dx = lw - .14, L = Math.hypot(dx, dy), ang = Math.atan2(dy, dx) * Math.sign(X(lw) - X(0)); B.box(M.wood, L, .1, .022, X(lw / 2), a + dy / 2 - .05, lz, { rz: ang }); });
+    [.24, lh - .24].forEach(y => { B.box(M.metal, lw * .7, .035, .006, X(lw * .35), y, -of * (T * .35 + .003)); for (let k = 0; k < 4; k++) B.sph(M.metal, .009, X(.06 + k * lw * .2), y + .017, -of * (T * .35 + .006), { seg: 6, seg2: 4 }); B.cyl(M.metal, .012, .012, .12, X(0), y - .04, 0, { seg: 8 }); });
+  }
+
+  /* —— 和式拉门：障子 —— cx 为中心，宽 w、高 h、底 y0、平面 z；pz 为糊纸的一侧 */
+  function shojiPanel(B, cx, w, h, y0, z, o) {
+    o = o || {};
+    const wood = o.wood || 'hinoki', fw = .03, d = o.d || .026, koshi = o.koshi || 0;
+    B.box(wood, fw, h, d, cx - w / 2 + fw / 2, y0, z); B.box(wood, fw, h, d, cx + w / 2 - fw / 2, y0, z);
+    B.box(wood, w - 2 * fw, .036, d, cx, y0 + h - .036, z);
+    const bot = koshi ? koshi + .03 : .05;
+    B.box(wood, w - 2 * fw, .05, d, cx, y0, z);
+    if (koshi) { B.box(wood, w - 2 * fw, koshi - .05, .012, cx, y0 + .05, z); B.box(wood, w - 2 * fw, .03, d, cx, y0 + koshi, z); for (let k = 1; k < 3; k++) B.box(wood, .012, koshi - .05, d * .7, cx - w / 2 + fw + k * (w - 2 * fw) / 3, y0 + .05, z); }
+    const iw = w - 2 * fw, ih = h - .036 - bot, iy = y0 + bot;
+    const yoko = o.pattern === 'yoko';
+    const nv = yoko ? 2 : Math.max(2, Math.round(iw / .24)), nh = yoko ? Math.max(4, Math.round(ih / .1)) : Math.max(3, Math.round(ih / .27));
+    for (let k = 1; k < nv; k++) B.box(wood, .011, ih, .018, cx - iw / 2 + k * iw / nv, iy, z);
+    for (let k = 1; k < nh; k++) B.box(wood, iw, .011, .018, cx, iy + k * ih / nh - .0055, z);
+    const ps = o.pz || 1, paper = o.paper || 'washi';
+    if (o.yukimi) { const gh = ih * .3; B.plane('glass', iw, gh, cx, iy, z); B.plane(paper, iw, ih - gh, cx, iy + gh, z + ps * .0095); }
+    else B.plane(paper, iw, ih, cx, iy, z + ps * .0095);
+  }
+  /* —— 襖：漆框 + 襖绘 + 引手 —— u0/u1 为这扇在整幅襖绘里的横向范围 */
+  function fusumaLeaf(B, cx, w, h, y0, z, paint, u0, u1) {
+    const g = new THREE.BoxGeometry(w - .04, h - .04, .018), uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + uv.getX(i) * (u1 - u0));
+    g.translate(0, (h - .04) / 2, 0); B.put(paint, g, cx, y0 + .02, z);
+    B.box('blackLacquer', .022, h, .026, cx - w / 2 + .011, y0, z); B.box('blackLacquer', .022, h, .026, cx + w / 2 - .011, y0, z);
+    B.box('blackLacquer', w - .044, .022, .026, cx, y0 + h - .022, z); B.box('blackLacquer', w - .044, .022, .026, cx, y0, z);
+    [-1, 1].forEach(sg => {
+      [cx - w / 2 + .085, cx + w / 2 - .085].forEach(hx => {
+        B.cyl('brassAged', .034, .034, .004, hx, y0 + .8, z + sg * .009, { rx: sg * PI / 2, seg: 14 });
+        B.cyl('blackLacquer', .024, .024, .003, hx, y0 + .8, z + sg * .011, { rx: sg * PI / 2, seg: 12 });
+      });
+    });
+  }
+  /* —— 大正的玻璃拉门：上部透明、下部磨砂、腰板 —— */
+  function glassSlider(B, cx, w, h, y0, z, o) {
+    o = o || {};
+    const wood = o.wood || 'hinoki', fw = .042, d = .03, koshi = o.koshi == null ? .32 : o.koshi;
+    B.box(wood, fw, h, d, cx - w / 2 + fw / 2, y0, z); B.box(wood, fw, h, d, cx + w / 2 - fw / 2, y0, z);
+    B.box(wood, w - 2 * fw, .045, d, cx, y0 + h - .045, z); B.box(wood, w - 2 * fw, .06, d, cx, y0, z);
+    let gy = y0 + .06;
+    if (koshi) { B.box(wood, w - 2 * fw, koshi - .06, .014, cx, gy, z); B.box(wood, w - 2 * fw, .035, d, cx, y0 + koshi, z); gy = y0 + koshi + .035; }
+    const iw = w - 2 * fw, top = y0 + h - .045, ih = top - gy, n = o.lites || (ih > 1.2 ? 4 : ih > .7 ? 3 : 2);
+    const fr = o.frost == null ? .45 : o.frost; // 下部磨砂的比例
+    for (let k = 1; k < n; k++) B.box(wood, iw, .024, .026, cx, gy + k * ih / n - .012, z);
+    if (o.vbar) B.box(wood, .022, ih, .026, cx, gy, z);
+    const fh = Math.round(n * fr) * ih / n;
+    if (fh > 0) B.plane('frostedGlass', iw, fh, cx, gy, z);
+    if (ih - fh > 0) B.plane('glass', iw, ih - fh, cx, gy + fh, z);
+  }
+  /* —— 格子户：细密竖格子 + 后衬磨砂玻璃 —— */
+  function latticeSlider(B, cx, w, h, y0, z, o) {
+    const wood = (o && o.wood) || 'darkTimber', fw = .045, d = .032;
+    B.box(wood, fw, h, d, cx - w / 2 + fw / 2, y0, z); B.box(wood, fw, h, d, cx + w / 2 - fw / 2, y0, z);
+    B.box(wood, w - 2 * fw, .05, d, cx, y0 + h - .05, z); B.box(wood, w - 2 * fw, .1, d, cx, y0, z);
+    const iw = w - 2 * fw, gy = y0 + .1, ih = h - .15;
+    B.plane('frostedGlass', iw, ih, cx, gy, z - .006);
+    const n = Math.round(iw / .038);
+    for (let k = 1; k < n; k++) B.box(wood, .014, ih, .02, cx - iw / 2 + k * iw / n, gy, z + .006);
+    [.32, .62].forEach(t => B.box(wood, iw, .03, .026, cx, gy + ih * t, z + .002));
+  }
+  /* —— 板户（厨房）：竖板 + 横栈 + 铁引手 —— */
+  function boardSlider(B, cx, w, h, y0, z) {
+    const n = Math.max(3, Math.round(w / .2)), bw = (w - .06) / n;
+    B.box('darkTimber', .03, h, .032, cx - w / 2 + .015, y0, z); B.box('darkTimber', .03, h, .032, cx + w / 2 - .015, y0, z);
+    for (let k = 0; k < n; k++) B.box('sugi', bw - .003, h - .04, .02, cx - w / 2 + .03 + bw * (k + .5), y0 + .02, z);
+    [.15, h * .5, h - .2].forEach(y => [-1, 1].forEach(sg => B.box('darkTimber', w - .06, .05, .012, cx, y0 + y, z + sg * .015)));
+    [-1, 1].forEach(sg => B.box('iron', .03, .09, .006, cx + w / 2 - .07, y0 + .85, z + sg * .022));
+  }
+
+  /* —— 西式上下推拉窗（double-hung sash） —— */
+  function sashWindow(B, w, h, s, t, si, trim, o) {
+    o = o || {};
+    const ii = si || 1, zf = si ? -ii * Math.max(0, t / 2 - .065) : 0, L = .022;
+    B.box(trim, L, h, t + .004, -w / 2 + L / 2, s, 0); B.box(trim, L, h, t + .004, w / 2 - L / 2, s, 0);
+    B.box(trim, w, L, t + .004, 0, s + h - L, 0);
+    const iw = w - 2 * L, ih = h - L, mid = s + ih * (o.split || .5);
+    [-1, 1].forEach(k => B.box('rope', .005, ih * .3, .005, k * (iw / 2 - .036), s + ih * .66, zf - ii * .022)); // 吊窗绳
+    const sx = iw - .06, cols = o.cols || 2;
+    const sashes = [{ y0: mid - .018, y1: s + ih, z: zf - ii * .022, top: true, rows: o.rowsU || 1 }, { y0: s, y1: mid + .018, z: zf + ii * .022, rows: o.rowsL || 1 }];
+    sashes.forEach(S => {
+      const sh = S.y1 - S.y0, st = .048, d = .04;
+      B.box(trim, st, sh, d, -sx / 2 + st / 2, S.y0, S.z); B.box(trim, st, sh, d, sx / 2 - st / 2, S.y0, S.z);
+      const rb = S.top ? .036 : .075, rt = S.top ? .055 : .036;
+      B.box(trim, sx - 2 * st, rb, d, 0, S.y0, S.z); B.box(trim, sx - 2 * st, rt, d, 0, S.y1 - rt, S.z);
+      const gx = sx - 2 * st, gy0 = S.y0 + rb, gh = S.y1 - rt - gy0;
+      for (let c = 1; c < cols; c++) B.box(trim, .018, gh, .026, -gx / 2 + c * gx / cols, gy0, S.z);
+      for (let r = 1; r < S.rows; r++) B.box(trim, gx, .018, .026, 0, gy0 + r * gh / S.rows - .009, S.z);
+      if (o.lancet && S.top) { const r0 = gx / 2; B.ext(trim, [[-gx / 2, 0], [-gx / 2, -r0 * .8], [-gx * .2, -r0 * .1], [0, 0]], .026, 0, S.y1 - rt, S.z); B.ext(trim, [[gx / 2, 0], [gx / 2, -r0 * .8], [gx * .2, -r0 * .1], [0, 0]], .026, 0, S.y1 - rt, S.z); }
+      B.plane('windowGlass', gx, gh, 0, gy0, S.z);
+    });
+    // 月牙锁与提手
+    B.box('brass', .07, .012, .05, 0, mid + .018, zf); B.box('brass', .04, .01, .014, .025, mid + .03, zf + ii * .01);
+    // 室内：窗台板、下裙板、贴脸
+    const faces = si ? [ii] : [1, -1];
+    faces.forEach(sg => {
+      const za = si ? zf + ii * .045 : sg * .02, zb = sg * (t / 2 + .045);
+      B.box(trim, w + .2, .032, Math.abs(zb - za), 0, s - .032, (za + zb) / 2);
+      B.box(trim, w + .2, .024, .02, 0, s - .028, zb);
+      if (s > .3) B.box(trim, w + .08, .11, .022, 0, s - .032 - .11, sg * (t / 2 + .011));
+    });
+    westCasing(B, w, h, t, faces, trim, o.head || 'plain', { y0: s, cw: .1 });
+    if (o.dressExt && si) { // 外侧：简单贴脸与石窗台（孤岛洋馆由外立面工具另外装饰）
+      const se = -ii;
+      [-1, 1].forEach(k => B.box(trim, .09, h + .04, .03, k * (w / 2 + .045), s, se * (t / 2 + .015)));
+      B.box(trim, w + .18, .09, .03, 0, s + h, se * (t / 2 + .015)); B.box(trim, w + .26, .03, .07, 0, s + h + .09, se * (t / 2 + .035));
+      B.box('stoneGrey', w + .2, .06, t / 2 + .08, 0, s - .06, se * (t / 4 + .04), { rx: se * .08 });
+    }
+  }
+  /* —— 山庄的平开窗：中梃、横梃、四块玻璃、铁撑杆 —— */
+  function casement(B, w, h, s, t, si, trim) {
+    const ii = si || 1, zf = si ? -ii * Math.max(0, t / 2 - .07) : 0, fw = .06;
+    B.box(trim, fw, h, t * .6, -w / 2 + fw / 2, s, zf); B.box(trim, fw, h, t * .6, w / 2 - fw / 2, s, zf);
+    B.box(trim, w, fw, t * .6, 0, s + h - fw, zf); B.box(trim, w, fw, t * .6, 0, s, zf);
+    B.box(trim, fw * .8, h - 2 * fw, .07, 0, s + fw, zf);
+    const ty = s + h * .7; B.box(trim, w - 2 * fw, .05, .07, 0, ty, zf);
+    [-1, 1].forEach(k => {
+      const cx = k * (w / 4 + fw * .1), cw = w / 2 - fw * 1.4;
+      B.box(trim, cw, .035, .045, cx, s + fw, zf + ii * .02); B.box(trim, cw, .035, .045, cx, ty - .035, zf + ii * .02);
+      B.box(trim, .035, ty - s - fw, .045, cx - k * (cw / 2 - .0175), s + fw, zf + ii * .02);
+      B.box(trim, cw, .02, .03, cx, s + fw + (ty - s - fw) / 2, zf + ii * .02);
+      B.plane('windowGlass', cw - .06, ty - s - fw - .07, cx, s + fw + .035, zf + ii * .02);
+      B.plane('windowGlass', cw - .02, s + h - fw - ty - .05, cx, ty + .05, zf);
+      B.box('iron', .22, .01, .012, cx + k * .05, s + fw + .02, zf + ii * .05);
+    });
+    B.box(trim, w + .16, .05, t / 2 + .06, 0, s - .05, ii * (t / 4 + .03));
+    [-1, 1].forEach(k => B.box(trim, .12, h + .05, .04, k * (w / 2 + .06), s - .05, ii * (t / 2 + .02)));
+    B.box(trim, w + .28, .12, .045, 0, s + h, ii * (t / 2 + .022));
+  }
+  /* —— 和式玻璃窗（引违い）：敷居、鸭居、两扇玻璃拉窗 —— */
+  function jpGlassWindow(B, w, h, s, t, si, trim, o) {
+    o = o || {};
+    const ii = si || 1, zb = si ? -ii * Math.max(.03, t / 2 - .05) : 0;
+    B.box(trim, w, .045, Math.min(t, .14), 0, s - .045, zb); B.box(trim, w, .06, Math.min(t, .14), 0, s + h - .045, zb);
+    const lw = w / 2 + .02;
+    [-1, 1].forEach(k => glassSlider(B, k * (w / 4 - .01), lw, h - .05, s, zb + k * .018, { wood: trim === 'white' ? 'white' : 'hinoki', koshi: 0, frost: o.frost != null ? o.frost : (s < 1 ? .4 : 0), lites: h > 1.1 ? 3 : 2 }));
+    // 室内额缘
+    const faces = si ? [ii] : [1, -1];
+    faces.forEach(sg => {
+      [-1, 1].forEach(k => B.box(trim, .05, h + .1, .02, k * (w / 2 + .025), s - .05, sg * (t / 2 + .01)));
+      B.box(trim, w + .1, .05, .02, 0, s + h, sg * (t / 2 + .01)); B.box(trim, w + .1, .03, .05, 0, s - .05, sg * (t / 2 + .015));
+    });
+    if (o.lattice && si) { // 面格子
+      const zo = -ii * (t / 2 + .05);
+      for (let x = -w / 2 + .05; x <= w / 2 - .04; x += .055) B.box('darkTimber', .022, h + .08, .03, x, s - .04, zo);
+      [.12, h - .1].forEach(y => B.box('darkTimber', w + .08, .04, .05, 0, s + y, zo));
+    }
+  }
+  /* —— 和室窗：外侧玻璃拉窗 + 内侧障子（两轨） —— */
+  function shojiWindow(B, w, h, s, t, si, trim, o) {
+    o = o || {};
+    const ii = si || 1, half = Math.max(.07, t / 2);
+    B.box(trim, w, .04, t + .01, 0, s - .04, 0); B.box(trim, w, .07, t + .01, 0, s + h - .045, 0);
+    const lw = w / 2 + .015, lh = h - .05;
+    if (si) [-1, 1].forEach(k => glassSlider(B, k * (w / 4 - .008), lw, lh, s, -ii * (half - .02 - (k > 0 ? .024 : 0)), { koshi: 0, frost: 0, lites: lh > 1.1 ? 3 : 2, wood: trim === 'darkTimber' ? 'hinoki' : trim }));
+    [-1, 1].forEach(k => shojiPanel(B, k * (w / 4 - .008), lw, lh, s, ii * (half - .02 - (k > 0 ? .024 : 0)), { pz: -ii, d: .02, pattern: o.pattern }));
+    const faces = si ? [ii] : [1, -1];
+    faces.forEach(sg => { B.box(trim, w + .06, .03, .05, 0, s - .04, sg * (t / 2 + .02)); });
+  }
+
+  /* —— 暖帘：几块分片，带布褶，挂在竹竿上 —— */
+  function noren(B, w, h, t, side, op) {
+    const tex = MMG.localMat('noren' + (op.char || '') + (op.color || ''), MMG.tex('noren', { char: op.char || '湯', color: op.color || '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
+    const n = w > 1.5 ? 4 : 3, L = Math.min(1.05, h * .5), z = side * (t / 2 + .06), pw = (w - .02) / n;
+    for (let i = 0; i < n; i++) {
+      const g = new THREE.PlaneGeometry(pw - .012, L, 4, 6);
+      const p = g.attributes.position, uv = g.attributes.uv;
+      for (let k = 0; k < p.count; k++) {
+        const u = (p.getX(k) / (pw - .012) + .5), v = (p.getY(k) / L + .5);
+        p.setZ(k, Math.sin(u * TAU * 1.5 + i * 1.7) * .012 * (1.4 - v) + (1 - v) * (1 - v) * .03 * side);
+        uv.setX(k, (i + u) / n);
+      }
+      g.computeVertexNormals();
+      g.translate(-w / 2 + .01 + pw * (i + .5), h - .04 - L / 2, 0);
+      B.put(tex, g, 0, 0, z, {});
+      B.box('rope', .012, .05, .012, -w / 2 + .01 + pw * (i + .5) - pw * .3, h - .06, z); B.box('rope', .012, .05, .012, -w / 2 + .01 + pw * (i + .5) + pw * .3, h - .06, z);
+    }
+    B.cyl('bamboo', .016, .016, w + .22, w / 2 + .11, h - .03, z, { rz: PI / 2, seg: 8 });
+    [-1, 1].forEach(k => B.box('darkTimber', .04, .08, .07, k * (w / 2 + .08), h - .06, side * (t / 2 + .035)));
+  }
+
+  /* ================= openingDress ================= */
   MMG.openingDress = function (kit, fr, kind, w, h, sill, t, op, wo) {
+    if (kind === 'gap') return;
     const trim = wo.trim || 'white';
     const jp = /shoji|fusuma|sliding|kura|noren|amado/.test(kind) || trim === 'darkTimber';
-    const ft = .07; // 框宽
-    const frame = (yy, hh, depth) => {
-      fr.box(ft, hh, depth, trim, -w / 2 + ft / 2, yy, 0);
-      fr.box(ft, hh, depth, trim, w / 2 - ft / 2, yy, 0);
-      fr.box(w, ft, depth, trim, 0, yy + hh - ft, 0);
-    };
-    if (kind === 'gap') return;
+    const L = { layer: wo.layer || 'main' };
+    const wp = fr.world(0, 0, 0), sd = hash(wp.x, wp.z, 3);
+    const info = sideInfo(kit, fr, t), si = info.si;
+    const wallTop = Math.max(h + .2, (wo.y0 || 0) + (wo.h || 3.2) - (op.base != null ? op.base : (wo.y0 || 0)));
+    const B = new Bag();
+    const rStyle = r => !r ? 'plain' : ['rosette', 'cornice', 'plain', 'rosette'][Math.floor(hash(r.c[0], r.c[1], 9) * 4)];
+    const jpPosts = (yTop) => [-1, 1].forEach(k => B.box(trim, .105, Math.min(yTop, wallTop), t + .03, k * (w / 2 + .052), 0, 0));
+
+    /* —— 窗 —— */
     if (kind === 'window' || kind === 'tallwin' || kind === 'bay') {
-      const y0 = sill;
-      frame(y0, h, t + .06);
-      fr.box(w + .14, .06, t + .2, trim, 0, y0 - .06, 0); // 窗台
-      fr.box(w, ft * .7, t * .4, trim, 0, y0, 0);
-      fr.box(.04, h, .05, trim, 0, y0, 0);
-      fr.box(w, .04, .05, trim, 0, y0 + h * .55, 0);
-      const g = new THREE.PlaneGeometry(w - .1, h - .1);
-      g.translate(0, y0 + h / 2, 0);
-      fr.geom(g, 'windowGlass', 0, 0, 0, { local: true, cast: false });
-      return;
+      const r = info.room;
+      if (jp) {
+        if (r && /^(logs|wp|tile|stoneWall|brick)/.test(r.wall)) casement(B, w, h, sill, t, si, trim);
+        else { jpGlassWindow(B, w, h, sill, t, si, trim, { lattice: sill > 1.25, frost: sill > 1.25 ? .6 : null }); jpPosts(wallTop); }
+      } else {
+        const tall = kind === 'tallwin' || h > 2;
+        sashWindow(B, w, h, sill, t, si, trim, { cols: w > 1.25 || (tall && sd < .5) ? 3 : 2, rowsU: tall ? 2 : (sd < .4 ? 2 : 1), rowsL: tall ? 2 : (sd < .4 ? 2 : 1), head: 'plain', dressExt: trim !== 'white', lancet: kind === 'tallwin' && trim === 'white' && sd < .5 });
+      }
+      B.into(fr, L); return;
     }
-    if (kind === 'shojiwin') {
-      frame(sill, h, t + .04);
-      const m = MMG.localMat('shoji', MMG.tex('shoji'), { emissive: 0x3a2c18, side: THREE.DoubleSide, roughness: .9 });
-      const g = new THREE.PlaneGeometry(w - .1, h - .1); g.translate(0, sill + h / 2, 0);
-      fr.geom(g, m, 0, 0, 0, { local: true, cast: false });
-      return;
-    }
-    if (kind === 'glasswall') { // 温室玻璃
-      frame(sill, h, t + .04);
-      for (let k = 1; k < 3; k++) fr.box(.04, h, .05, 'white', -w / 2 + k * w / 3, sill, 0);
-      const g = new THREE.PlaneGeometry(w - .1, h - .1); g.translate(0, sill + h / 2, 0);
-      fr.geom(g, 'glass', 0, 0, 0, { local: true, cast: false });
-      return;
+    if (kind === 'shojiwin') { shojiWindow(B, w, h, sill, t, si, trim, { pattern: sd < .35 ? 'yoko' : null }); jpPosts(wallTop); B.into(fr, L); return; }
+    if (kind === 'glasswall') { // 温室：细白框、横档、玻璃
+      const ii = si || 1;
+      [-1, 1].forEach(k => B.box(trim, .05, h, .07, k * (w / 2 - .025), sill, 0));
+      B.box(trim, w, .06, .07, 0, sill + h - .06, 0); B.box(trim, w, .07, .09, 0, sill, 0);
+      B.box(trim, .035, h - .13, .05, 0, sill + .07, 0);
+      [.62, .82].forEach(tt => B.box(trim, w - .1, .035, .05, 0, sill + h * tt, 0));
+      B.plane('windowGlass', w - .1, h - .13, 0, sill + .07, 0);
+      B.box(trim, w + .04, .03, .14, 0, sill - .03, ii * .03);
+      B.into(fr, L); return;
     }
     if (kind === 'noren') {
-      frame(0, h, t + .04);
-      const m = MMG.localMat('noren' + (op.char || ''), MMG.tex('noren', { char: op.char || '湯', color: op.color || '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
-      const g = new THREE.PlaneGeometry(w - .12, .9); g.translate(0, h - .5, 0);
-      fr.geom(g, m, 0, 0, t / 2 + .03, { local: true, cast: false });
-      return;
+      const [ra, rb] = connRooms(kit, op);
+      let side = si ? -si : 1;
+      if (info.rp && info.rm) side = info.rp.corridor || /corridor/.test(info.rp.kind) ? 1 : -1;
+      noren(B, w, h, t, side, op);
+      B.box(trim, w, .08, t + .02, 0, h - .04, 0); jpPosts(h + .5);
+      B.box('hinoki', w, .02, t + .02, 0, 0, 0);
+      B.into(fr, L); return;
     }
-    if (kind === 'open' || kind === 'arch') { if (kind === 'arch') frame(0, h, t + .05); return; }
+    if (kind === 'open') return;
+    if (kind === 'arch') {
+      if (jp) { // 宽开口：柱 + 差鸭居
+        jpPosts(wallTop); B.box(trim, w + .2, .24, t + .04, 0, h - .02, 0); B.box(trim, w + .2, .05, t + .07, 0, h + .2, 0);
+        B.box('hinoki', w, .02, t + .02, 0, 0, 0);
+      } else { // 弓形拱：拱肩填充（两侧各用本侧墙面材质）、拱圈贴脸、拱心石、壁柱
+        const r = Math.min(.42, w * .16), R = ((w / 2) ** 2 + r * r) / (2 * r), th = Math.atan2(R - r, w / 2);
+        const pts = [[-w / 2, h + .002], [-w / 2, h - r]];
+        for (let k = 0; k <= 16; k++) { const a = PI - th - (PI - 2 * th) * k / 16; pts.push([Math.cos(a) * R, h - R + Math.sin(a) * R]); }
+        pts.push([w / 2, h + .002]);
+        [[1, wo.matA], [-1, wo.matB || wo.matA]].forEach(([sg, m]) => { if (m) fr.geom(extGeo(pts, t / 2, 0, 8), m, 0, 0, sg * t / 4, { layer: L.layer, vOff: wo.vOff != null ? wo.vOff : wo.y0 }); });
+        const band = [];
+        for (let k = 0; k <= 16; k++) { const a = PI - th - (PI - 2 * th) * k / 16; band.push([Math.cos(a) * (R + .11), h - R + Math.sin(a) * (R + .11)]); }
+        for (let k = 16; k >= 0; k--) { const a = PI - th - (PI - 2 * th) * k / 16; band.push([Math.cos(a) * R, h - R + Math.sin(a) * R]); }
+        [-1, 1].forEach(sg => {
+          B.ext(trim, band, .024, 0, 0, sg * (t / 2 + .012));
+          B.ext(trim, [[-.07, 0], [.07, 0], [.09, .22], [-.09, .22]], .05, 0, h - .1, sg * (t / 2 + .025));
+          [-1, 1].forEach(k => {
+            B.box(trim, .13, h - r, .03, k * (w / 2 + .065), 0, sg * (t / 2 + .015));
+            B.box(trim, .17, .26, .04, k * (w / 2 + .065), 0, sg * (t / 2 + .02));
+            B.box(trim, .19, .08, .05, k * (w / 2 + .065), h - r - .08, sg * (t / 2 + .025));
+            B.box(trim, .03, h - r - .34, .036, k * (w / 2 + .065), .26, sg * (t / 2 + .018));
+          });
+        });
+        [-1, 1].forEach(k => B.box(trim, .022, h - r, t + .004, k * (w / 2 - .011), 0, 0));
+        B.box('oakFurn', w, .015, t + .02, 0, 0, 0);
+      }
+      B.into(fr, L); return;
+    }
 
     /* —— 有门扇的门 —— */
-    frame(0, h, t + .05);
-    const world = fr.world(0, 0, 0), ang = fr.angle();
-    const door = { x: world.x, z: world.z, ang, kind, w, h, open: 0, target: 0, leaves: [], link: op.conn, locked: false };
-    const mkLeaf = (lw, matKey, isSlide, side) => {
-      const pivot = new THREE.Group();
-      const leaf = new THREE.Group();
-      let mesh;
-      if (isSlide) {
-        const mat = matKey === 'fusuma' ? MMG.localMat('fusuma', MMG.tex('fusuma'), { side: THREE.DoubleSide, roughness: .8 })
-          : MMG.localMat('shojiDoor', MMG.tex('shoji'), { emissive: 0x3a2c18, side: THREE.DoubleSide, roughness: .9 });
-        const geo = new THREE.BoxGeometry(lw, h - .04, .035);
-        mesh = new THREE.Mesh(geo, [MMG.mat('darkTimber'), MMG.mat('darkTimber'), MMG.mat('darkTimber'), MMG.mat('darkTimber'), mat, mat]);
-        mesh.position.set(0, h / 2, 0);
-        leaf.add(mesh);
-      } else {
-        const heavy = kind === 'kura';
-        mesh = new THREE.Mesh(new THREE.BoxGeometry(lw - .02, h - .03, heavy ? .16 : .05), MMG.mat(matKey));
-        mesh.position.set(side * (lw / 2), h / 2, 0);
-        leaf.add(mesh);
-        if (!heavy) {
-          [h * .28, h * .7].forEach(yy => {
-            const pnl = new THREE.Mesh(new THREE.BoxGeometry(lw * .62, h * .3, .07), MMG.mat(matKey === 'white' ? 'white' : 'walnut'));
-            pnl.position.set(side * (lw / 2), yy, 0); leaf.add(pnl);
-          });
-          const knob = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), MMG.mat('brass'));
-          knob.position.set(side * (lw - .12), h * .47, .06); leaf.add(knob);
-          const knob2 = knob.clone(); knob2.position.z = -.06; leaf.add(knob2);
-        } else {
-          const bar = new THREE.Mesh(new THREE.BoxGeometry(lw * .8, .08, .2), MMG.mat('iron'));
-          bar.position.set(side * lw / 2, h * .5, 0); leaf.add(bar);
-        }
+    const ang = fr.angle();
+    const door = { x: wp.x, z: wp.z, ang, kind, w, h, open: 0, target: 0, leaves: [], link: op.conn, locked: false };
+    door._op = op;
+    const [ra, rb] = connRooms(kit, op);
+    const kinds = [ra, rb].filter(Boolean).map(r => r.kind).join(' ');
+    const service = /kitchen|servant|storage|cellar|boiler|linen|stoveRoom|attic/.test(kinds);
+    const place = (obj, lx, lz) => { const p = fr.world(lx, 0, lz || 0); obj.position.copy(p); obj.rotation.y = ang; kit.dyn(obj, 'doors'); };
+    const mkPivot = meshes => { const pivot = new THREE.Group(), leaf = new THREE.Group(); meshes.forEach(m => leaf.add(m)); pivot.add(leaf); return { pivot, leaf }; };
+
+    if (/shoji|fusuma|sliding|amado/.test(kind)) {
+      /* 和式拉门：敷居、鸭居、柱、（两间和室之间的）欄間；门扇收进墙体（引き込み戸） */
+      B.box('hinoki', w + .02, .03, t + .012, 0, 0, 0); B.box('darkTimber', w, .004, .012, 0, .03, 0);
+      B.box(trim, w + .02, .08, t + .014, 0, h - .045, 0);
+      jpPosts(wallTop);
+      const bothTatami = ra && rb && ra.floor === 'tatami' && rb.floor === 'tatami';
+      if ((kind === 'fusuma' || kind === 'shoji') && bothTatami && wallTop - h > .85) { // 欄間
+        const y0 = h + .15, rh = Math.min(.42, wallTop - h - .4);
+        B.box('black', w, rh, t * .6, 0, y0, 0);
+        [-1, 1].forEach(sg => {
+          const z = sg * (t / 2 + .012);
+          B.box(trim, w, .035, .03, 0, y0 - .02, z); B.box(trim, w, .035, .03, 0, y0 + rh - .015, z);
+          if (sd < .5) for (let x = -w / 2 + .03; x < w / 2 - .01; x += .032) B.box('hinoki', .012, rh, .016, x, y0, z); // 筬欄間
+          else { for (let k = 1; k < 8; k++) B.box('hinoki', .014, rh, .016, -w / 2 + k * w / 8, y0, z); B.box('hinoki', w, .014, .016, 0, y0 + rh / 2, z); B.plane('washi', w - .02, rh - .02, 0, y0 + .01, z - sg * .006); }
+        });
       }
-      mesh.castShadow = true;
-      pivot.add(leaf);
-      return { pivot, leaf };
-    };
-    const place = (obj, lx) => {
-      const p = fr.world(lx, 0, 0);
-      obj.position.copy(p); obj.rotation.y = ang;
-      kit.dyn(obj, 'doors');
-    };
-    if (kind === 'double') {
-      [-1, 1].forEach(side => {
-        const L = mkLeaf(w / 2, wo.ext ? 'mahogany' : 'walnut', false, -side);
-        place(L.pivot, side * w / 2);
-        door.leaves.push({ pivot: L.pivot, base: ang, swing: side, slide: false });
-      });
-    } else if (/shoji|fusuma|sliding/.test(kind)) {
-      const L = mkLeaf(w, kind === 'fusuma' ? 'fusuma' : 'shoji', true, 1);
-      place(L.pivot, 0);
-      L.pivot.position.add(new THREE.Vector3(Math.sin(ang), 0, Math.cos(ang)).multiplyScalar(t / 2 + .03));
-      door.leaves.push({ pivot: L.pivot, base: ang, slide: true, w, origin: L.pivot.position.clone(), dir: new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang)) });
-    } else {
-      const matKey = kind === 'kura' ? 'plasterWhite' : (op.mat || (trim === 'white' ? 'white' : 'walnut'));
-      const L = mkLeaf(w, matKey === 'white' ? 'mahogany' : matKey, false, 1);
-      place(L.pivot, -w / 2);
-      door.leaves.push({ pivot: L.pivot, base: ang, swing: op.swing || 1, slide: false });
+      B.into(fr, L);
+      const lh = h - .085, y0 = .03, two = w >= 1.25, n = two ? 2 : 1, lw = two ? w / 2 + .012 : w - .01;
+      let sub = kind;
+      if (kind === 'sliding') sub = /kitchen/.test(kinds) ? 'board' : /dressing|bath|onsen|rotenburo/.test(kinds) ? 'glassF' : /ryokanRoom|guestEnd|hanare/.test(kinds) || (ra && /^gr_/.test(ra.id)) || (rb && /^gr_/.test(rb.id)) ? 'lattice' : 'glass';
+      const fv = Math.floor(hash((ra && ra.c[0]) || 0, (rb && rb.c[1]) || 0, 5) * 5);
+      const paint = MMG.localMat('fusumaV' + fv, MMG.tex('fusuma', { v: fv }), { roughness: .8 });
+      const dirx = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
+      for (let i = 0; i < n; i++) {
+        const k = two ? (i ? 1 : -1) : -1; // 往哪边收
+        const LB = new Bag();
+        if (sub === 'fusuma') fusumaLeaf(LB, 0, lw, lh, y0, 0, paint, two ? i * .5 : .25, two ? i * .5 + .5 : .75);
+        else if (sub === 'shoji') shojiPanel(LB, 0, lw, lh, y0, 0, { koshi: .26, pz: si || 1, yukimi: sd > .7 });
+        else if (sub === 'board') boardSlider(LB, 0, lw, lh, y0, 0);
+        else if (sub === 'lattice') latticeSlider(LB, 0, lw, lh, y0, 0);
+        else glassSlider(LB, 0, lw, lh, y0, 0, { frost: sub === 'glassF' ? .75 : .5, vbar: sd > .6 });
+        const Lf = mkPivot(LB.meshes());
+        const cx = two ? k * w / 4 : 0;
+        place(Lf.pivot, cx, 0);
+        door.leaves.push({ pivot: Lf.pivot, base: ang, slide: true, w: lw, origin: Lf.pivot.position.clone(), dir: dirx.clone().multiplyScalar(two ? -k : 1), _k: k });
+      }
+      kit.addDoor(door); return;
     }
+
+    if (kind === 'kura') {
+      /* 土藏：观音开的厚土扉（段状的门边）、铁铰链与铆钉 */
+      const ii = si || 1, se = -ii;
+      for (let s3 = 0; s3 < 3; s3++) { const m = .08 + s3 * .09, pz = .06 + s3 * .05; [-1, 1].forEach(k => B.box('plasterWhite', m, h + m, pz, k * (w / 2 + m / 2), 0, se * (t / 2 + pz / 2))); B.box('plasterWhite', w + 2 * m, m, pz, 0, h, se * (t / 2 + pz / 2)); }
+      B.box('stoneGrey', w + .5, .12, t + .3, 0, -.1, 0); B.box('darkTimber', w, .06, t, 0, 0, 0);
+      [-1, 1].forEach(k => B.box('darkTimber', .06, h, t, k * (w / 2 - .03), 0, 0));
+      B.into(fr, L);
+      const lw = w / 2 - .03, lh = h - .03, T = .2;
+      [-1, 1].forEach(side => {
+        const LB = new Bag(), s = -side, X = u => s * u;
+        const zq = se * .02;
+        LB.box('plasterWhite', lw, lh, T - .06, X(lw / 2), 0, zq);
+        LB.box('plasterWhite', lw - .05, lh - .06, .04, X(lw / 2 + .01), .03, zq + se * (T / 2 - .01));
+        LB.box('plasterWhite', lw - .11, lh - .16, .03, X(lw / 2 + .03), .08, zq + se * (T / 2 + .02));
+        LB.box('darkTimber', lw, lh, .03, X(lw / 2), 0, zq - se * (T / 2 - .015));
+        [.3, lh / 2, lh - .3].forEach(y => { LB.box('iron', lw * .55, .06, .01, X(lw * .27), y, zq + se * (T / 2 + .005)); LB.cyl('iron', .025, .025, .14, X(0), y - .04, zq, { seg: 8 }); });
+        for (let r = 0; r < 5; r++) for (let c = 0; c < 3; c++) LB.sph('iron', .013, X(.12 + c * (lw - .24) / 2), .35 + r * (lh - .7) / 4, zq + se * (T / 2 + .052), { seg: 6, seg2: 4 });
+        LB.torus('iron', .05, .008, X(lw - .1), lh * .48, zq + se * (T / 2 + .06), { seg: 12 });
+        const Lf = mkPivot(LB.meshes());
+        place(Lf.pivot, side * (w / 2 - .03), 0);
+        door.leaves.push({ pivot: Lf.pivot, base: ang, swing: side * se, slide: false });
+      });
+      kit.addDoor(door); return;
+    }
+
+    /* —— 西式平开门（单扇 / 双扇 / 玻璃门）、山庄的板门 —— */
+    const era = ERA().id;
+    const plank = kind === 'door' && trim === 'darkTimber';
+    const T = wo.ext ? .055 : .045;
+    const tall = h >= 2.62 && !plank;
+    const tr = tall ? Math.min(.55, h - 2.2) : 0, lh = tall ? h - tr - .07 : h - .012;
+    let style;
+    if (kind === 'glassdoor') style = 'glazed';
+    else if (kind === 'double') style = wo.ext ? 'half' : (sd < .45 ? 'glazed' : sd < .75 ? 'six' : 'half');
+    else if (wo.ext) style = 'half';
+    else if (service) style = 'four';
+    else style = era === 'postwar' ? (sd < .5 ? 'five' : 'four') : (sd < .55 ? 'six' : 'four');
+    const woodKey = op.mat || (op.conn && op.conn.mat) || (plank ? 'darkTimber' : wo.ext ? 'walnut' : service ? 'paintCream' : trim === 'white' ? 'mahogany' : 'walnut');
+    const glazed = /glazed|half/.test(style);
+    const M = { wood: woodKey, metal: plank ? 'iron' : 'brass', glass: /servant|bath|dressing/.test(kinds) ? 'frostedGlass' : 'glass' };
+    if (!glazed && !plank && era === 'taisho') M.knob = 'porcelain';
+    const handle = plank ? 'latch' : era === 'postwar' ? 'lever' : 'knob';
+    // 门框
+    const Lw = .026;
+    B.box(trim, Lw, h, t + .006, -w / 2 + Lw / 2, 0, 0); B.box(trim, Lw, h, t + .006, w / 2 - Lw / 2, 0, 0); B.box(trim, w, Lw, t + .006, 0, h - Lw, 0);
+    B.box(wo.ext ? 'marble' : 'oakFurn', w + .02, .016, t + .03, 0, 0, 0);
+    if (tall) {
+      B.box(trim, w, .07, t * .7, 0, lh + .012, 0);
+      B.plane(M.glass === 'frostedGlass' ? 'frostedGlass' : 'windowGlass', w - 2 * Lw, tr - .02, 0, lh + .082, 0);
+      const nb = sd < .5 ? 4 : 2;
+      for (let k = 1; k < nb; k++) B.box(trim, .02, tr - .02, .03, -w / 2 + Lw + (w - 2 * Lw) * k / nb, lh + .082, 0);
+      if (nb === 2) B.torus(trim, Math.min(tr * .7, w * .3), .012, 0, lh + .082, 0, { arc: PI, seg: 14 });
+    }
+    const faces = si ? [si] : [1, -1];
+    const r0 = info.room;
+    if (plank) [-1, 1].forEach(sg => { if (si && sg !== si && trim !== 'darkTimber') return; [-1, 1].forEach(k => B.box(trim, .13, h + .12, .04, k * (w / 2 + .065), 0, sg * (t / 2 + .02))); B.box(trim, w + .38, .16, .05, 0, h, sg * (t / 2 + .025)); });
+    else westCasing(B, w, h, t, wo.ext && trim === 'white' ? faces : [1, -1], trim, kind === 'double' ? (wallTop - h > .9 ? 'pediment' : 'cornice') : rStyle(r0), { plinth: true, avail: wallTop - h });
+    const two = kind === 'double';
+    const lw = two ? (w - 2 * Lw - .008) / 2 : w - 2 * Lw - .006;
+    const swing0 = op.swing || 1;
+    const leafOf = (s, swing) => -s * swing; // 开启方向一侧的 z 符号
+    const sides = two ? [-1, 1] : [0];
+    sides.forEach(side => {
+      const s = two ? -side : 1, swing = two ? side : swing0, of = leafOf(s, swing);
+      // 门挡条：在关门一侧
+      const stopZ = -of * (T / 2 + .009);
+      if (!two || side < 0) { [-1, 1].forEach(k => B.box(trim, .014, lh, .018, k * (w / 2 - Lw - .007), 0, stopZ)); B.box(trim, w - 2 * Lw, .014, .018, 0, lh - .014, stopZ); }
+      const LB = new Bag(), X = u => s * u;
+      if (plank) plankLeaf(LB, lw, lh, X, M, T, of);
+      else westLeaf(LB, lw, lh, X, style, M, T, of, { handle, finger: !glazed && sd > .5 && !service, kick: service || wo.ext, astragal: two && side > 0 });
+      const Lf = mkPivot(LB.meshes());
+      const px = two ? side * (w / 2 - Lw - .002) : -w / 2 + Lw + .003;
+      place(Lf.pivot, px, 0);
+      door.leaves.push({ pivot: Lf.pivot, base: ang, swing, slide: false });
+    });
+    B.into(fr, L);
     kit.addDoor(door);
   };
 
+  /* 拉门的收纳距离要等墙体都建好才知道：第一次更新时，按洞口两侧实心墙的长度限制门扇的滑动行程 */
+  function initDoor(kit, d) {
+    d._init = true;
+    const op = d._op; if (!op || !d.leaves.some(l => l.slide)) return;
+    const wall = (kit.walls || []).find(w => w.openings && w.openings.includes(op)); if (!wall) return;
+    let left = op.at - op.w / 2, right = wall.len - (op.at + op.w / 2);
+    wall.openings.forEach(o => { if (o === op) return; if (o.at < op.at) left = Math.min(left, op.at - op.w / 2 - (o.at + o.w / 2)); else right = Math.min(right, o.at - o.w / 2 - (op.at + op.w / 2)); });
+    d.leaves.forEach(l => {
+      if (!l.slide) return;
+      const want = l.w - .015, two = d.leaves.length > 1; // 门扇整幅收进墙里
+      let dirS = l._k; // -1 = 收向 -x，+1 = 收向 +x
+      let avail = (dirS < 0 ? left : right) - .04;
+      if (!two && avail < want && right - .04 > avail) { dirS = 1; avail = right - .04; l.dir.multiplyScalar(-1); }
+      const travel = Math.max(.2, Math.min(want, avail));
+      l.w = travel / .92;
+    });
+  }
+
   MMG.updateDoors = function (kit, dt, people) {
     for (const d of kit.doors) {
+      if (!d._init) initDoor(kit, d);
       let near = false;
       if (!d.locked) for (const p of people) { if ((p.x - d.x) ** 2 + (p.z - d.z) ** 2 < 2.4) { near = true; break; } }
       d.target = near || d.forceOpen ? 1 : 0;
@@ -127,98 +742,217 @@ window.MMG = window.MMG || {};
   };
 
   /* ================= 西洋家具 ================= */
+  const legs4 = (w, d, inset) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [a, b, a * (w / 2 - inset), b * (d / 2 - inset)]);
+  const flame = (f, x, y, z) => { f.sphere(.011, 'fire', x, y + .012, z, { cast: false, sy: 2, seg: 6, seg2: 4 }); };
+
   P.bed = (f, o = {}) => {
     const w = o.double ? 1.6 : 1.0, L = 2.0, wood = o.wood || 'walnut';
     f.block(w + .14, L + .1);
     MMG.searchSpot(f, 'bed', { x: w / 2 + .3, y: .55, z: -L / 2 + .5 });
-    f.box(w + .1, .35, L, wood, 0, 0, 0);
-    f.box(w, .2, L - .1, 'linen', 0, .35, .02);
-    f.box(w + .02, .12, L * .62, o.blanket || 'velvetRed', 0, .5, L * .17);
-    f.box(w * .8, .12, .35, 'linen', 0, .55, -L / 2 + .3);
-    f.box(w + .14, 1.15, .08, wood, 0, 0, -L / 2 - .02);
-    f.box(w + .14, .65, .08, wood, 0, 0, L / 2 + .02);
-    [-1, 1].forEach(s => f.cyl(.04, .04, 1.3, 'brass', s * (w / 2 + .06), 0, -L / 2 - .02, { seg: 8 }));
+    const brass = o.brass != null ? o.brass : (!o.wood && fseed(f, 0, 0, 0) < .4);
+    const hz = -L / 2 - .02, fz = L / 2 + .02;
+    if (brass) { // 黄铜床架：车削柱、横杆、竖档与球饰
+      [-1, 1].forEach(s => {
+        [[hz, 1.3], [fz, .95]].forEach(([z, hh]) => { f.cyl(.024, .024, hh, 'brass', s * (w / 2 + .05), 0, z, { seg: 8 }); turned(f, TURN.finial, .045, .14, 'brass', s * (w / 2 + .05), hh, z, { seg: 8 }); f.cyl(.03, .03, .02, 'brass', s * (w / 2 + .05), .05, z, { seg: 8 }); });
+      });
+      [[hz, [.45, 1.0, 1.22]], [fz, [.45, .75, .88]]].forEach(([z, ys]) => {
+        ys.forEach(y => f.cyl(.012, .012, w + .1, 'brass', 0 + (w + .1) / 2, y, z, { rz: PI / 2, seg: 6 }));
+        const n = Math.round(w / .16);
+        for (let k = 1; k < n; k++) { const x = -w / 2 - .05 + k * (w + .1) / n; f.cyl(.007, .007, ys[ys.length - 2] - ys[0], 'iron', x, ys[0], z, { seg: 4 }); if (k % 2) f.sphere(.016, 'brass', x, (ys[0] + ys[ys.length - 2]) / 2, z, { seg: 6, seg2: 4 }); }
+        ring4(f, Math.min(.22, w * .2), .01, 'brass', 0, ys[ys.length - 2] + .01, z, { arc: PI, seg: 10 });
+      });
+      [-1, 1].forEach(s => wb(f, .04, .1, L, 'iron', s * (w / 2 + .02), .3, 0));
+    } else { // 木床：车削角柱、拱形床头板与芯板、床尾板
+      [-1, 1].forEach(s => {
+        turned(f, TURN.column, .05, 1.25, wood, s * (w / 2 + .03), 0, hz, { seg: 8 }); turned(f, TURN.finial, .05, .16, wood, s * (w / 2 + .03), 1.25, hz, { seg: 8 });
+        turned(f, TURN.column, .045, .8, wood, s * (w / 2 + .03), 0, fz, { seg: 8 }); turned(f, TURN.finial, .045, .12, wood, s * (w / 2 + .03), .8, fz, { seg: 8 });
+      });
+      wb(f, w, .7, .04, wood, 0, .45, hz);
+      const ar = []; for (let k = 0; k <= 12; k++) { const t = k / 12; ar.push([-w / 2 + t * w, Math.sin(t * PI) * .18]); } ar.push([w / 2, -.05], [-w / 2, -.05]);
+      ex(f, ar, .05, wood, 0, 1.15, hz);
+      mould(f, w - .2, .5, .03, .012, wood, 0, .55, hz + .02, 1);
+      wb(f, w - .3, .4, .01, wood, 0, .6, hz + .032);
+      wb(f, w, .42, .04, wood, 0, .3, fz); mould(f, w - .16, .3, .025, .01, wood, 0, .36, fz + .02, 1);
+      wb(f, w + .02, .06, .05, wood, 0, .72, fz);
+      [-1, 1].forEach(s => wb(f, .04, .16, L, wood, s * (w / 2 + .01), .24, 0));
+    }
+    // 床垫（圆角、滚边）、床单翻边、毯子、枕头
+    cushion(f, w, L - .06, .22, 'linen', 0, .28, .01, { r: .06 });
+    f.cyl(.012, .012, L - .12, 'linen', -w / 2 + .01, .5, .01 - (L - .12) / 2, { rx: PI / 2, seg: 6 }); f.cyl(.012, .012, L - .12, 'linen', w / 2 - .01, .5, .01 - (L - .12) / 2, { rx: PI / 2, seg: 6 });
+    const bl = o.blanket || 'velvetRed';
+    cushion(f, w + .06, L * .64, .05, bl, 0, .48, L * .17, { r: .03 });
+    [-1, 1].forEach(s => wb(f, .015, .2, L * .62, bl, s * (w / 2 + .035), .32, L * .17)); // 垂下的毯边
+    wb(f, w + .06, .2, .015, bl, 0, .32, L / 2 - .02);
+    cushion(f, w + .04, .32, .055, 'linen', 0, .49, L * .17 - L * .32 + .12, { r: .03 }); // 翻折的床单
+    const np = w > 1.2 ? 2 : 1;
+    for (let k = 0; k < np; k++) { const px = np === 1 ? 0 : (k - .5) * w * .48; f.sphere(.2, 'linen', px, .58, -L / 2 + .28, { sx: w * .42 / .2 / np, sy: .3, sz: .85, seg: 10, seg2: 6 }); }
   };
   P.futon = (f, o = {}) => {
     MMG.searchSpot(f, 'futon', { y: .2, z: .2 });
-    f.box(1.0, .1, 2.0, 'futon', 0, 0, 0);
-    f.box(1.02, .12, 1.4, o.cover || 'futonRed', 0, .08, .25);
-    f.box(.5, .1, .28, 'linen', 0, .1, -.78);
+    cushion(f, 1.0, 2.0, .1, 'futon', 0, 0, 0, { r: .08 });
+    cushion(f, 1.04, 1.5, .08, o.cover || 'futonRed', 0, .09, .2, { r: .1 });
+    cushion(f, 1.06, .12, .05, 'linen', 0, .15, -.53, { r: .03 }); // 襟（被头的白布）
+    for (let k = 0; k < 6; k++) f.sphere(.01, 'linen', (k % 3 - 1) * .3, .17, -.1 + Math.floor(k / 3) * .55, { seg: 5, seg2: 4 }); // 缀线
+    f.cyl(.08, .08, .4, 'clothIndigo', 0 + (.4) / 2, .11, -.8, { rz: PI / 2, seg: 10, sz: .75 }); // 荞麦壳枕
+    wb(f, .3, .005, .15, 'linen', 0, .17, -.8);
   };
   P.desk = (f, o = {}) => {
     const w = o.w || 1.4, d = .7, wood = o.wood || 'mahogany';
     f.block(w, d);
     MMG.searchSpot(f, 'desk', { x: w / 2 - .22, y: .55, z: d / 2 + .06, w: .4, drawer: true });
-    f.box(w, .05, d, wood, 0, .74, 0);
-    f.box(.4, .72, d - .05, wood, -w / 2 + .22, .02, 0);
-    f.box(.4, .72, d - .05, wood, w / 2 - .22, .02, 0);
-    for (let k = 0; k < 3; k++) f.box(.34, .015, .01, 'brass', w / 2 - .22, .15 + k * .22, d / 2 - .02);
-    f.box(w - .8, .3, .04, wood, 0, .44, -d / 2 + .04);
+    // 两只抽屉柜（带踢脚）与中间的抽屉
+    [-1, 1].forEach(s => {
+      const cx = s * (w / 2 - .22);
+      wb(f, .42, .07, d - .02, wood, cx, 0, 0); wb(f, .44, .02, d, wood, cx, .07, 0);
+      wb(f, .4, .63, d - .06, wood, cx, .09, -.01);
+      [-1, 1].forEach(k => wb(f, .03, .63, .03, wood, cx + k * .2, .09, d / 2 - .045));
+      const hs = [.2, .2, .18];
+      let y = .1; hs.forEach(hh => { drawer(f, .34, hh - .02, wood, cx, y, d / 2 - .06); y += hh; });
+    });
+    drawer(f, w - .9, .1, wood, 0, .62, d / 2 - .06);
+    wb(f, w - .88, .3, .02, wood, 0, .42, -d / 2 + .04);
+    // 桌面：木框 + 皮革镶面 + 金线
+    wb(f, w + .04, .03, d + .04, wood, 0, .74, 0); wb(f, w + .02, .02, d + .02, wood, 0, .77, 0);
+    wb(f, w - .16, .003, d - .16, 'leatherGreen', 0, .788, 0); f.box(w - .18, .001, .004, 'gold', 0, .791, d / 2 - .09); f.box(w - .18, .001, .004, 'gold', 0, .791, -d / 2 + .09);
     f.kit.addSurf(f, w, d, .79);
     if (o.items !== false) {
-      f.cyl(.07, .09, .03, 'brass', -w / 2 + .25, .79, -.15); f.cyl(.012, .012, .3, 'brass', -w / 2 + .25, .8, -.15);
-      f.cyl(.0, .12, .1, 'velvetGreen', -w / 2 + .25, 1.06, -.1, { rx: .3 });
-      f.box(.32, .01, .24, 'paper', .1, .79, .05, { ry: .15 });
-      f.box(.28, .01, .2, 'paperOld', .3, .8, -.05, { ry: -.3 });
-      f.cyl(.03, .03, .05, 'black', .55, .79, -.2);
+      const era = o.era || ERA();
+      if (era.id === 'taisho') { // 黄铜台灯（燃气年代的样式）
+        turned(f, TURN.urnLamp, .08, .32, 'brass', -w / 2 + .25, .77, -.15, { seg: 12 });
+        f.cyl(.05, .13, .14, 'lampShade', -w / 2 + .25, 1.04, -.15, { open: true, cast: false, seg: 14 });
+        f.sphere(.03, 'lampWarm', -w / 2 + .25, 1.06, -.15, { cast: false, seg: 8, seg2: 6 });
+      } else { // 绿罩银行家台灯
+        f.box(.22, .025, .12, 'brass', -w / 2 + .25, .77, -.15); f.cyl(.008, .008, .3, 'brass', -w / 2 + .25, .79, -.18, { seg: 6 });
+        f.cyl(.07, .07, .26, 'greenShade', -w / 2 + .25 + (.26) / 2, 1.04, -.12, { rz: PI / 2, seg: 14, open: true, sz: .55 });
+        f.cyl(.012, .012, .2, 'lampWarm', -w / 2 + .25 + (.2) / 2, 1.03, -.12, { rz: PI / 2, cast: false });
+        f.cyl(.003, .003, .1, 'brass', -w / 2 + .3, .97, -.08, { seg: 4 });
+      }
+      // 吸墨台、笔盘与墨水台
+      wb(f, .46, .012, .32, 'leatherRed', .1, .77, .05, { ry: .05 }); wb(f, .42, .002, .28, 'paperOld', .1, .782, .05, { ry: .05 });
+      wb(f, .2, .03, .12, 'brass', .42, .77, -.2); [-.05, .05].forEach(x => { turned(f, TURN.cup, .025, .045, 'glass', .42 + x, .8, -.2, { seg: 8 }); f.cyl(.018, .018, .02, 'black', .42 + x, .8, -.2, { seg: 8 }); });
+      f.cyl(.003, .002, .17, 'black', .48, .82, -.14, { rz: -1.2, seg: 4 });
+      wb(f, .3, .004, .22, 'paper', .05, .785, -.18, { ry: .15 }); wb(f, .26, .004, .2, 'paperOld', .3, .79, .12, { ry: -.3 });
     }
     if (o.items !== false) { const lp = f.world(-w / 2 + .25, 1.1, -.1); f.kit.lamp(lp.x, lp.y, lp.z, { intensity: 2.5, range: 5, color: 0xd8ffc8 }); }
   };
+  /* 椅子：弯腿 + 后腿兼靠背立柱、花瓶形背板、弧形顶冠、软垫座面、H 形撑档 */
   P.chair = (f, o = {}) => {
-    const wood = o.wood || 'walnut', seat = o.seat || 'velvetRed';
-    f.box(.46, .06, .46, wood, 0, .44, 0); f.box(.42, .05, .42, seat, 0, .5, 0);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.04, .44, .04, wood, a * .2, 0, b * .2));
-    f.box(.44, .6, .05, wood, 0, .5, -.21);
-    f.box(.34, .4, .03, seat, 0, .58, -.18);
+    const wood = o.wood || 'walnut', seat = o.seat || 'velvetRed', sw2 = .46, sd = .44, sy = .44;
+    const bamboo = wood === 'bamboo';
+    const sd0 = fseed(f, 0, 0, 0);
+    // 前腿
+    [-1, 1].forEach(a => {
+      if (bamboo || sd0 < .3) turned(f, TURN.leg, .024, sy - .04, wood, a * (sw2 / 2 - .03), 0, sd / 2 - .03, { seg: 6 });
+      else cabriole(f, sy - .04, .024, a * .7, .7, wood, a * (sw2 / 2 - .035), 0, sd / 2 - .035);
+    });
+    // 后腿（略向后倾，延伸成靠背立柱）
+    [-1, 1].forEach(a => { wb(f, .034, sy, .034, wood, a * (sw2 / 2 - .03), 0, -sd / 2 + .03, { rx: -.05 }); wb(f, .032, .5, .032, wood, a * (sw2 / 2 - .03), sy - .02, -sd / 2 + .01, { rx: -.1 }); f.sphere(.02, wood, a * (sw2 / 2 - .03), sy + .48, -sd / 2 - .04, { seg: 6, seg2: 4 }); });
+    // 座框与撑档
+    wb(f, sw2 - .04, .07, .022, wood, 0, sy - .08, sd / 2 - .03); wb(f, sw2 - .04, .07, .022, wood, 0, sy - .08, -sd / 2 + .03);
+    [-1, 1].forEach(a => wb(f, .022, .07, sd - .06, wood, a * (sw2 / 2 - .03), sy - .08, 0));
+    [-1, 1].forEach(a => wb(f, .018, .02, sd - .08, wood, a * (sw2 / 2 - .035), .14, 0)); wb(f, sw2 - .08, .02, .018, wood, 0, .14, 0);
+    // 座面
+    cushion(f, sw2 - .01, sd, .06, seat, 0, sy - .02, .005, { r: .04 });
+    // 靠背：花瓶形背板 + 弧形顶冠 + 下横档
+    const by0 = sy + .1, bh = .34;
+    if (seat === 'leather' || o.padBack) {
+      f.geom(extGeo(rrect(sw2 - .12, bh - .04, .04, 2), .025, .02), seat, 0, by0 + bh / 2, -sd / 2 - .005, { local: true, rx: -.1 });
+    } else {
+      const sp = [[-.05, 0], [.05, 0], [.07, .08], [.11, .17], [.09, .26], [.06, .32], [-.06, .32], [-.09, .26], [-.11, .17], [-.07, .08]];
+      ex(f, sp, .016, wood, 0, by0, -sd / 2 + .005, { rx: -.1 });
+    }
+    const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-sw2 / 2 + .015 + t * (sw2 - .03), Math.sin(t * PI) * .035]); } for (let k = 10; k >= 0; k--) { const t = k / 10; cr.push([-sw2 / 2 + .015 + t * (sw2 - .03), Math.sin(t * PI) * .035 - .06]); }
+    ex(f, cr, .03, wood, 0, sy + .46, -sd / 2 - .035, { rx: -.1 });
+    wb(f, sw2 - .06, .035, .022, wood, 0, sy + .07, -sd / 2 + .005);
   };
   P.armchair = (f, o = {}) => {
     const m = o.mat || 'velvetGreen';
     f.block(.85, .8);
     MMG.searchSpot(f, 'sofa', { y: .5, z: .45 });
-    f.box(.85, .42, .8, m, 0, .05, 0);
-    f.box(.85, .55, .2, m, 0, .45, -.32);
-    [-1, 1].forEach(s => f.box(.16, .28, .8, m, s * .36, .45, 0));
-    f.box(.6, .1, .55, 'linen', 0, .47, .08);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.cyl(.03, .025, .06, 'walnut', a * .35, 0, b * .33));
+    cushion(f, .8, .76, .28, m, 0, .1, 0, { r: .06 });
+    cushion(f, .8, .22, .62, m, 0, .32, -.29, { r: .07 }); // 靠背
+    [-1, 1].forEach(s => {
+      cushion(f, .15, .74, .3, m, s * .34, .36, .02, { r: .05 });
+      f.cyl(.085, .085, .74, m, s * .35, .69, .02 - (.74) / 2, { rx: PI / 2, seg: 12 }); // 卷扶手
+      f.cyl(.088, .088, .02, m, s * .35, .69, .39 - (.02) / 2, { rx: PI / 2, seg: 12 });
+            // 翼
+      cushion(f, .1, .18, .38, m, s * .36, .6, -.26, { r: .04 });
+    });
+    cushion(f, .56, .56, .12, m, 0, .38, .07, { r: .05 }); // 座垫
+    // 拉扣
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 4 - (r % 2); c++) f.sphere(.012, m, (c - (3 - (r % 2)) / 2) * .13, .58 + r * .11, -.18, { seg: 5, seg2: 3 });
+    legs4(.72, .66, 0).forEach(([a, b, x, z]) => { turned(f, TURN.bun, .035, .08, 'walnut', x, .02, z, { seg: 8 }); f.cyl(.018, .018, .02, 'brass', x, 0, z, { seg: 8 }); });
   };
   P.sofa = (f, o = {}) => {
     const w = o.w || 2, m = o.mat || 'velvetRed';
     f.block(w, .85);
     MMG.searchSpot(f, 'sofa', { y: .5, z: .45, w });
-    f.box(w, .42, .85, m, 0, .06, 0);
-    f.box(w, .5, .2, m, 0, .48, -.33);
-    [-1, 1].forEach(s => f.box(.18, .26, .85, m, s * (w / 2 - .09), .48, 0));
-    for (let k = 0; k < 3; k++) f.box(w / 3 - .14, .1, .6, m, -w / 3 + k * w / 3, .48, .08);
+    cushion(f, w, .82, .3, m, 0, .1, 0, { r: .06 });
+    cushion(f, w - .1, .22, .44, m, 0, .38, -.31, { r: .07 });
+    f.cyl(.11, .11, w - .14, m, 0 + (w - .14) / 2, .78, -.31, { rz: PI / 2, seg: 12 });
+    [-1, 1].forEach(s => { cushion(f, .2, .82, .44, m, s * (w / 2 - .1), .36, 0, { r: .06 }); f.cyl(.11, .11, .82, m, s * (w / 2 - .1), .76, -.41, { rx: PI / 2, seg: 12 }); f.cyl(.115, .115, .02, m, s * (w / 2 - .1), .76, .4, { rx: PI / 2, seg: 12 }); });
+    const nc = Math.max(2, Math.round((w - .4) / .6)), cw = (w - .42) / nc;
+    for (let k = 0; k < nc; k++) cushion(f, cw - .01, .58, .13, m, -w / 2 + .21 + cw * (k + .5), .4, .08, { r: .05 });
+    const cols = Math.round((w - .4) / .17);
+    for (let r = 0; r < 2; r++) for (let c = 0; c <= cols - (r % 2); c++) f.sphere(.012, m, -w / 2 + .2 + (c + (r % 2) * .5) * (w - .4) / cols, .6 + r * .12, -.2, { seg: 5, seg2: 3 });
+    legs4(w - .12, .7, 0).forEach(([a, b, x, z]) => { turned(f, TURN.bun, .04, .09, 'walnut', x, .01, z, { seg: 8 }); f.cyl(.018, .018, .012, 'brass', x, 0, z, { seg: 8 }); });
   };
   P.table = (f, o = {}) => {
     const w = o.w || 1.2, d = o.d || .8, h = o.h || .76, wood = o.wood || 'walnut';
     f.block(w, d);
-    f.box(w, .05, d, wood, 0, h - .05, 0);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.07, h - .05, .07, wood, a * (w / 2 - .08), 0, b * (d / 2 - .08)));
-    if (o.cloth) f.box(w + .06, .01, d + .06, o.cloth, 0, h, 0);
+    const leg = Math.min(.035, w * .04), ap = Math.min(.1, h * .15);
+    legs4(w, d, .07).forEach(([a, b, x, z]) => {
+      if (h > .6 && !o.plain) turned(f, TURN.leg, leg, h - .045, wood, x, 0, z, { seg: 8 });
+      else wb(f, leg * 1.6, h - .045, leg * 1.6, wood, x, 0, z);
+    });
+    wb(f, w - .14, ap, .022, wood, 0, h - .045 - ap, d / 2 - .07); wb(f, w - .14, ap, .022, wood, 0, h - .045 - ap, -d / 2 + .07);
+    wb(f, .022, ap, d - .14, wood, -w / 2 + .07, h - .045 - ap, 0); wb(f, .022, ap, d - .14, wood, w / 2 - .07, h - .045 - ap, 0);
+    if (ap > .06) { f.cyl(.006, .006, w - .14, wood, 0 + (w - .14) / 2, h - .045 - ap, d / 2 - .058, { rz: PI / 2, seg: 5 }); f.cyl(.006, .006, w - .14, wood, 0 + (w - .14) / 2, h - .045 - ap, -d / 2 + .058, { rz: PI / 2, seg: 5 }); }
+    wb(f, w, .03, d, wood, 0, h - .045, 0); wb(f, w - .02, .015, d - .02, wood, 0, h - .015, 0);
+    if (o.cloth) { // 桌布：桌面 + 垂下的四边
+      const dr = Math.min(.25, h * .35);
+      wb(f, w + .06, .006, d + .06, o.cloth, 0, h, 0);
+      wb(f, w + .06, dr, .006, o.cloth, 0, h - dr, d / 2 + .03); wb(f, w + .06, dr, .006, o.cloth, 0, h - dr, -d / 2 - .03);
+      wb(f, .006, dr, d + .06, o.cloth, -w / 2 - .03, h - dr, 0); wb(f, .006, dr, d + .06, o.cloth, w / 2 + .03, h - dr, 0);
+    }
     f.kit.addSurf(f, w, d, h + (o.cloth ? .01 : 0));
   };
   P.roundTable = (f, o = {}) => {
     const r = o.r || .5, wood = o.wood || 'mahogany';
     f.block(r * 1.6, r * 1.6);
-    f.cyl(r, r, .04, wood, 0, .72, 0, { seg: 20 });
-    f.cyl(.06, .08, .7, wood, 0, .02, 0, { seg: 8 });
-    f.cyl(.3, .32, .03, wood, 0, 0, 0, { seg: 12 });
+    f.cyl(r, r, .03, wood, 0, .71, 0, { seg: 28 }); f.cyl(r - .01, r - .02, .02, wood, 0, .69, 0, { seg: 28 }); ring4(f, r - .005, .008, wood, 0, .725, 0, { rx: PI / 2, seg: 28 });
+    turned(f, TURN.baluster, .07, .5, wood, 0, .19, 0, { seg: 10 });
+    f.cyl(.1, .12, .06, wood, 0, .13, 0, { seg: 10 });
+    for (let k = 0; k < 3; k++) { const a = k / 3 * TAU + PI / 6; sw(f, [[Math.cos(a) * .05, .15, Math.sin(a) * .05, .022], [Math.cos(a) * .18, .07, Math.sin(a) * .18, .018], [Math.cos(a) * .27, .02, Math.sin(a) * .27, .014]], wood, { seg: 6 }); }
     f.kit.addSurf(f, r * 1.2, r * 1.2, .76);
   };
   P.diningSet = (f, o = {}) => {
     const n = o.n || 8, w = o.w || Math.max(2.4, n / 2 * .75 + .6), d = 1.1;
     P.table(f, { w, d, cloth: 'tablecloth', wood: 'mahogany' });
     const per = Math.ceil(n / 2);
+    const setting = (x, zz) => { // 一套餐具：垫盘、餐盘、餐巾、刀叉匙、酒杯与水杯
+      const sg = Math.sign(zz);
+      f.cyl(.15, .14, .008, 'silver', x, .77, zz, { seg: 18 });
+      turned(f, [[0, 0], [.6, 0], [.7, .2], [1, .6], [.98, 1], [.9, .7], [0, .35]], .13, .025, 'porcelain', x, .778, zz, { seg: 18 });
+      wb(f, .1, .02, .14, 'linen', x, .8, zz, { ry: .5 });
+      [-1, 1].forEach(k => { wb(f, .014, .004, .2, 'silver', x + k * .19, .772, zz); wb(f, .012, .004, .18, 'silver', x + k * .215, .772, zz); });
+      turned(f, TURN.wine, .035, .15, 'glass', x + .16, .772, zz - sg * .14, { seg: 10 });
+      turned(f, TURN.cup, .032, .1, 'glass', x + .06, .772, zz - sg * .16, { seg: 10 });
+    };
     for (let k = 0; k < per; k++) {
       const x = -w / 2 + (k + .5) * w / per;
       P.chair(f.sub(x, 0, d / 2 + .38, PI));
       P.chair(f.sub(x, 0, -d / 2 - .38, 0));
-      [d / 2 - .18, -d / 2 + .18].forEach(zz => { f.cyl(.13, .1, .015, 'porcelain', x, .77, zz, { seg: 14 }); f.cyl(.025, .02, .14, 'glass', x + .16, .77, zz - Math.sign(zz) * .06, { seg: 8 }); });
+      setting(x, d / 2 - .2); setting(x, -d / 2 + .2);
     }
     P.chair(f.sub(-w / 2 - .4, 0, 0, PI / 2), { seat: 'velvetGreen' });
     P.chair(f.sub(w / 2 + .4, 0, 0, -PI / 2), { seat: 'velvetGreen' });
     [-w / 4, w / 4].forEach(x => P.candelabra(f.sub(x, .77, 0)));
+    // 中央的花饰与盐瓶
+    turned(f, [[0, 0], [.6, 0], [.3, .2], [.3, .5], [1, .8], [.95, 1], [0, .9]], .14, .16, 'silver', 0, .77, 0, { seg: 14 });
+    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU; f.sphere(.04, k % 3 ? 'redCloth' : 'white', Math.cos(a) * .1, .97 + (k % 2) * .03, Math.sin(a) * .1, { seg: 6, seg2: 5 }); }
+    for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + .3; f.sphere(.05, 'plant', Math.cos(a) * .14, .93, Math.sin(a) * .14, { sy: .5, seg: 6, seg2: 4 }); }
+    [-1, 1].forEach(s => { turned(f, TURN.cup, .02, .05, 'glass', s * w * .38, .77, .1, { seg: 8 }); f.cyl(.012, .012, .015, 'silver', s * w * .38, .82, .1, { seg: 8 }); });
     const seats = [];
     for (let k = 0; k < per; k++) {
       const x = -w / 2 + (k + .5) * w / per;
@@ -228,243 +962,547 @@ window.MMG = window.MMG || {};
     seats.push({ p: f.world(w / 2 + .42, 0, 0), face: f.angle() - PI / 2 });
     return seats;
   };
+  /* 五头银烛台：车削底座与立柱、弧形烛臂、烛盘、蜡烛与烛泪 */
   P.candelabra = (f) => {
-    f.cyl(.06, .08, .02, 'silver', 0, 0, 0); f.cyl(.015, .015, .28, 'silver', 0, 0, 0);
-    f.box(.3, .015, .015, 'silver', 0, .25, 0);
-    [-.15, 0, .15].forEach(x => { f.cyl(.012, .012, .1, 'white', x, .27, 0, { seg: 6 }); f.sphere(.018, 'lampWarm', x, .39, 0, { seg: 6, seg2: 4, cast: false }); });
+    turned(f, [[0, 0], [1, 0], [1, .04], [.6, .1], [.35, .18], [.3, .3], [.5, .36], [.25, .42], [.22, .8], [.4, .85], [.3, .9], [.35, 1], [0, 1]], .08, .32, 'silver', 0, 0, 0, { seg: 12 });
+    const arms = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    arms.forEach(([ax, az]) => { sw(f, [[0, .26, 0, .008], [ax * .06, .23, az * .06, .008], [ax * .13, .26, az * .13, .008], [ax * .15, .3, az * .15, .008]], 'silver', { seg: 5 }); f.cyl(.022, .015, .02, 'silver', ax * .15, .3, az * .15, { seg: 10 }); f.cyl(.011, .011, .1, 'white', ax * .15, .32, az * .15, { seg: 6 }); flame(f, ax * .15, .42, az * .15); f.sphere(.008, 'white', ax * .15 + .008, .38, az * .15, { sy: 2, seg: 4, seg2: 3 }); });
+    f.cyl(.024, .016, .02, 'silver', 0, .32, 0, { seg: 10 }); f.cyl(.011, .011, .12, 'white', 0, .34, 0, { seg: 6 }); flame(f, 0, .46, 0);
     const p = f.world(0, .4, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: 2.2, range: 5, flicker: true });
   };
+  /* 书架：檐口、踢脚、活动隔板与前沿压条；书一本一本立着（偶尔斜靠、平放成摞） */
   P.bookshelf = (f, o = {}) => {
     const w = o.w || 1.6, h = o.h || 2.3, d = .38, wood = o.wood || 'walnut';
     f.block(w, d);
     MMG.searchSpot(f, 'bookshelf', { y: 1.2, z: d / 2 + .05, w });
-    f.box(w, h, .03, wood, 0, 0, -d / 2 + .015);
-    [-1, 1].forEach(s => f.box(.04, h, d, wood, s * (w / 2 - .02), 0, 0));
-    f.box(w, .05, d, wood, 0, h - .05, 0);
-    const shelves = Math.floor(h / .42);
-    const bm = MMG.localMat('books', MMG.tex('books'), { roughness: .8 });
+    wb(f, w, h - .1, .02, wood, 0, .1, -d / 2 + .01);
+    [-1, 1].forEach(s => { wb(f, .035, h, d, wood, s * (w / 2 - .0175), 0, 0); wb(f, .05, h - .2, .02, wood, s * (w / 2 - .025), .12, d / 2 - .005); });
+    wb(f, w + .02, .1, d + .02, wood, 0, 0, 0); wb(f, w + .05, .02, d + .04, wood, 0, .1, .01);
+    wb(f, w + .04, .04, d + .03, wood, 0, h - .04, .01); wb(f, w + .1, .05, d + .07, wood, 0, h, .03); wb(f, w + .14, .025, d + .09, wood, 0, h + .05, .04);
+    const sd = fseed(f, 1, 2, 3);
+    const shelves = Math.max(3, Math.floor((h - .2) / .36));
+    let seed = sd * 1000;
+    const R = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
     for (let k = 0; k < shelves; k++) {
-      const y = .05 + k * (h - .1) / shelves;
-      f.box(w - .06, .03, d - .02, wood, 0, y, 0);
-      const g = new THREE.BoxGeometry(w - .1, .3, d - .1);
-      const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * (w / 1.2) + k * .37);
-      g.translate(0, .15, 0);
-      f.geom(g, bm, 0, y + .03, -.02, { local: true });
+      const y = .12 + k * (h - .22) / shelves, gap = (h - .22) / shelves - .03;
+      wb(f, w - .07, .025, d - .03, wood, 0, y, 0); f.cyl(.006, .006, w - .07, wood, 0 + (w - .07) / 2, y + .012, d / 2 - .02, { rz: PI / 2, seg: 5 });
+      let x = -w / 2 + .05;
+      const xEnd = w / 2 - .05;
+      while (x < xEnd - .03) {
+        const r = R();
+        if (r < .07) { x += .06 + R() * .08; continue; } // 空位
+        if (r < .14 && x < xEnd - .3) { // 平放的一摞
+          const n = 2 + Math.floor(R() * 4); let yy = y + .025;
+          for (let i = 0; i < n; i++) { const bh = .03 + R() * .02; f.geom(bookGeo(.2 + R() * .06, bh, .24), 'book' + Math.floor(R() * 8), x + .13, yy, .02, { ry: (R() - .5) * .2, local: true }); yy += bh; }
+          x += .3; continue;
+        }
+        const bw = .03 + R() * .05, bh = Math.min(gap - .01, .18 + R() * .14), bd = .2 + R() * .08;
+        if (x + bw > xEnd) break;
+        const lean = r > .95 && x > -w / 2 + .2 ? -.25 : 0;
+        f.geom(bookGeo(bw - .002, bh, bd), 'book' + Math.floor(R() * 8), x + bw / 2 + (lean ? .04 : 0), y + .025, -d / 2 + .03 + bd / 2, { rz: lean, local: true });
+        x += bw + (lean ? .06 : 0);
+      }
     }
   };
+  /* 暖炉：洋馆用大理石壁炉架（壁柱、托架、楣板、炉台）+ 铸铁拱形炉膛 + 彩绘瓷砖 + 炉前瓷砖地 + 黄铜护栏与火具；
+   * 石 / 砖的山庄暖炉用粗石与木梁 */
   P.fireplace = (f, o = {}) => {
     const w = o.w || 1.8, mat = o.mat || 'stoneWall';
     f.block(w, .55);
     MMG.searchSpot(f, 'fireplace', { y: .25, z: .5 });
-    f.box(w, 1.25, .5, mat, 0, 0, 0);
-    f.box(w + .25, .1, .62, o.mantel || 'walnut', 0, 1.25, .04);
-    f.box(w * .55, .8, .35, 'black', 0, 0, .1);
-    f.box(w * .5, .04, .3, 'ember', 0, .06, .12);
-    if (o.chimney !== false) f.box(w * .7, o.ch || 1.9, .45, mat, 0, 1.35, -.02);
+    const rustic = /stone|brick/.test(mat) && !o.marble;
+    const ow = w * .5, oh = .78;
+    if (rustic) {
+      wb(f, w, 1.25, .5, mat, 0, 0, 0, { local: false });
+      wb(f, w + .3, .22, .34, 'darkTimber', 0, 1.25, .1); // 木梁炉台
+      [-1, 1].forEach(s => wb(f, .18, .14, .22, 'darkTimber', s * (w / 2 - .12), 1.12, .2));
+      wb(f, w + .5, .08, .9, 'flagstone', 0, 0, .45, { local: false });
+      for (let k = 0; k < 9; k++) wb(f, .2 + (k % 3) * .06, .14, .3, 'stoneGrey', -ow / 2 - .15 + k * ((ow + .3) / 8), oh + .02, .26, { local: false, rz: 0 }); // 炉口的拱石
+    } else {
+      const mm = o.mantelMat || (fseed(f, 0, 0, 0) < .5 ? 'marble' : 'marbleBlack'), tile = fseed(f, 1, 0, 0) < .5 ? 'tileDelft' : 'tileDeco';
+      wb(f, w, 1.18, .32, 'brick', 0, 0, -.1, { local: false });
+      // 壁柱、托架
+      [-1, 1].forEach(s => {
+        const px = s * (w / 2 - .12);
+        wb(f, .24, .1, .38, mm, px, 0, .04); wb(f, .2, .98, .3, mm, px, .1, .04);
+        mould(f, .16, .8, .02, .01, mm, px, .18, .19, 1);
+        wb(f, .26, .1, .36, mm, px, 1.0, .05);
+        sw(f, [[px, 1.1, .2, .045], [px, 1.08, .25, .05], [px, 1.0, .26, .035], [px, .93, .22, .02]], mm, { seg: 7 });
+        wb(f, (w - .48 - ow) / 2 + .02, oh + .1, .04, tile, s * (ow / 2 + (w - .48 - ow) / 4), 0, .16, { local: false }); // 瓷砖
+      });
+      wb(f, w - .24, .22, .3, mm, 0, oh + .1, .04); mould(f, w - .5, .16, .02, .01, mm, 0, oh + .13, .19, 1);
+      wb(f, w - .48, .04, .04, tile, 0, oh + .02, .16, { local: false });
+      wb(f, w + .2, .05, .44, mm, 0, 1.18, .06); wb(f, w + .26, .03, .48, mm, 0, 1.23, .07); f.cyl(.02, .02, w + .2, mm, 0 + (w + .2) / 2, 1.16, .28, { rz: PI / 2, seg: 8 });
+      // 铸铁炉膛：拱形开口
+      const ins = []; ins.push([-ow / 2, 0]); ins.push([-ow / 2, oh * .72]); for (let k = 0; k <= 10; k++) { const a = PI - k / 10 * PI; ins.push([Math.cos(a) * ow / 2, oh * .72 + Math.sin(a) * oh * .28]); } ins.push([ow / 2, 0]);
+      const frame = []; frame.push([-ow / 2 - .08, 0], [-ow / 2 - .08, oh + .08], [ow / 2 + .08, oh + .08], [ow / 2 + .08, 0]);
+      ex(f, frame, .03, 'castIron', 0, 0, .15); ex(f, ins, .035, 'black', 0, 0, .155);
+      for (let k = 0; k < 7; k++) f.sphere(.012, 'castIron', -ow / 2 + .03 + k * (ow - .06) / 6, oh + .04, .17, { seg: 6, seg2: 4 });
+      // 炉前瓷砖地与护栏
+      wb(f, w + .1, .025, .6, 'hearthTile', 0, 0, .5, { local: false }); wb(f, w + .14, .03, .04, 'marble', 0, 0, .8);
+      f.cyl(.012, .012, w * .7, 'brass', 0 + (w * .7) / 2, .16, .7, { rz: PI / 2, seg: 8 }); [-1, 1].forEach(s => { sw(f, [[s * w * .35, .16, .7, .012], [s * w * .38, .16, .55, .012], [s * w * .38, .16, .3, .012]], 'brass', { seg: 5 }); turned(f, TURN.finial, .02, .06, 'brass', s * w * .35, .16, .7, { seg: 8 }); });
+      for (let k = 0; k <= 10; k++) f.cyl(.004, .004, .14, 'brass', -w * .35 + k * w * .07, .02, .7, { seg: 4 });
+      // 炉架上方的镜子
+      if (o.mirror !== false) { wb(f, w * .7 + .12, .9, .04, 'gold', 0, 1.33, -.07); pl(f, w * .7, .78, 'mirror', 0, 1.39, -.048); mould(f, w * .7 + .12, .9, .03, .02, 'gold', 0, 1.33, -.05, 1); const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-w * .25 + t * w * .5, Math.sin(t * PI) * .14]); } cr.push([w * .25, -.02], [-w * .25, -.02]); ex(f, cr, .04, 'gold', 0, 2.23, -.06); }
+    }
+    // 炉膛与火：铁篮炉栅、柴与煤
+    wb(f, ow - .04, oh * .72, .3, 'black', 0, 0, -.02);
+    wb(f, ow * .7, .025, .2, 'castIron', 0, .1, .04); for (let k = 0; k < 6; k++) wb(f, .012, .12, .012, 'castIron', -ow * .32 + k * ow * .13, .1, .14);
+    [-1, 1].forEach(s => { wb(f, .02, .2, .02, 'castIron', s * ow * .36, 0, .14); f.sphere(.025, 'brass', s * ow * .36, .22, .14, { seg: 8 }); });
+    for (let k = 0; k < 7; k++) f.sphere(.04, k % 2 ? 'coal' : 'ember', -ow * .25 + (k % 4) * ow * .16, .14, .01 + Math.floor(k / 4) * .07, { seg: 6, seg2: 4, sy: .7 });
+    wb(f, ow * .5, .03, .2, 'ember', 0, .06, .03);
+    if (o.chimney !== false) wb(f, w * .75, o.ch || 1.9, .42, rustic ? mat : 'plasterWhite', 0, 1.27, -.08, { local: false });
     const fire = new THREE.Group();
-    for (let k = 0; k < 5; k++) {
-      const m = new THREE.Mesh(new THREE.ConeGeometry(.08 + Math.random() * .05, .28 + Math.random() * .2, 6), MMG.mat('fire'));
-      m.position.set((k - 2) * .1, .2, .14 + (k % 2) * .05); fire.add(m);
+    for (let k = 0; k < 7; k++) {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(.06 + Math.random() * .05, .22 + Math.random() * .22, 6), MMG.mat('fire'));
+      m.position.set((k - 3) * .07, .28, .02 + (k % 2) * .05); fire.add(m);
     }
     const wp = f.world(0, 0, 0); fire.position.copy(wp); fire.rotation.y = f.angle();
     f.kit.dyn(fire, 'fx'); f.kit.fires.push(fire);
-    [-.2, .2].forEach(x => f.cyl(.03, .03, .35, 'bark', x, .07, .14, { rz: PI / 2, ry: .4 }));
+    [-.12, .12].forEach((x, i) => f.cyl(.035, .03, .38, 'bark', x + .19, .15, .04, { rz: PI / 2, ry: .35 * (i ? -1 : 1), seg: 7 }));
+    // 火具架：拨火棍、火钳、铲
+    const ts = f.sub(w / 2 + .25, 0, .35);
+    ts.cyl(.08, .09, .02, 'brass', 0, 0, 0, { seg: 12 }); ts.cyl(.008, .008, .72, 'brass', 0, 0, 0, { seg: 6 }); turned(ts, TURN.finial, .02, .07, 'brass', 0, .72, 0, { seg: 8 });
+    [[-.03, 'poker'], [.03, 'tongs'], [0, 'shovel']].forEach(([dx, k], i) => { const a = i * 2.1; ts.cyl(.005, .005, .62, 'iron', Math.cos(a) * .035, .04, Math.sin(a) * .035, { seg: 5, rz: Math.cos(a) * .05 }); if (k === 'shovel') wb(ts, .06, .08, .006, 'iron', Math.cos(a) * .035, .02, Math.sin(a) * .035); ts.sphere(.012, 'brass', Math.cos(a) * .035, .66, Math.sin(a) * .035, { seg: 6 }); });
+    if (!rustic) { const cs = f.sub(-w / 2 - .25, 0, .4); turned(cs, [[0, 0], [.7, 0], [1, .3], [.9, .8], [1, 1], [0, .95]], .14, .3, 'copper', 0, .02, 0, { seg: 12 }); [-1, 1].forEach(s => ring4(cs, .04, .006, 'brass', s * .13, .2, 0, { ry: PI / 2, seg: 8 })); for (let k = 0; k < 4; k++) cs.sphere(.035, 'coal', (k - 1.5) * .05, .3, 0, { seg: 5, seg2: 4 }); }
     const lp = f.world(0, .6, .7); f.kit.lamp(lp.x, lp.y, lp.z, { color: 0xff8a3a, intensity: 9, range: 9, flicker: true, prio: 2 });
     return fire;
   };
+  /* 达摩暖炉（铸铁圆肚炉）：车削炉体、炉门格栅、四足、烟管与弯头、炉上的水壶 */
   P.stove = (f) => {
     f.block(.7, .7);
     MMG.searchSpot(f, 'stove', { y: .35, z: .42 });
-    f.cyl(.32, .34, .7, 'iron', 0, .1, 0, { seg: 12 });
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.05, .12, .05, 'iron', a * .2, 0, b * .2));
-    f.cyl(.07, .07, 2.4, 'iron', 0, .8, -.1, { seg: 8 });
-    f.box(.22, .18, .02, 'ember', 0, .3, .32);
+    turned(f, [[0, 0], [.75, 0], [.8, .05], [.7, .1], [.9, .25], [1, .45], [.95, .65], [.7, .8], [.75, .85], [.55, .9], [.6, .95], [.25, 1], [0, 1]], .32, .82, 'castIron', 0, .12, 0, { seg: 16 });
+    for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + PI / 4; sw(f, [[Math.cos(a) * .2, .14, Math.sin(a) * .2, .03], [Math.cos(a) * .26, .06, Math.sin(a) * .26, .025], [Math.cos(a) * .27, 0, Math.sin(a) * .27, .03]], 'castIron', { seg: 6 }); }
+    wb(f, .22, .18, .03, 'castIron', 0, .3, .3); for (let k = 0; k < 4; k++) wb(f, .012, .14, .02, 'black', -.075 + k * .05, .32, .315); wb(f, .2, .14, .005, 'ember', 0, .32, .29);
+    f.sphere(.018, 'brass', .09, .39, .32, { seg: 6 }); ring4(f, .2, .015, 'brass', 0, .62, 0, { rx: PI / 2, seg: 18 });
+    f.cyl(.07, .07, 1.5, 'castIron', 0, .92, -.05, { seg: 10 }); f.cyl(.08, .08, .04, 'castIron', 0, 1.3, -.05, { seg: 10 }); f.cyl(.075, .075, .04, 'castIron', 0, 1.9, -.05, { seg: 10 });
+    sw(f, [[0, 2.4, -.05, .07], [0, 2.52, -.1, .07], [0, 2.58, -.25, .07], [0, 2.58, -.5, .07]], 'castIron', { seg: 10 });
+    // 水壶
+    turned(f, [[0, 0], [.8, 0], [1, .3], [.95, .7], [.5, .9], [.3, 1], [0, 1]], .1, .14, 'brassAged', .12, .94, .05, { seg: 12 }); ring4(f, .07, .006, 'brassAged', .12, 1.1, .05, { arc: PI, seg: 10 }); sw(f, [[.2, .98, .05, .012], [.25, 1.04, .05, .01], [.28, 1.07, .05, .008]], 'brassAged', { seg: 5 });
+    wb(f, .8, .02, .8, 'iron', 0, 0, 0); // 炉下铁板
     const lp = f.world(0, .6, .6); f.kit.lamp(lp.x, lp.y, lp.z, { color: 0xff8a3a, intensity: 4, range: 6, flicker: true });
   };
+  /* 三角钢琴：弯边琴身（挤出轮廓）、撑起的琴盖与撑杆、键盘（白键贴图 + 黑键）、谱架、三条车削腿、踏板琴、琴凳 */
   P.piano = (f) => {
     f.block(1.5, 1.8);
     MMG.searchSpot(f, 'piano', { y: .85, z: 1.05 });
-    f.box(1.5, .32, 1.7, 'blackLacquer', 0, .62, 0);
-    f.box(1.5, .04, 1.6, 'blackLacquer', 0, 1.3, -.05, { rx: -.45 });
-    f.box(1.4, .08, .25, 'white', 0, .78, .92);
-    for (let k = 0; k < 18; k++) f.box(.025, .02, .14, 'black', -.6 + k * .072, .86, .88);
-    [[-.65, .75], [.65, .75], [0, -.75]].forEach(([x, z]) => f.cyl(.06, .05, .62, 'blackLacquer', x, 0, z));
-    f.box(.9, .06, .35, 'blackLacquer', 0, .45, 1.45); f.box(.8, .45, .3, 'blackLacquer', 0, 0, 1.45);
+    const out = [[-.74, .85], [.74, .85], [.74, .45]];
+    for (let k = 1; k <= 12; k++) { const t = k / 12; out.push([.74 - .84 * t * t, .45 - 1.3 * t]); }
+    out.push([-.28, -.9], [-.45, -.94], [-.6, -.94], [-.74, -.9]);
+    const body = out.map(([x, z]) => [x, -z]);
+    f.geom(extGeo(body, .3, .01), 'blackLacquer', 0, .78, 0, { local: true, rx: -PI / 2 });
+    f.geom(extGeo(body.map(([x, y]) => [x * .95, y * .95 - .02]), .02, 0), 'gold', 0, .94, 0, { local: true, rx: -PI / 2 }); // 金色铸铁板
+    for (let k = 0; k < 24; k++) wb(f, .003, .003, 1.25 - k * .03, 'silver', -.62 + k * .045, .953, .1 - (1.25 - k * .03) / 2);
+    // 琴盖：沿左侧长边的铰链撑起约 28°
+    const lid = extGeo(body, .02, 0); lid.rotateX(-PI / 2); lid.translate(.74, 0, 0); lid.rotateZ(.5); lid.translate(-.74, .95, 0);
+    f.geom(lid, 'blackLacquer', 0, 0, 0, { local: true });
+    f.cyl(.008, .008, .42, 'blackLacquer', .3, .93, -.2, { rz: .08, seg: 6 });
+    // 键盘
+    wb(f, 1.5, .1, .3, 'blackLacquer', 0, .7, .9);
+    const km = MMG.localMat('pianoKeys', MMG.tex('keys'), { roughness: .3 });
+    const kg = new THREE.BoxGeometry(1.3, .022, .15); kg.translate(0, .011, 0); f.geom(kg, km, 0, .78, .98, { local: true });
+    let wk = 0; for (let k = 0; k < 51; k++) { const n = k % 7; if (n === 2 || n === 6) continue; f.box(.013, .014, .09, 'black', -.65 + (k + 1) * 1.3 / 52, .8, .95); wk++; }
+    wb(f, 1.4, .03, .03, 'blackLacquer', 0, .78, 1.06); wb(f, 1.3, .06, .02, 'blackLacquer', 0, .8, .9);
+    ex(f, [[-.3, 0], [.3, 0], [.28, .2], [-.28, .2]], .01, 'blackLacquer', 0, .87, .82, { rx: -.25 }); // 谱架
+    wb(f, .24, .3, .004, 'paper', -.12, .9, .83, { rx: -.25 }); wb(f, .24, .3, .004, 'paperOld', .13, .9, .83, { rx: -.25 });
+    [[-.65, .75], [.65, .75], [-.2, -.7]].forEach(([x, z]) => { turned(f, TURN.column, .06, .62, 'blackLacquer', x, .06, z, { seg: 10 }); f.cyl(.03, .03, .05, 'brass', x, 0, z, { seg: 8 }); });
+    wb(f, .3, .36, .04, 'blackLacquer', 0, .1, .5); [-1, 0, 1].forEach(k => wb(f, .025, .01, .1, 'brass', k * .06, .08, .58)); // 踏板琴
+    // 琴凳：拉扣软垫
+    const bf = f.sub(0, 0, 1.45);
+    legs4(.8, .32, .04).forEach(([a, b, x, z]) => cabriole(bf, .42, .02, a * .7, b * .7, 'blackLacquer', x, 0, z));
+    wb(bf, .76, .06, .3, 'blackLacquer', 0, .42, 0); cushion(bf, .8, .34, .07, 'leather', 0, .47, 0, { r: .04 });
+    for (let k = 0; k < 5; k++) bf.sphere(.008, 'leather', -.3 + k * .15, .54, 0, { seg: 5, seg2: 4 });
   };
+  /* 落地大钟：带托脚的底座、钟身门（玻璃窗可见钟摆）、带车削柱的钟罩、断开式山花与尖饰；钟摆与指针是动态的 */
   P.grandClock = (f, o = {}) => {
     const wood = o.wood || 'mahogany';
     f.block(.6, .4);
     MMG.searchSpot(f, 'clock', { y: 1.0, z: .25 });
-    f.box(.55, .35, .35, wood, 0, 0, 0); f.box(.45, 1.25, .28, wood, 0, .35, 0); f.box(.6, .55, .36, wood, 0, 1.6, 0);
-    f.cone(.35, .25, wood, 0, 2.15, 0, { seg: 4, ry: PI / 4, sz: .55 });
-    f.cyl(.2, .2, .02, 'paper', 0, 1.88, .18, { rx: PI / 2, seg: 24 });
-    f.box(.3, .9, .01, 'glass', 0, .55, .145);
+    [-1, 1].forEach(a => [-1, 1].forEach(b => turned(f, TURN.bun, .04, .06, wood, a * .24, 0, b * .14, { seg: 8 })));
+    wb(f, .56, .34, .34, wood, 0, .05, 0); mould(f, .4, .22, .02, .008, wood, 0, .11, .17, 1); wb(f, .58, .04, .36, wood, 0, .39, 0);
+    wb(f, .44, 1.2, .26, wood, 0, .43, 0);
+    wb(f, .32, .96, .02, wood, 0, .53, .13); pl(f, .2, .64, 'glass', 0, .68, .142); mould(f, .22, .66, .015, .008, 'gold', 0, .67, .142, 1);
+    escutcheon(f, .13, 1.0, .14);
+    [-1, 1].forEach(a => turned(f, TURN.column, .02, 1.0, wood, a * .2, .5, .13, { seg: 8 }));
+    wb(f, .54, .05, .32, wood, 0, 1.63, 0);
+    wb(f, .5, .52, .3, wood, 0, 1.68, 0);
+    [-1, 1].forEach(a => turned(f, TURN.column, .022, .5, 'gold', a * .22, 1.69, .15, { seg: 8 }));
+    mould(f, .38, .42, .025, .012, 'gold', 0, 1.73, .15, 1);
+    wb(f, .58, .05, .36, wood, 0, 2.2, 0);
+    [-1, 1].forEach(s => { const sc = []; for (let k = 0; k <= 8; k++) { const t = k / 8; sc.push([s * (.29 - t * .2), Math.sin(t * PI * .55) * .22]); } sc.push([s * .09, 0]); ex(f, sc, .05, wood, 0, 2.25, .13); f.sphere(.03, wood, s * .1, 2.46, .13, { seg: 8 }); turned(f, TURN.finial, .035, .14, 'gold', s * .26, 2.25, .1, { seg: 8 }); });
+    wb(f, .06, .1, .06, wood, 0, 2.25, .1); turned(f, TURN.finial, .04, .2, 'gold', 0, 2.35, .1, { seg: 8 });
+    const fm = MMG.localMat('clockFace', MMG.tex('clockFace', {}), { roughness: .6 });
+    const fg = new THREE.CircleGeometry(.17, 28); f.geom(fg, fm, 0, 1.94, .152, { local: true, cast: false });
+    ring4(f, .175, .01, 'brass', 0, 1.94, .153, { seg: 28 });
     const pend = new THREE.Group();
-    const rod = new THREE.Mesh(new THREE.BoxGeometry(.015, .7, .01), MMG.mat('brass')); rod.position.y = -.35; pend.add(rod);
-    const bob = new THREE.Mesh(new THREE.CylinderGeometry(.08, .08, .02, 16), MMG.mat('brass')); bob.rotation.x = PI / 2; bob.position.y = -.72; pend.add(bob);
+    const rod = new THREE.Mesh(new THREE.BoxGeometry(.012, .7, .006), MMG.mat('brass')); rod.position.y = -.35; pend.add(rod);
+    const bob = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .015, 20), MMG.mat('brass')); bob.rotation.x = PI / 2; bob.position.y = -.72; pend.add(bob);
     const hand = new THREE.Group();
-    const h1 = new THREE.Mesh(new THREE.BoxGeometry(.012, .15, .005), MMG.mat('black')); h1.position.y = .07; hand.add(h1);
+    const h1 = new THREE.Mesh(new THREE.BoxGeometry(.008, .15, .003), MMG.mat('black')); h1.position.y = .07; hand.add(h1);
+    const h1t = new THREE.Mesh(new THREE.ConeGeometry(.012, .03, 4), MMG.mat('black')); h1t.position.y = .14; hand.add(h1t);
     const hand2 = new THREE.Group();
-    const h2 = new THREE.Mesh(new THREE.BoxGeometry(.008, .1, .005), MMG.mat('black')); h2.position.y = .05; hand2.add(h2);
+    const h2 = new THREE.Mesh(new THREE.BoxGeometry(.012, .1, .003), MMG.mat('black')); h2.position.y = .045; hand2.add(h2);
+    const h2t = new THREE.Mesh(new THREE.SphereGeometry(.014, 6, 4), MMG.mat('black')); h2t.position.y = .09; h2t.scale.z = .3; hand2.add(h2t);
     const root = new THREE.Group();
     pend.position.set(0, 1.42, .1); root.add(pend);
-    hand.position.set(0, 1.88, .2); hand2.position.set(0, 1.88, .205); root.add(hand, hand2);
+    hand.position.set(0, 1.94, .158); hand2.position.set(0, 1.94, .162); root.add(hand, hand2);
     root.position.copy(f.world(0, 0, 0)); root.rotation.y = f.angle();
     f.kit.dyn(root, 'fx');
-    f.kit.anim.push(t => { pend.rotation.z = Math.sin(t * 2.2) * .18; });
+    f.kit.anim.push(t => { pend.rotation.z = Math.sin(t * 2.2) * .12; });
     root.userData.setTime = (hh, mm) => { hand.rotation.z = -(mm / 60) * PI * 2; hand2.rotation.z = -((hh % 12) / 12 + mm / 720) * PI * 2; };
     root.userData.setTime(o.hh || 3, o.mm || 10);
     return root;
   };
+  /* 衣柜：檐口、双开镶板门（一扇镶镜）、中央压条、锁眼、抽屉与托脚 */
   P.wardrobe = (f, o = {}) => {
     const wood = o.wood || 'walnut';
     f.block(1.16, .62);
     MMG.searchSpot(f, 'wardrobe', { y: 1.05, z: .34, w: 1 });
-    f.box(1.1, 2.1, .58, wood, 0, 0, 0);
-    f.box(.02, 1.8, .02, 'black', 0, .15, .3);
-    [-.08, .08].forEach(x => f.box(.02, .15, .03, 'brass', x, 1.05, .3));
-    f.box(1.16, .08, .62, wood, 0, 2.1, 0);
+    [-1, 1].forEach(a => [-1, 1].forEach(b => turned(f, TURN.bun, .045, .08, wood, a * .5, 0, b * .24, { seg: 8 })));
+    wb(f, 1.1, .1, .58, wood, 0, .08, 0); wb(f, 1.14, .025, .6, wood, 0, .18, 0);
+    wb(f, 1.1, 1.85, .56, wood, 0, .2, -.01);
+    drawer(f, 1.0, .18, wood, 0, .22, .27);
+    const mir = fseed(f, 0, 0, 0) < .6;
+    [-1, 1].forEach(s => panelDoor(f, .49, 1.5, wood, s * .25, .44, .27, { mirror: mir && s > 0 }));
+    wb(f, .03, 1.5, .02, wood, 0, .44, .3); escutcheon(f, .04, 1.15, .3); escutcheon(f, -.04, 1.15, .3);
+    [-1, 1].forEach(s => wb(f, .05, 1.72, .03, wood, s * .53, .3, .27));
+    wb(f, 1.16, .06, .6, wood, 0, 2.05, 0); wb(f, 1.2, .05, .64, wood, 0, 2.11, .01); wb(f, 1.24, .03, .66, wood, 0, 2.16, .02);
+    const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-.4 + t * .8, Math.sin(t * PI) * .12]); } cr.push([.4, 0], [-.4, 0]);
+    ex(f, cr, .03, wood, 0, 2.19, .28);
   };
+  /* 餐具柜：三门柜身、抽屉、带镜的后挡板；台面上的银器茶具 */
   P.sideboard = (f, o = {}) => {
     const w = o.w || 1.6, wood = o.wood || 'mahogany';
     f.block(w, .54);
     MMG.searchSpot(f, 'sideboard', { y: .55, z: .3, w, drawer: true });
-    f.box(w, .85, .5, wood, 0, .05, 0); f.box(w + .06, .04, .54, wood, 0, .9, 0);
-    for (let k = 0; k < 3; k++) f.box(w / 3 - .08, .6, .02, 'walnut', -w / 3 + k * w / 3, .15, .26);
+    legs4(w - .06, .44, 0).forEach(([a, b, x, z]) => turned(f, TURN.bun, .035, .06, wood, x, 0, z, { seg: 8 }));
+    wb(f, w, .06, .5, wood, 0, .06, 0);
+    wb(f, w - .02, .72, .48, wood, 0, .12, -.01);
+    const n = 3, cw = (w - .08) / n;
+    for (let k = 0; k < n; k++) { const cx = -w / 2 + .04 + cw * (k + .5); panelDoor(f, cw - .03, .5, wood, cx, .14, .23); turned(f, TURN.knob, .014, .03, 'brass', cx + (k === 1 ? 0 : (k ? -1 : 1) * (cw / 2 - .06)), .42, .25, { rx: PI / 2, seg: 8 }); drawer(f, cw - .03, .14, wood, cx, .67, .23); }
+    for (let k = 1; k < n; k++) wb(f, .025, .7, .02, wood, -w / 2 + .04 + cw * k, .13, .25);
+    wb(f, w + .06, .04, .54, wood, 0, .86, 0); wb(f, w + .03, .02, .53, wood, 0, .9, 0);
+    // 后挡板：镜子 + 拱顶
+    wb(f, w * .8, .5, .03, wood, 0, .92, -.24); pl(f, w * .6, .36, 'mirror', 0, .97, -.224);
+    mould(f, w * .6 + .06, .42, .03, .012, 'gold', 0, .94, -.224, 1);
+    const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-w * .4 + t * w * .8, Math.sin(t * PI) * .14]); } cr.push([w * .4, 0], [-w * .4, 0]);
+    ex(f, cr, .03, wood, 0, 1.42, -.24); [-1, 1].forEach(s => turned(f, TURN.finial, .03, .12, wood, s * w * .4, 1.42, -.24, { seg: 8 }));
     f.kit.addSurf(f, w, .5, .94);
-    [[-.4, 'porcelain'], [.1, 'silver'], [.5, 'glass']].forEach(([x, m]) => f.cyl(.07, .05, .22, m, x * w / 1.6, .94, 0, { seg: 10 }));
+    // 银托盘与茶具、烛台、酒具
+    const st = f.sub(-.4 * w / 1.6, .92, .02);
+    wb(st, .4, .012, .28, 'silver', 0, 0, 0); D_teapotSilver(st);
+    [.1, .5].forEach(x => { turned(f, [[0, 0], [1, 0], [.5, .1], [.25, .2], [.3, .7], [.5, .75], [.4, 1], [0, 1]], .05, .24, 'silver', x * w / 1.6, .92, -.1, { seg: 10 }); f.cyl(.01, .01, .12, 'white', x * w / 1.6, 1.16, -.1, { seg: 6 }); });
+    turned(f, TURN.bottle, .05, .26, 'glass', .3 * w / 1.6, .92, .06, { seg: 10 }); f.sphere(.025, 'glass', .3 * w / 1.6, 1.2, .06, { seg: 8 });
   };
+  function D_teapotSilver(f) {
+    turned(f, [[0, 0], [.6, 0], [.75, .1], [1, .45], [.9, .75], [.5, .85], [.55, .9], [.25, 1], [0, 1]], .075, .16, 'silver', 0, .012, 0, { seg: 12 });
+    sw(f, [[.06, .06, 0, .012], [.11, .1, 0, .009], [.14, .15, 0, .006]], 'silver', { seg: 5 });
+    sw(f, [[-.06, .13, 0, .007], [-.11, .13, 0, .007], [-.12, .07, 0, .007], [-.07, .04, 0, .007]], 'blackLacquer', { seg: 5 });
+    [[.12, .06], [-.11, .07]].forEach(([x, z]) => { turned(f, TURN.cup, .035, .05, 'porcelain', x, .012, z, { seg: 10 }); f.cyl(.055, .05, .006, 'porcelain', x, .012, z, { seg: 12 }); });
+    turned(f, [[0, 0], [.8, 0], [1, .5], [.7, 1], [0, 1]], .04, .07, 'silver', .02, .012, -.09, { seg: 10 });
+  }
   P.rug = (f, o = {}) => {
-    const g = new THREE.BoxGeometry(o.w || 3, .012, o.d || 2);
-    g.translate(0, .006, 0);
-    f.geom(g, o.mat || 'carpetRed', 0, 0, 0, { cast: false });
+    const w = o.w || 3, d = o.d || 2;
+    const v = o.mat === 'carpetBlue' ? 1 : o.mat === 'carpetGreen' ? 2 : o.mat === 'carpetRed' || !o.mat ? 0 : 3;
+    const m = MMG.localMat('rug' + v, MMG.tex('rug', { v }), { roughness: 1 });
+    const g = new THREE.BoxGeometry(w, .012, d); g.translate(0, .006, 0);
+    const uv = g.attributes.uv; if (w > d) for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), vv = uv.getY(i); uv.setXY(i, vv, u); }
+    f.geom(g, m, 0, 0, 0, { local: true, cast: false });
+    const fr = (w > d ? [[w / 2 + .03, 0, true], [-w / 2 - .03, 0, true]] : [[0, d / 2 + .03, false], [0, -d / 2 - .03, false]]);
+    fr.forEach(([x, z, side]) => { for (let k = 0; k < 2; k++) wb(f, side ? .05 : w - .04, .003, side ? d - .04 : .05, k ? 'paperOld' : 'linen', x + (side ? (x > 0 ? 1 : -1) * k * .01 : 0), 0, z + (side ? 0 : (z > 0 ? 1 : -1) * k * .01), { cast: false }); });
   };
+  /* 吊灯：大正为煤气吊灯（向上的磨砂灯罩与纱罩光），昭和以后为电吊灯（向下的郁金香灯罩）；顶花盘、吊链、车削中柱、S 形灯臂、水晶坠 */
   P.chandelier = (f, y, o = {}) => {
-    const r = o.r || .55;
-    f.cyl(.01, .01, .6, 'brass', 0, y - .6, 0, { seg: 4 });
-    f.torus(r, .02, 'brass', 0, y - .75, 0, { rx: PI / 2, seg: 24 });
-    f.sphere(.1, 'brass', 0, y - .75, 0);
-    for (let k = 0; k < 8; k++) {
-      const a = k / 8 * PI * 2;
-      f.cyl(.015, .015, .1, 'white', Math.cos(a) * r, y - .74, Math.sin(a) * r, { seg: 5 });
-      f.sphere(.035, 'lampWarm', Math.cos(a) * r, y - .6, Math.sin(a) * r, { seg: 6, seg2: 4, cast: false });
+    const r = o.r || .55, era = o.era || ERA(), gas = era.light === 'gas', n = r > .75 ? 8 : 6;
+    const top = y - .02;
+    turned(f, [[0, 0], [1, 0], [.9, .3], [.5, .6], [.3, 1], [0, 1]], .12, .08, 'brass', 0, top - .08, 0, { seg: 12 });
+    const ch = .45; for (let k = 0; k < 6; k++) ring4(f, .022, .005, 'brass', 0, top - .1 - k * ch / 6, 0, { ry: k % 2 ? PI / 2 : 0, seg: 8, rs: 4 });
+    const cy = top - .12 - ch;
+    turned(f, [[0, 0], [.2, 0], [.5, .1], [1, .3], [.6, .45], [.4, .6], [.55, .75], [.25, .9], [.3, 1], [0, 1]], .1, .4, 'brass', 0, cy - .35, 0, { seg: 10 });
+    f.sphere(.05, 'brass', 0, cy - .38, 0, { seg: 10 });
+    for (let k = 0; k < n; k++) {
+      const a = k / n * TAU, cx = Math.cos(a), cz = Math.sin(a);
+      sw(f, [[cx * .05, cy - .25, cz * .05, .01], [cx * r * .45, cy - .32, cz * r * .45, .01], [cx * r * .85, cy - .25, cz * r * .85, .01], [cx * r, cy - .12, cz * r, .01], [cx * r, cy - .05, cz * r, .01]], 'brass', { seg: 4 });
+      f.cyl(.03, .018, .025, 'brass', cx * r, cy - .05, cz * r, { seg: 10 });
+      if (gas) { turned(f, [[.3, 0], [.5, .1], [1, .55], [.9, 1], [.8, 1], [.85, .55], [.4, .12], [.25, .02]], .06, .14, 'lampShade', cx * r, cy - .03, cz * r, { seg: 10, cast: false }); f.sphere(.022, 'lampWarm', cx * r, cy + .03, cz * r, { sy: 1.4, cast: false, seg: 8 }); }
+      else { f.cyl(.012, .012, .05, 'white', cx * r, cy - .03, cz * r, { seg: 6 }); f.sphere(.025, 'lampWarm', cx * r, cy + .04, cz * r, { cast: false, seg: 8 }); turned(f, [[.25, 0], [.35, .05], [1, .7], [.95, 1], [.88, 1], [.9, .7], [.3, .08], [.2, .02]], .065, .13, 'lampShade', cx * r, cy + .0, cz * r, { seg: 10, cast: false }); }
+      f.sphere(.012, 'glass', cx * r * .6, cy - .38, cz * r * .6, { sy: 1.8, seg: 6, seg2: 4, cast: false });
+      f.cyl(.0015, .0015, .06, 'brass', cx * r * .6, cy - .36, cz * r * .6, { seg: 3 });
     }
+    ring4(f, r * .6, .006, 'brass', 0, cy - .33, 0, { rx: PI / 2, seg: 24 });
     const p = f.world(0, y - .8, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: o.i || 12, range: o.range || 12, prio: 1 });
   };
+  /* 吊灯（单灯）：西式为顶花盘 + 吊杆 + 磨砂玻璃 / 绿色搪瓷灯罩；和式为木框和纸灯罩 */
   P.pendant = (f, y, o = {}) => {
-    f.cyl(.008, .008, .7, 'black', 0, y - .7, 0, { seg: 4 });
-    f.cyl(.08, .25, .2, o.paper ? 'lampPaper' : 'clothBlue', 0, y - .9, 0, { open: true, cast: false });
-    f.sphere(.06, 'lampWarm', 0, y - .86, 0, { cast: false });
+    if (o.paper) {
+      f.cyl(.07, .06, .04, 'darkTimber', 0, y, 0, { seg: 10 }); f.cyl(.004, .004, .62, 'black', 0, y - .62, 0, { seg: 4 });
+      const s = .2, hh = .26, yb = y - .62 - hh;
+      if (fseed(f, 0, 1, 0) < .5) { // 四方木框
+        [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .014, hh + .02, .014, 'darkTimber', a * s, yb - .01, b * s)));
+        [yb, yb + hh].forEach(yy => { [-1, 1].forEach(b => { wb(f, 2 * s, .014, .014, 'darkTimber', 0, yy, b * s); wb(f, .014, .014, 2 * s, 'darkTimber', b * s, yy, 0); }); });
+        f.box(2 * s - .01, hh - .01, 2 * s - .01, 'lampPaper', 0, yb + .005, 0, { cast: false });
+        for (let k = 1; k < 3; k++) [-1, 1].forEach(b => { wb(f, 2 * s, .006, .006, 'darkTimber', 0, yb + k * hh / 3, b * (s + .003)); wb(f, .006, .006, 2 * s, 'darkTimber', b * (s + .003), yb + k * hh / 3, 0); });
+      } else { // 提灯形和纸罩：竹骨
+        f.sphere(.22, 'lampPaper', 0, yb + .14, 0, { sy: .75, seg: 12, seg2: 8, cast: false });
+        for (let k = 0; k < 3; k++) ring4(f, .22 * Math.cos((k - 1) * .5) + .002, .003, 'bamboo', 0, yb + .14 + Math.sin((k - 1) * .5) * .165, 0, { rx: PI / 2, seg: 12 });
+        f.cyl(.08, .08, .03, 'darkTimber', 0, yb + .27, 0, { seg: 10 }); f.cyl(.08, .08, .03, 'darkTimber', 0, yb - .02, 0, { seg: 10 });
+      }
+      f.sphere(.05, 'lampWarm', 0, yb + .12, 0, { cast: false, seg: 8, seg2: 6 });
+      const p = f.world(0, yb + .1, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: o.i || 7, range: o.range || 9 });
+      return;
+    }
+    f.cyl(.012, .012, .1, 'brass', 0, y, 0, { seg: 6 });
+    turned(f, [[0, 0], [.4, 0], [.9, .4], [1, 1], [0, 1]], .09, .05, 'brass', 0, y - .03, 0, { seg: 12 });
+    f.cyl(.006, .006, .66, 'brass', 0, y - .69, 0, { seg: 5 });
+    const green = o.green || (fseed(f, 1, 1, 0) < .3);
+    f.cyl(.03, .025, .05, 'brass', 0, y - .76, 0, { seg: 10 });
+    if (green) turned(f, [[.08, 0], [.14, .03], [1, .75], [1.03, .8], [.99, .82], [.12, .08]], .24, .2, 'greenShade', 0, y - .76, 0, { seg: 12, cast: false, rx: PI });
+    else turned(f, [[.3, 0], [.6, .1], [1, .55], [.95, 1], [.88, 1], [.9, .55], [.5, .12], [.25, .03]], .16, .22, 'lampShade', 0, y - .76, 0, { seg: 12, cast: false, rx: PI });
+    f.sphere(.05, 'lampWarm', 0, y - .86, 0, { cast: false, seg: 8, seg2: 6 });
     const p = f.world(0, y - .95, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: o.i || 7, range: o.range || 9 });
   };
   P.floorLamp = (f) => {
-    f.cyl(.15, .17, .03, 'brass', 0, 0, 0); f.cyl(.015, .015, 1.4, 'brass', 0, 0, 0);
-    f.cyl(.14, .24, .3, 'lampPaper', 0, 1.35, 0, { open: true, cast: false });
+    turned(f, [[0, 0], [1, 0], [1, .15], [.6, .3], [.3, .5], [.25, 1], [0, 1]], .16, .1, 'brass', 0, 0, 0, { seg: 14 });
+    f.cyl(.012, .012, 1.3, 'brass', 0, .1, 0, { seg: 8 }); [.5, 1.0].forEach(y => turned(f, TURN.knob, .025, .05, 'brass', 0, y, 0, { seg: 8 }));
+    turned(f, [[.4, 0], [1, 0], [1, .06], [.62, 1], [.55, 1], [.94, .06], [.38, .02]], .24, .3, 'damaskGold', 0, 1.32, 0, { seg: 16, cast: false });
+    for (let k = 0; k < 24; k++) { const a = k / 24 * TAU; f.cyl(.004, .004, .07, 'tassel', Math.cos(a) * .235, 1.25, Math.sin(a) * .235, { seg: 3 }); }
+    f.sphere(.04, 'lampWarm', 0, 1.42, 0, { cast: false, seg: 8, seg2: 6 });
     const p = f.world(0, 1.45, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: 4, range: 6 });
   };
   P.sconce = (f, y) => {
-    f.box(.08, .2, .05, 'brass', 0, y - .1, 0);
-    f.cyl(.07, .04, .12, 'lampPaper', 0, y, .1, { open: true, cast: false });
+    turned(f, [[0, 0], [1, 0], [.8, .5], [.3, 1], [0, 1]], .06, .03, 'brass', 0, y - .1, 0, { rx: PI / 2, seg: 12 });
+    sw(f, [[0, y - .1, .02, .009], [0, y - .14, .08, .009], [0, y - .1, .14, .009], [0, y - .02, .15, .009]], 'brass', { seg: 5 });
+    f.cyl(.03, .02, .02, 'brass', 0, y - .02, .15, { seg: 10 });
+    turned(f, [[.25, 0], [.35, .05], [1, .7], [.95, 1], [.88, 1], [.9, .7], [.3, .08], [.2, .02]], .07, .14, 'lampShade', 0, y - .01, .15, { seg: 12, cast: false });
+    f.sphere(.025, 'lampWarm', 0, y + .05, .15, { cast: false, seg: 8, seg2: 6 });
     const p = f.world(0, y + .05, .15); f.kit.lamp(p.x, p.y, p.z, { intensity: 2.5, range: 5 });
   };
+  /* 油画：三层线脚的描金框、画布、挂画线与挂钩（挂在画镜线上） */
   P.painting = (f, o = {}) => {
-    const w = o.w || 1, h = o.h || .8, y = o.y || 1.5;
-    f.box(w + .12, h + .12, .05, 'gold', 0, y - h / 2 - .06, 0);
-    const m = MMG.localMat('paint' + (o.portrait ? 'P' : '') + (o.v || 0), MMG.tex('painting', { portrait: o.portrait, sky: o.sky, v: o.v }), { roughness: .7 });
-    const g = new THREE.PlaneGeometry(w, h); g.translate(0, y, .03);
+    const w = o.w || 1, h = o.h || .8, y = o.y || 1.5, b = Math.min(.09, w * .1);
+    const y0 = y - h / 2;
+    mould(f, w + 2 * b, h + 2 * b, b, .03, 'gold', 0, y0 - b, 0, 1);
+    mould(f, w + .02, h + .02, .015, .035, 'brassAged', 0, y0 - .01, 0, 1);
+    wb(f, w, h, .02, 'linen', 0, y0, .005);
+    const m = MMG.localMat('paint' + (o.portrait ? 'P' : '') + (o.v || 0), MMG.tex('painting', { portrait: o.portrait, sky: o.sky, v: o.v }), { roughness: .55 });
+    const g = new THREE.PlaneGeometry(w, h); g.translate(0, y, .016);
     f.geom(g, m, 0, 0, 0, { local: true, cast: false });
+    if (o.portrait) wb(f, .12, .03, .006, 'brass', 0, y0 - b - .045, .03);
+    const hy = o.railY != null ? Math.max(o.railY, y + h / 2 + b + .15) : y + h / 2 + b + (o.hang || .5);
+    [-1, 1].forEach(k => sw(f, [[k * w * .3, y + h / 2 + b * .2, .01, .0015], [0, hy, .01, .0015]], 'brass', { seg: 3 }));
+    f.cyl(.012, .012, .02, 'brass', 0, hy - .012, 0, { rx: PI / 2, seg: 8 });
   };
   P.mirror = (f, o = {}) => {
     const w = o.w || .8, h = o.h || 1.4, y = o.y || .6;
-    f.box(w + .1, h + .1, .05, 'gold', 0, y - .05, 0);
-    f.box(w, h, .01, 'mirror', 0, y, .03);
+    mould(f, w + .12, h + .12, .06, .04, 'gold', 0, y - .06, 0, 1); mould(f, w + .03, h + .03, .02, .05, 'gold', 0, y - .015, 0, 1);
+    wb(f, w + .1, h + .1, .02, 'walnut', 0, y - .05, .005);
+    pl(f, w, h, 'mirror', 0, y, .022);
+    const cr = []; for (let k = 0; k <= 12; k++) { const t = k / 12; cr.push([-w * .35 + t * w * .7, Math.sin(t * PI) * .12 + Math.sin(t * PI * 3) * .02]); } cr.push([w * .35, 0], [-w * .35, 0]);
+    ex(f, cr, .04, 'gold', 0, y + h + .05, .02); f.sphere(.03, 'gold', 0, y + h + .2, .03, { seg: 8 });
   };
+  /* 盆栽：青花瓷盆 + 一叶兰（向外弯垂的长叶） */
   P.plant = (f, o = {}) => {
-    f.cyl(.18, .14, .35, o.pot || 'porcelain', 0, 0, 0);
-    for (let k = 0; k < 7; k++) {
-      const a = k / 7 * PI * 2;
-      f.sphere(.2, 'plant', Math.cos(a) * .12, .55 + (k % 3) * .12, Math.sin(a) * .12, { sx: .7, sy: 1.4, sz: .7 });
+    turned(f, [[0, 0], [.7, 0], [.75, .08], [.9, .3], [1, .75], [1.08, .85], [1.05, 1], [.95, 1], [.92, .88], [0, .85]], .18, .38, o.pot || 'blueWhite', 0, 0, 0, { seg: 12 });
+    f.cyl(.16, .16, .01, 'dirt', 0, .33, 0, { seg: 12 });
+    const sd = fseed(f, 0, 0, 0);
+    for (let k = 0; k < 11; k++) {
+      const a = k / 11 * TAU + sd * 3, L = .45 + (k % 3) * .14, out = .22 + (k % 2) * .1;
+      const pts = []; for (let i = 0; i <= 5; i++) { const t = i / 5; pts.push([Math.cos(a) * out * t * 1.2, .33 + L * Math.sin(t * PI * .6) * (1 - t * .15), Math.sin(a) * out * t * 1.2, .022 * Math.sin(Math.min(1, t * 1.6 + .1) * PI) + .002]); }
+      sw(f, pts, k % 3 ? 'plant' : 'plantDark', { seg: 3 });
     }
   };
   P.palm = (f) => {
-    f.cyl(.22, .18, .4, 'brass', 0, 0, 0);
-    f.cyl(.04, .06, 1.2, 'bark', 0, .3, 0);
-    for (let k = 0; k < 8; k++) { const a = k / 8 * PI * 2; f.box(.12, .02, .9, 'plant', Math.cos(a) * .35, 1.45, Math.sin(a) * .35, { ry: -a + PI / 2, rx: .5 }); }
+    turned(f, [[0, 0], [.75, 0], [.8, .1], [1, .7], [1.05, .85], [1.02, 1], [.9, 1], [0, .9]], .22, .42, 'brassAged', 0, 0, 0, { seg: 16 });
+    [-1, 1].forEach(s => ring4(f, .04, .008, 'brassAged', s * .23, .3, 0, { ry: PI / 2, seg: 8 }));
+    for (let k = 0; k < 3; k++) sw(f, [[0, .38, 0, .045 - k * .006], [(k - 1) * .04, .9, (k % 2) * .03, .04 - k * .006], [(k - 1) * .08, 1.3 - k * .1, (k % 2) * .05, .032]], 'bark', { seg: 6 });
+    for (let k = 0; k < 9; k++) {
+      const a = k / 9 * TAU, L = .7 + (k % 3) * .15, cx = Math.cos(a), cz = Math.sin(a);
+      const P0 = [((k % 3) - 1) * .06, 1.25 - (k % 3) * .08, 0];
+      const pts = []; for (let i = 0; i <= 5; i++) { const t = i / 5; pts.push([P0[0] + cx * L * t, P0[1] + Math.sin(t * PI * .7) * .3 - t * t * .5, P0[2] + cz * L * t, .008 * (1 - t) + .002]); }
+      sw(f, pts, 'plant', { seg: 4 });
+      for (let i = 1; i < 9; i++) { const t = i / 9, px = P0[0] + cx * L * t, py = P0[1] + Math.sin(t * PI * .7) * .3 - t * t * .5, pz = P0[2] + cz * L * t; [-1, 1].forEach(s => { const g = new THREE.PlaneGeometry(.035, .24 * (1 - t * .5)); g.rotateX(-PI / 2 + .6); g.translate(0, 0, s * .1); g.rotateY(-a + PI / 2 + s * .7); f.geom(g, 'leafD', px, py - .02, pz, { local: true, cast: false }); }); }
+    }
   };
-  P.crate = (f, s = .6) => {f.block(s, s); MMG.searchSpot(f, 'crate', { y: s * .7, z: s / 2 + .08 });  f.box(s, s, s, 'lightWood', 0, 0, 0); f.box(s + .02, .06, .04, 'walnut', 0, s * .5, s / 2); };
+  P.crate = (f, s = .6) => {
+    f.block(s, s); MMG.searchSpot(f, 'crate', { y: s * .7, z: s / 2 + .08 });
+    wb(f, s - .02, s - .02, s - .02, 'lightWood', 0, .01, 0);
+    for (let k = 0; k < 3; k++) [-1, 1].forEach(sg => { wb(f, s, s / 3 - .01, .015, 'lightWood', 0, k * s / 3, sg * (s / 2)); wb(f, .015, s / 3 - .01, s, 'lightWood', sg * s / 2, k * s / 3, 0); });
+    [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .05, s, .05, 'pine', a * (s / 2 - .01), 0, b * (s / 2 - .01))));
+    wb(f, s, .015, s, 'lightWood', 0, s - .015, 0); wb(f, s * .3, .002, s * .2, 'paperOld', 0, s * .4, s / 2 + .009, { rx: PI / 2 });
+  };
   P.barrel = (f, o = {}) => {
     const lying = o.lying;
     f.block(.62, .62, 0, lying ? -.45 : 0);
-    if (lying) { f.cyl(.32, .32, .9, 'walnut', 0, .34, -.45, { rx: PI / 2, seg: 14 }); return; }
-    f.cyl(.3, .3, .85, 'walnut', 0, 0, 0, { seg: 14 }); [.1, .75].forEach(y => f.cyl(.315, .315, .05, 'iron', 0, y, 0, { seg: 14 }));
+    const prof = [[.27, 0], [.3, .15], [.315, .45], [.3, .75], [.27, .9], [0, .9]];
+    const fr = lying ? f.sub(0, .32, 0) : f;
+    const opt = lying ? { rx: PI / 2, seg: 16 } : { seg: 16 };
+    lt(fr, [[0, 0]].concat(prof), 'walnut', 0, lying ? 0 : 0, lying ? -.9 : 0, opt);
+    [.08, .25, .65, .82].forEach(y => lt(fr, [[.29 + Math.sin(y / .9 * PI) * .02 + .003, 0], [.29 + Math.sin(y / .9 * PI) * .02 + .003, .045]], 'iron', 0, lying ? 0 : y, lying ? -.9 + y : 0, Object.assign({}, opt)));
+    if (!lying) { f.cyl(.26, .26, .01, 'walnut', 0, .88, 0, { seg: 16 }); f.cyl(.02, .02, .04, 'walnut', 0, .5, .31, { rx: PI / 2, seg: 8 }); }
+    else f.cyl(.025, .02, .06, 'brass', 0, .32, .02, { rx: PI / 2, seg: 8 });
   };
   P.wineRack = (f, o = {}) => {
     const w = o.w || 2;
     f.block(w, .45);
     MMG.searchSpot(f, 'wineRack', { y: 1.0, z: .25, w });
-    f.box(w, 2, .4, 'walnut', 0, 0, -.05);
-    for (let r = 0; r < 6; r++) for (let c = 0; c < Math.floor(w / .2); c++) f.cyl(.04, .04, .05, r % 2 ? 'plantDark' : 'redLacquer', -w / 2 + .12 + c * .2, .2 + r * .3, .16, { rx: PI / 2, seg: 6 });
+    wb(f, w, 2, .02, 'walnut', 0, 0, -.2);
+    [-1, 1].forEach(s => wb(f, .04, 2, .42, 'walnut', s * (w / 2 - .02), 0, -.02)); wb(f, w, .04, .42, 'walnut', 0, 1.96, -.02); wb(f, w, .06, .42, 'walnut', 0, 0, -.02);
+    const cols = Math.floor((w - .1) / .2);
+    for (let c = 0; c <= cols; c++) wb(f, .015, 1.9, .4, 'walnut', -w / 2 + .05 + c * (w - .1) / cols, .06, -.02);
+    for (let r = 0; r <= 6; r++) wb(f, w - .08, .015, .4, 'walnut', 0, .06 + r * .3, -.02);
+    for (let r = 0; r < 6; r++) for (let c = 0; c < cols; c++) {
+      if ((r * 7 + c * 3) % 11 === 0) continue;
+      const x = -w / 2 + .05 + (c + .5) * (w - .1) / cols, y = .2 + r * .3, col = (r + c) % 3 ? 'plantDark' : 'redLacquer';
+      f.cyl(.038, .038, .22, col, x, y, -.05, { rx: PI / 2, seg: 6 }); f.cyl(.013, .02, .08, (r + c) % 4 ? col : 'gold', x, y, .17, { rx: PI / 2, seg: 5 });
+    }
   };
   P.telescope = (f) => {
-    [0, 2.1, 4.2].forEach(a => f.cyl(.02, .02, 1.2, 'brass', Math.cos(a) * .25, 0, Math.sin(a) * .25, { rz: Math.cos(a) * .2, rx: -Math.sin(a) * .2 }));
-    f.cyl(.09, .07, 1.5, 'brass', 0, 1.0, 0, { rx: -1.0, seg: 12 });
+    [0, 2.1, 4.2].forEach(a => sw(f, [[Math.cos(a) * .32, 0, Math.sin(a) * .32, .018], [Math.cos(a) * .05, 1.0, Math.sin(a) * .05, .014]], 'mahogany', { seg: 6 }));
+    f.cyl(.05, .05, .05, 'brass', 0, 1.0, 0, { seg: 10 });
+    const t = f.sub(0, 1.08, 0);
+    t.cyl(.06, .05, 1.2, 'brass', 0, -.6, 0, { rx: -1.15, seg: 14 }); t.cyl(.065, .065, .1, 'brass', 0, -.6 + 0, 0, { rx: -1.15, seg: 14 });
+    t.cyl(.07, .07, .04, 'black', 0, .55 * Math.sin(1.15) - .1, -.55 * Math.cos(1.15) + .0, { rx: -1.15, seg: 14 });
+    t.cyl(.02, .02, .2, 'brass', 0, -.05, .1, { rx: -1.15, seg: 8 });
   };
   P.chessTable = (f) => {
     P.table(f, { w: .7, d: .7, h: .72, wood: 'mahogany' });
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) f.box(.12, .005, .12, (i + j) % 2 ? 'black' : 'white', -.18 + i * .12, .72, -.18 + j * .12);
-    for (let k = 0; k < 9; k++) f.cyl(.012, .02, .05 + (k % 3) * .02, k % 2 ? 'black' : 'porcelain', -.2 + (k % 4) * .13, .725, -.2 + Math.floor(k / 4) * .2, { seg: 6 });
+    const cm = MMG.localMat('chess', MMG.tex('chess'), { roughness: .35 });
+    const g = new THREE.PlaneGeometry(.5, .5); g.rotateX(-PI / 2); f.geom(g, cm, 0, .7215, 0, { local: true, cast: false });
+    [-1, 1].forEach(s => { wb(f, .54, .006, .02, 'rosewood', 0, .72, s * .26); wb(f, .02, .006, .5, 'rosewood', s * .26, .72, 0); });
+    const piece = (x, z, m, k) => turned(f, k ? [[0, 0], [.9, 0], [1, .15], [.5, .3], [.4, .7], [.7, .8], [.3, 1], [0, 1]] : [[0, 0], [1, 0], [.9, .2], [.5, .4], [.6, .7], [.3, 1], [0, 1]], .016, k ? .06 : .04, m, x, .72, z, { seg: 8 });
+    for (let k = 0; k < 14; k++) piece(-.2 + (k % 6) * .07, -.2 + Math.floor(k / 6) * .065, k % 2 ? 'black' : 'ivory', k % 5 === 0);
   };
   P.crossbow = (f, y) => {
-    f.box(.9, .06, .05, 'walnut', 0, y, .05); f.box(.06, .5, .04, 'iron', .3, y - .22, .06, { rz: .2 });
-    f.box(.06, .5, .04, 'iron', .3, y - .02, .06, { rz: -.2 });
+    wb(f, .9, .06, .05, 'walnut', 0, y, .05);
+    sw(f, [[.3, y - .22, .06, .012], [.36, y + .03, .06, .016], [.3, y + .28, .06, .012]], 'iron', { seg: 6 });
+    f.cyl(.002, .002, .5, 'rope', .25, y - .22, .06, { seg: 3 });
   };
   P.deerHead = (f, y) => {
-    f.box(.4, .5, .05, 'walnut', 0, y - .25, 0, { sx: 1 });
-    f.sphere(.14, 'bark', 0, y, .14, { sz: 1.6 });
-    [-1, 1].forEach(s => { f.cyl(.015, .02, .4, 'paperOld', s * .1, y + .1, .1, { rz: -s * .5 }); f.cyl(.012, .015, .2, 'paperOld', s * .2, y + .3, .1, { rz: s * .4 }); });
+    ex(f, [[-.2, -.25], [.2, -.25], [.24, 0], [.16, .25], [-.16, .25], [-.24, 0]], .05, 'walnut', 0, y - .05, .02, { bevel: .01 });
+    sw(f, [[0, y - .05, .05, .07], [0, y - .02, .14, .09], [0, y - .06, .27, .06], [0, y - .1, .36, .035]], 'bark', { seg: 8 });
+    [-1, 1].forEach(s => {
+      f.sphere(.025, 'black', s * .06, y, .3, { seg: 6 });
+      f.cone(.04, .1, 'bark', s * .1, y + .03, .18, { rz: -s * 1.1, seg: 5 });
+      const A = [[s * .05, y + .06, .2, .018], [s * .12, y + .2, .17, .016], [s * .2, y + .38, .1, .013], [s * .24, y + .55, .05, .009], [s * .22, y + .68, .06, .005]];
+      sw(f, A, 'paperOld', { seg: 5 });
+      sw(f, [[s * .13, y + .22, .17, .01], [s * .12, y + .3, .27, .006], [s * .1, y + .36, .3, .003]], 'paperOld', { seg: 4 });
+      sw(f, [[s * .21, y + .4, .1, .008], [s * .3, y + .48, .14, .005], [s * .34, y + .52, .14, .002]], 'paperOld', { seg: 4 });
+    });
   };
-  P.skis = (f) => { for (let k = 0; k < 5; k++) f.box(.08, 1.7, .02, k % 2 ? 'redLacquer' : 'lightWood', -.4 + k * .2, 0, 0, { rz: .06 }); f.box(1.1, .06, .1, 'walnut', 0, 1.2, .02); };
-  P.suitcase = (f, o = {}) => { MMG.searchSpot(f, 'suitcase', { y: .25, z: .16 }); f.box(.6, .4, .2, o.mat || 'leather', 0, 0, 0); f.box(.15, .05, .03, 'brass', 0, .4, 0); };
-  P.cabinet = (f, o = {}) => {f.block(o.w || .9, .45); MMG.searchSpot(f, 'cabinet', { y: (o.h || 1) * .6, z: .28, w: o.w || .9, drawer: true });  f.box(o.w || .9, o.h || 1.0, .45, o.wood || 'walnut', 0, 0, 0); f.box(.04, .04, .03, 'brass', 0, (o.h || 1) * .7, .23); f.kit.addSurf(f, o.w || .9, .45, o.h || 1); };
-  P.doll = (f) => { // 机械人偶 f.block(.4, .4);
-    f.cyl(.12, .2, .7, 'velvetRed', 0, 0, 0); f.sphere(.1, 'porcelain', 0, .82, 0); f.cyl(.02, .02, .3, 'porcelain', .15, .35, 0, { rz: .3 });
-    f.cyl(.13, .13, .03, 'black', 0, .9, 0); f.box(.2, .02, .02, 'brass', 0, .5, -.15);
+  P.skis = (f) => {
+    for (let k = 0; k < 4; k++) { const x = -.36 + k * .24; wb(f, .075, 1.75, .02, k % 2 ? 'redLacquer' : 'lightWood', x, 0, 0, { rz: .05 }); sw(f, [[x + .09, 1.72, 0, .01], [x + .1, 1.82, .03, .008], [x + .1, 1.85, .07, .005]], k % 2 ? 'redLacquer' : 'lightWood', { seg: 4 }); wb(f, .08, .06, .05, 'leather', x + .045, .9, .02, { rz: .05 }); }
+    [-.5, .5].forEach(x => { f.cyl(.008, .006, 1.3, 'bamboo', x, 0, .04, { seg: 5, rz: x * .1 }); ring4(f, .05, .004, 'leather', x, .15, .04, { rx: PI / 2, seg: 8 }); });
+    wb(f, 1.2, .06, .1, 'walnut', 0, 1.25, .02); for (let k = 0; k < 5; k++) f.cyl(.012, .012, .08, 'walnut', -.48 + k * .24, 1.28, .06, { rx: PI / 2, seg: 6 });
   };
-  P.musicBox = (f) => { f.box(.4, .2, .28, 'mahogany', 0, .76, 0); f.box(.4, .02, .28, 'gold', 0, .96, 0); f.cyl(.03, .03, .1, 'gold', .22, .8, 0, { rz: PI / 2 }); };
+  P.suitcase = (f, o = {}) => {
+    MMG.searchSpot(f, 'suitcase', { y: .25, z: .16 });
+    const m = o.mat || 'leather';
+    cushion(f, .6, .2, .4, m, 0, 0, 0, { r: .03 });
+    wb(f, .61, .012, .21, 'brassAged', 0, .3, 0);
+    [-1, 1].forEach(a => [-1, 1].forEach(b => f.sphere(.018, 'brass', a * .29, .02 + (b + 1) * .18, .09, { seg: 6, seg2: 4 })));
+    [-.18, .18].forEach(x => { wb(f, .03, .405, .205, 'leatherRed', x, 0, 0); wb(f, .036, .03, .01, 'brass', x, .33, .105); });
+    sw(f, [[-.07, .4, 0, .012], [-.06, .45, 0, .014], [.06, .45, 0, .014], [.07, .4, 0, .012]], 'leather', { seg: 6 });
+    [[.12, .15, '#c84a2a'], [-.1, .1, '#2a5a8a']].forEach(([x, y, c]) => wb(f, .1, .07, .004, c, x, y, .101, { rz: (x > 0 ? .2 : -.15) }));
+  };
+  P.cabinet = (f, o = {}) => {
+    const w = o.w || .9, h = o.h || 1.0, wood = o.wood || 'walnut';
+    f.block(w, .45); MMG.searchSpot(f, 'cabinet', { y: h * .6, z: .28, w, drawer: true });
+    legs4(w - .06, .38, 0).forEach(([a, b, x, z]) => turned(f, TURN.leg, .025, Math.min(.16, h * .2), wood, x, 0, z, { seg: 6 }));
+    const lb = Math.min(.16, h * .2);
+    wb(f, w, h - lb - .04, .43, wood, 0, lb, -.01);
+    const dh = Math.min(.16, (h - lb) * .28);
+    drawer(f, w - .06, dh - .02, wood, 0, h - .04 - dh, .21);
+    panelDoor(f, w - .06, h - lb - dh - .08, wood, 0, lb + .02, .21);
+    turned(f, TURN.knob, .015, .03, 'brass', w / 2 - .09, lb + (h - lb - dh) * .5, .232, { rx: PI / 2, seg: 8 });
+    wb(f, w + .03, .025, .47, wood, 0, h - .04, 0); wb(f, w + .01, .015, .46, wood, 0, h - .015, 0);
+    f.kit.addSurf(f, w, .45, h);
+  };
+  P.doll = (f) => { // 机械人偶：车削的裙身、瓷脸、玻璃眼、帽子、发条钥匙
+    f.block(.4, .4);
+    turned(f, [[0, 0], [1, 0], [.95, .3], [.7, .6], [.45, .85], [.4, 1], [0, 1]], .2, .7, 'velvetRed', 0, 0, 0, { seg: 14 });
+    for (let k = 0; k < 3; k++) ring4(f, .2 - k * .05, .008, 'gold', 0, .08 + k * .2, 0, { rx: PI / 2, seg: 16 });
+    turned(f, [[0, 0], [.8, 0], [1, .5], [.7, 1], [0, 1]], .09, .12, 'lace', 0, .66, 0, { seg: 12 });
+    f.sphere(.1, 'porcelain', 0, .86, 0, { seg: 10, seg2: 7 });
+    [-1, 1].forEach(s => { f.sphere(.014, 'glass', s * .035, .88, .085, { seg: 6 }); f.sphere(.008, 'black', s * .035, .88, .095, { seg: 5 }); sw(f, [[s * .12, .62, 0, .022], [s * .17, .48, .05, .018], [s * .15, .38, .12, .016]], 'porcelain', { seg: 6 }); });
+    f.sphere(.02, 'redCloth', 0, .82, .09, { sy: .5, seg: 6 });
+    f.cyl(.13, .13, .015, 'black', 0, .93, 0, { seg: 10 }); f.cyl(.08, .09, .1, 'black', 0, .94, 0, { seg: 8 }); ring4(f, .085, .008, 'redCloth', 0, .955, 0, { rx: PI / 2, seg: 12 });
+    f.cyl(.008, .008, .1, 'brass', 0, .5, -.2, { rx: PI / 2, seg: 6 }); ex(f, [[-.05, 0], [.05, 0], [.03, .04], [-.03, .04]], .008, 'brass', 0, .48, -.26);
+  };
+  P.musicBox = (f) => {
+    wb(f, .4, .18, .28, 'rosewood', 0, .76, 0); mould(f, .36, .14, .012, .004, 'gold', 0, .78, .14, 1);
+    wb(f, .41, .025, .29, 'rosewood', 0, .94, 0); wb(f, .3, .004, .18, 'goldLeaf', 0, .965, 0);
+    f.cyl(.05, .05, .12, 'brass', 0 + (.12) / 2, .9, 0, { rz: PI / 2, seg: 12 });
+    f.cyl(.006, .006, .06, 'brass', .22 + (.06) / 2, .84, 0, { rz: PI / 2, seg: 5 }); ex(f, [[-.025, 0], [.025, 0], [.015, .03], [-.015, .03]], .006, 'brass', .26, .83, 0, { ry: PI / 2 });
+  };
   P.hourglass = (f, s = 1) => {
-    f.cyl(.15 * s, .15 * s, .03, 'walnut', 0, 0, 0); f.cyl(.15 * s, .15 * s, .03, 'walnut', 0, .6 * s, 0);
-    f.cone(.12 * s, .28 * s, 'glass', 0, .3 * s, 0, { rx: PI }); f.cone(.12 * s, .28 * s, 'glass', 0, .32 * s, 0);
-    f.cone(.08 * s, .1 * s, 'sand', 0, .03, 0);
-    [0, 2.1, 4.2].forEach(a => f.cyl(.012, .012, .6 * s, 'walnut', Math.cos(a) * .14 * s, 0, Math.sin(a) * .14 * s));
+    f.cyl(.16 * s, .16 * s, .03 * s, 'walnut', 0, 0, 0, { seg: 12 }); f.cyl(.16 * s, .16 * s, .03 * s, 'walnut', 0, .6 * s, 0, { seg: 12 });
+    turned(f, [[.02, 0], [.6, .05], [1, .25], [.9, .4], [.15, .5], [.9, .6], [1, .75], [.6, .95], [.02, 1]], .12 * s, .57 * s, 'glass', 0, .03 * s, 0, { seg: 14, cast: false });
+    turned(f, [[0, 0], [1, 0], [.6, .6], [0, 1]], .09 * s, .12 * s, 'sand', 0, .04 * s, 0, { seg: 10 });
+    turned(f, [[0, 0], [.6, .3], [.4, 1], [0, 1]], .05 * s, .06 * s, 'sand', 0, .38 * s, 0, { seg: 8 });
+    [0, 2.1, 4.2].forEach(a => turned(f, TURN.baluster, .013 * s, .57 * s, 'walnut', Math.cos(a) * .14 * s, .03 * s, Math.sin(a) * .14 * s, { seg: 6 }));
   };
   P.birdcage = (f, y) => {
-    f.cyl(.25, .25, .03, 'brass', 0, y, 0, { seg: 16 });
-    for (let k = 0; k < 12; k++) { const a = k / 12 * PI * 2; f.cyl(.006, .006, .5, 'brass', Math.cos(a) * .24, y, Math.sin(a) * .24, { seg: 4 }); }
-    f.sphere(.25, 'brass', 0, y + .5, 0, { sy: .4, seg: 12 }); f.cyl(.005, .005, 1.2, 'brass', 0, y + .55, 0);
+    f.cyl(.25, .26, .04, 'brass', 0, y, 0, { seg: 16 });
+    for (let k = 0; k < 16; k++) { const a = k / 16 * TAU, c = Math.cos(a), s = Math.sin(a); sw(f, [[c * .24, y + .04, s * .24, .004], [c * .24, y + .45, s * .24, .004], [c * .17, y + .62, s * .17, .004], [0, y + .7, 0, .004]], 'brass', { seg: 3, caps: false }); }
+    [.15, .45].forEach(yy => ring4(f, .24, .005, 'brass', 0, y + yy, 0, { rx: PI / 2, seg: 20, rs: 3 }));
+    ring4(f, .03, .005, 'brass', 0, y + .73, 0, { seg: 8, rs: 3 }); f.cyl(.004, .004, .9, 'brass', 0, y + .76, 0, { seg: 4 });
+    f.cyl(.003, .003, .4, 'walnut', 0 + (.4) / 2, y + .25, 0, { rz: PI / 2, seg: 4 }); f.sphere(.035, '#d8c040', .05, y + .3, 0, { sx: 1.4, seg: 8 });
   };
-  P.trunk = (f) => { f.block(.9, .5); MMG.searchSpot(f, 'trunk', { y: .45, z: .32, w: .9 }); f.box(.9, .5, .5, 'leather', 0, 0, 0); f.cyl(.25, .25, .9, 'leather', 0, .5, 0, { rz: PI / 2, sx: 1, sz: .5 }); f.box(.92, .04, .52, 'brass', 0, .48, 0); };
-  P.counter = (f, o = {}) => { const w = o.w || 2.4; f.block(w, .7); MMG.searchSpot(f, 'counter', { y: .9, z: .4, w, drawer: true }); f.box(w, 1.0, .6, o.wood || 'hinoki', 0, 0, 0); f.box(w + .1, .05, .7, 'darkTimber', 0, 1.0, 0); f.kit.addSurf(f, w, .6, 1.05); };
-  P.bench = (f, o = {}) => { const w = o.w || 1.5; f.block(w, .4); f.box(w, .06, .4, o.wood || 'walnut', 0, .42, 0); [-1, 1].forEach(s => f.box(.06, .42, .36, o.wood || 'walnut', s * (w / 2 - .1), 0, 0)); };
-  P.altar = (f) => { // 西式祭坛 / 讲台
+  P.trunk = (f) => {
+    f.block(.9, .5); MMG.searchSpot(f, 'trunk', { y: .45, z: .32, w: .9 });
+    wb(f, .9, .48, .5, 'leather', 0, 0, 0);
+    f.cyl(.25, .25, .9, 'leather', 0 + (.9) / 2, .48, 0, { rz: PI / 2, sz: 1, sx: 1, seg: 14, open: false });
+    [-.28, 0, .28].forEach(x => { wb(f, .05, .5, .505, 'lightWood', x, 0, 0); f.cyl(.252, .252, .05, 'lightWood', x - .025 + (.05) / 2, .48, 0, { rz: PI / 2, seg: 14 }); });
+    [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .06, .06, .06, 'brassAged', a * .43, b < 0 ? 0 : .42, b * .23)));
+    wb(f, .08, .1, .02, 'brass', 0, .38, .255); [-1, 1].forEach(s => ring4(f, .05, .008, 'leather', s * .46, .32, 0, { ry: PI / 2, arc: PI, rz: PI, seg: 8 }));
+  };
+  P.counter = (f, o = {}) => {
+    const w = o.w || 2.4; f.block(w, .7); MMG.searchSpot(f, 'counter', { y: .9, z: .4, w, drawer: true });
+    wb(f, w, .1, .6, 'darkTimber', 0, 0, 0); wb(f, w - .02, .9, .58, o.wood || 'hinoki', 0, .1, 0);
+    const n = Math.round(w / .6);
+    for (let k = 0; k < n; k++) { const cx = -w / 2 + (k + .5) * w / n; mould(f, w / n - .08, .7, .02, .01, o.wood || 'hinoki', cx, .18, .29, 1); wb(f, w / n - .16, .62, .006, o.wood || 'hinoki', cx, .22, .296); }
+    wb(f, w + .1, .05, .7, 'darkTimber', 0, 1.0, 0); wb(f, w + .1, .02, .1, 'darkTimber', 0, .98, .33);
+    f.kit.addSurf(f, w, .6, 1.05);
+  };
+  P.bench = (f, o = {}) => {
+    const w = o.w || 1.5, wood = o.wood || 'walnut';
+    f.block(w, .4);
+    wb(f, w, .05, .4, wood, 0, .42, 0); wb(f, w + .02, .015, .41, wood, 0, .455, 0);
+    [-1, 1].forEach(s => { ex(f, [[-.18, 0], [.18, 0], [.15, .12], [.13, .3], [.17, .42], [-.17, .42], [-.13, .3], [-.15, .12]], .05, wood, s * (w / 2 - .1), 0, 0, { ry: PI / 2 }); });
+    wb(f, w - .2, .06, .025, wood, 0, .15, 0);
+    if (w > 1.2 && o.back !== false && /darkTimber|walnut/.test(wood)) { [-1, 1].forEach(s => wb(f, .05, .45, .04, wood, s * (w / 2 - .1), .45, -.18)); wb(f, w - .1, .08, .04, wood, 0, .82, -.18); wb(f, w - .1, .05, .03, wood, 0, .58, -.18); }
+  };
+  P.altar = (f) => {
     f.block(1.7, .76);
     MMG.searchSpot(f, 'altar', { y: .8, z: .45 });
-    f.box(1.6, .95, .7, 'linen', 0, 0, 0); f.box(1.7, .06, .76, 'walnut', 0, .95, 0);
+    wb(f, 1.6, .9, .66, 'oakFurn', 0, .05, 0); wb(f, 1.66, .05, .72, 'oakFurn', 0, 0, 0);
+    [-1, 0, 1].forEach(k => { mould(f, .4, .6, .03, .012, 'oakFurn', k * .5, .18, .33, 1); });
+    wb(f, 1.7, .05, .76, 'walnut', 0, .95, 0);
+    wb(f, 1.74, .006, .8, 'linen', 0, 1.0, 0); wb(f, 1.74, .35, .006, 'linen', 0, .66, .4); wb(f, .3, .5, .008, 'damaskRed', 0, .5, .405);
     [-.5, .5].forEach(x => P.candelabra(f.sub(x, 1.0, 0)));
-    f.box(.06, .6, .04, 'gold', 0, 1.0, -.2); f.box(.35, .06, .04, 'gold', 0, 1.4, -.2);
+    wb(f, .05, .6, .04, 'gold', 0, 1.0, -.2); wb(f, .34, .05, .04, 'gold', 0, 1.38, -.2);
   };
 
   /* ================= 和风家具 ================= */
   P.lowTable = (f, o = {}) => {
-    const w = o.w || 1.4, d = o.d || .9;
+    const w = o.w || 1.4, d = o.d || .9, wood = o.wood || 'redLacquer';
     f.block(w, d);
     MMG.searchSpot(f, 'lowTable', { y: .25, z: d / 2 + .12 });
-    f.box(w, .06, d, o.wood || 'redLacquer', 0, .3, 0);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.06, .3, .06, 'blackLacquer', a * (w / 2 - .08), 0, b * (d / 2 - .08)));
+    f.geom(extGeo(rrect(w, d, .05, 3), .035, 0), wood, 0, .3425, 0, { local: true, rx: -PI / 2 });
+    wb(f, w - .08, .05, d - .08, wood === 'redLacquer' ? 'blackLacquer' : wood, 0, .275, 0);
+    legs4(w, d, .07).forEach(([a, b, x, z]) => { sw(f, [[x, .3, z, .028], [x + a * .01, .12, z + b * .01, .022], [x + a * .03, .02, z + b * .03, .028], [x + a * .035, 0, z + b * .035, .03]], 'blackLacquer', { seg: 6 }); });
     f.kit.addSurf(f, w, d, .36);
-    if (o.tea !== false) { f.cyl(.07, .06, .12, 'porcelain', .2, .36, 0, { seg: 10 }); f.cyl(.04, .03, .06, 'porcelain', -.1, .36, .15, { seg: 8 }); f.cyl(.04, .03, .06, 'porcelain', -.25, .36, -.12, { seg: 8 }); }
+    if (o.tea !== false) { MMG.D.teaSet(f.sub(.2, .36, 0), true); }
   };
-  P.zabuton = (f, c) => f.box(.55, .08, .6, c || 'velvetRed', 0, 0, 0);
-  P.zenSet = (f, o = {}) => { // 宴席：一排小膳台 + 坐垫
+  P.zabuton = (f, c) => {
+    const m = c || 'velvetRed';
+    cushion(f, .55, .6, .09, m, 0, 0, 0, { r: .1 });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.sphere(.012, 'tassel', a * .25, .05, b * .28, { seg: 5, seg2: 4 }); f.cone(.012, .05, 'tassel', a * .27, .02, b * .3, { rz: a * 1.2, rx: -b * 1.2, seg: 5 }); });
+    f.box(.06, .006, .01, 'tassel', 0, .088, 0, { ry: .7 }); f.box(.06, .006, .01, 'tassel', 0, .088, 0, { ry: -.7 });
+  };
+  /* 宴席：箱膳 / 脚付き膳，饭碗、汤碗（带盖）、小碟、筷子与筷枕、酒杯 */
+  P.zenSet = (f, o = {}) => {
     const n = o.n || 8, gap = .95;
     const seats = [];
     const per = Math.ceil(n / 2);
@@ -473,76 +1511,205 @@ window.MMG = window.MMG || {};
       [[1.0, PI], [-1.0, 0]].forEach(([z, ry]) => {
         const s = f.sub(x, 0, z, ry);
         P.zabuton(s.sub(0, 0, .3), 'clothIndigo');
-        s.box(.55, .05, .45, 'redLacquer', 0, .22, -.15); s.box(.5, .22, .4, 'blackLacquer', 0, 0, -.15);
-        s.cyl(.07, .05, .04, 'porcelain', -.12, .27, -.15, { seg: 10 }); s.cyl(.06, .05, .05, 'blackLacquer', .1, .27, -.1, { seg: 10 });
+        const t = s.sub(0, 0, -.15);
+        t.geom(extGeo(rrect(.5, .4, .03, 2), .02, 0), 'redLacquer', 0, .23, 0, { local: true, rx: -PI / 2 });
+        wb(t, .52, .012, .42, 'blackLacquer', 0, .218, 0);
+        [-1, 1].forEach(a => ex(t, [[-.18, 0], [.18, 0], [.17, .04], [.12, .07], [.14, .2], [-.14, .2], [-.12, .07], [-.17, .04]], .025, 'blackLacquer', a * .2, .02, 0, { ry: PI / 2 }));
+        const top = .24;
+        turned(t, TURN.bowl, .055, .055, 'porcelain', -.13, top, .08, { seg: 10 }); t.sphere(.045, 'white', -.13, top + .03, .08, { sy: .45, seg: 6, seg2: 3 });
+        turned(t, [[0, 0], [.45, 0], [.85, .45], [1, 1], [.9, 1.3], [.3, 1.5], [0, 1.55]], .056, .05, 'shuLacquer', .12, top, .08, { seg: 10 });
+        t.cyl(.06, .05, .012, 'blueWhite', 0, top, -.1, { seg: 12 }); t.sphere(.02, '#c87040', 0, top + .02, -.1, { sy: .6, seg: 6 });
+        t.cyl(.04, .035, .01, 'celadon', -.15, top, -.1, { seg: 10 }); t.cyl(.03, .025, .025, 'porcelain', .16, top, -.1, { seg: 10 });
+        [-.008, .008].forEach(dz => t.box(.22, .006, .006, 'hinoki', .02, top + .012, .16 + dz, { ry: .05 })); t.box(.03, .01, .015, 'celadon', .13, top, .16);
         seats.push({ p: f.world(x, 0, z * 1.28), face: f.angle() + ry, kneel: true });
       });
     }
     return seats;
   };
-  P.tokonoma = (f, o = {}) => { // 床之间：凹进去的台 + 挂轴 + 花
-    const w = o.w || 1.8;
-    f.block(w, .7);
+  /* 床之间：床框（漆）、床板、天然木床柱、落挂、两侧小壁；挂轴（轴木与吊绳）、花入与生花；宽时另做违棚与地袋 */
+  P.tokonoma = (f, o = {}) => {
+    const W = o.w || 1.8, H = o.h || 2.6, D = .7;
+    f.block(W, D);
     MMG.searchSpot(f, 'tokonoma', { y: .9, z: .4 });
-    f.box(w, .12, .7, 'blackLacquer', 0, 0, 0);
-    f.box(.12, 2.6, .12, 'bark', w / 2 - .06, 0, .3);
-    const m = MMG.localMat('scroll', MMG.tex('scroll'), { roughness: .9 });
-    const g = new THREE.PlaneGeometry(.5, 1.6); g.translate(0, 1.4, -.32);
-    f.geom(g, m, 0, 0, 0, { local: true, cast: false });
-    f.cyl(.08, .1, .3, 'porcelain', .4, .12, 0, { seg: 10 });
-    for (let k = 0; k < 4; k++) f.cyl(.006, .006, .5, 'plant', .4 + (k - 1.5) * .03, .4, 0, { rz: (k - 1.5) * .15, seg: 4 });
-    f.sphere(.04, 'redCloth', .37, .9, 0); f.sphere(.04, 'white', .45, .85, 0);
-  };
-  P.andon = (f) => {
-    f.box(.3, .02, .3, 'darkTimber', 0, 0, 0);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.02, .7, .02, 'darkTimber', a * .14, 0, b * .14));
-    f.box(.26, .45, .26, 'lampPaper', 0, .2, 0, { cast: false });
-    const p = f.world(0, .45, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: 3, range: 6, color: 0xffb060 });
-  };
-  P.tansu = (f, o = {}) => {
-    const w = o.w || 1.1;
-    f.block(w, .45);
-    MMG.searchSpot(f, 'tansu', { y: .65, z: .28, w, drawer: true });
-    f.box(w, 1.2, .45, 'darkTimber', 0, 0, 0);
-    for (let r = 0; r < 4; r++) { f.box(w - .06, .26, .01, 'walnut', 0, .05 + r * .29, .23); f.box(.12, .03, .02, 'iron', 0, .17 + r * .29, .24); }
-  };
-  P.byobu = (f, o = {}) => {
-    const n = 6, pw = .5, m = MMG.localMat('fusuma', MMG.tex('fusuma'), { side: THREE.DoubleSide, roughness: .8 });
-    for (let k = 0; k < n; k++) {
-      const g = new THREE.PlaneGeometry(pw, 1.6); g.translate(0, .8, 0);
-      f.geom(g, m, (k - (n - 1) / 2) * pw * .92, 0, (k % 2) * .12, { local: true, ry: (k % 2 ? -.4 : .4), cast: true });
+    const split = W >= 2.15, w = split ? W * .58 : W, cx = split ? -W / 2 + w / 2 : 0;
+    // 床框与床板
+    wb(f, w, .1, D - .04, 'keyaki', cx, 0, -.02);
+    wb(f, w + .02, .12, .06, 'blackLacquer', cx, 0, D / 2 - .03);
+    // 床柱（带树皮质感的圆木）与落挂
+    lt(f, [[0, 0], [.065, 0], [.06, .5], [.068, 1.2], [.058, 2.0], [.062, H], [0, H]], 'bark', cx + w / 2 + .02, 0, D / 2 - .05, { seg: 10 });
+    const oy = Math.min(1.95, H - .5);
+    wb(f, w, .1, .08, 'sugi', cx, oy, D / 2 - .04);
+    wb(f, w + .1, H - oy - .1, .05, 'plasterSand', cx, oy + .1, D / 2 - .025, { local: false });
+    // 侧壁
+    wb(f, .06, H, D, 'plasterSand', cx - w / 2 - .03, 0, 0, { local: false });
+    // 挂轴
+    const sv = Math.floor(fseed(f, 0, 0, 0) * 2);
+    const m = MMG.localMat('scroll' + sv, MMG.tex('scroll', { v: sv }), { roughness: .9 });
+    const sh = Math.min(1.45, oy - .4), g = new THREE.PlaneGeometry(.5, sh); g.translate(0, .3 + sh / 2 + .12, -D / 2 + .035);
+    f.geom(g, m, cx, 0, 0, { local: true, cast: false });
+    f.cyl(.012, .012, .58, 'blackLacquer', cx + (.58) / 2, .42, -D / 2 + .05, { rz: PI / 2, seg: 8 }); [-1, 1].forEach(s => f.cyl(.016, .016, .025, 'ivory', cx + s * .3 + (.025) / 2, .42, -D / 2 + .05, { rz: PI / 2, seg: 8 }));
+    f.cyl(.008, .008, .54, 'darkTimber', cx + (.54) / 2, .42 + sh + .02, -D / 2 + .04, { rz: PI / 2, seg: 6 });
+    sw(f, [[cx - .2, .42 + sh + .03, -D / 2 + .04, .002], [cx, .42 + sh + .22, -D / 2 + .035, .002], [cx + .2, .42 + sh + .03, -D / 2 + .04, .002]], 'tassel', { seg: 3 });
+    f.box(.02, .02, .02, 'brass', cx, .42 + sh + .21, -D / 2 + .03);
+    // 花入与生花、香炉
+    turned(f, TURN.vase, .07, .3, 'celadon', cx + w * .25, .1, 0, { seg: 12 });
+    sw(f, [[cx + w * .25, .36, 0, .006], [cx + w * .25 - .08, .6, .02, .005], [cx + w * .25 - .2, .72, .05, .003]], 'bark', { seg: 4 });
+    sw(f, [[cx + w * .25, .36, 0, .004], [cx + w * .25 + .05, .5, -.02, .004], [cx + w * .25 + .08, .58, -.03, .002]], 'plant', { seg: 4 });
+    [[-.17, .73, .05, 'redCloth'], [-.1, .66, .03, 'white'], [-.2, .7, .07, 'redCloth'], [.07, .57, -.03, 'white']].forEach(([dx, y, dz, c]) => f.sphere(.022, c, cx + w * .25 + dx, y, dz, { seg: 6, seg2: 4 }));
+    turned(f, [[0, 0], [.6, 0], [1, .4], [.9, .9], [.6, 1], [0, 1]], .06, .07, 'brassAged', cx - w * .25, .1, .05, { seg: 10 });
+    if (split) { // 床脇：违棚、天袋、地袋
+      const x0 = -W / 2 + w, bw = W - w, bx = x0 + bw / 2;
+      wb(f, bw, .1, D - .1, 'keyaki', bx, 0, -.05);
+      wb(f, bw, .4, D - .12, 'darkTimber', bx, .1, -.06); [-1, 1].forEach(s => fusumaMini(f, bx + s * bw / 4, bw / 2 - .02, .36, .12, D / 2 - .11));
+      wb(f, bw * .55, .03, .34, 'keyaki', x0 + bw * .3, 1.05, -D / 2 + .19); wb(f, bw * .55, .03, .34, 'keyaki', x0 + bw * .68, .9, -D / 2 + .19);
+      wb(f, .025, .15, .025, 'keyaki', x0 + bw * .5, .93, -D / 2 + .3);
+      lt(f, [[.012, 0], [.012, .02], [0, .02]], 'blackLacquer', x0 + bw * .1, 1.08, -D / 2 + .2);
+      wb(f, bw, .5, D - .1, 'darkTimber', bx, oy - .5, -.05); [-1, 1].forEach(s => fusumaMini(f, bx + s * bw / 4, bw / 2 - .02, .44, oy - .47, D / 2 - .1));
+      wb(f, .06, H, D, 'plasterSand', W / 2 + .03, 0, 0, { local: false });
+      MMG.D.kokeshi(f.sub(x0 + bw * .7, .93, -.1));
     }
   };
+  function fusumaMini(f, x, w, h, y, z) {
+    const m = MMG.localMat('fusumaV1', MMG.tex('fusuma', { v: 1 }), { roughness: .8 });
+    const g = new THREE.BoxGeometry(w, h, .012); g.translate(0, h / 2, 0); f.geom(g, m, x, y, z, { local: true });
+    mould(f, w, h, .012, .006, 'blackLacquer', x, y, z + .006, 1);
+    f.cyl(.012, .012, .004, 'brassAged', x + w * .3, y + h / 2, z + .01, { rx: PI / 2, seg: 8 });
+  }
+  /* 行灯：四足、上下框、四面纸罩（带细格）、提手；内有油皿 */
+  P.andon = (f) => {
+    wb(f, .32, .03, .32, 'darkTimber', 0, 0, 0);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => wb(f, .022, .78, .022, 'darkTimber', a * .14, 0, b * .14));
+    [.22, .68].forEach(y => [-1, 1].forEach(b => { wb(f, .3, .02, .018, 'darkTimber', 0, y, b * .14); wb(f, .018, .02, .3, 'darkTimber', b * .14, y, 0); }));
+    f.box(.26, .44, .26, 'lampPaper', 0, .24, 0, { cast: false });
+    [-1, 1].forEach(b => { for (let k = 1; k < 3; k++) { wb(f, .27, .006, .006, 'darkTimber', 0, .24 + k * .147, b * .132); wb(f, .006, .006, .27, 'darkTimber', b * .132, .24 + k * .147, 0); } wb(f, .006, .44, .006, 'darkTimber', 0, .24, b * .132); wb(f, .006, .44, .006, 'darkTimber', b * .132, .24, 0); });
+    wb(f, .3, .02, .02, 'darkTimber', 0, .9, 0); [-1, 1].forEach(s => wb(f, .02, .14, .02, 'darkTimber', s * .14, .76, 0));
+    f.cyl(.05, .04, .015, 'porcelain', 0, .4, 0, { seg: 10 }); flame(f, .03, .41, 0);
+    const p = f.world(0, .45, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: 3, range: 6, color: 0xffb060 });
+  };
+  /* 箪笥：欅木面板、黑铁的护角、蕨手提环、锁板（带锁孔）、两侧的搬运把手；上下两段重叠 */
+  P.tansu = (f, o = {}) => {
+    const w = o.w || 1.1, H = 1.2;
+    f.block(w, .45);
+    MMG.searchSpot(f, 'tansu', { y: .65, z: .28, w, drawer: true });
+    const body = 'kiri', face = 'keyaki';
+    wb(f, w, .06, .44, 'darkTimber', 0, 0, 0);
+    wb(f, w, H / 2 - .03, .44, body, 0, .06, 0); wb(f, w, H / 2 - .03, .44, body, 0, .03 + H / 2, 0);
+    wb(f, w + .01, .02, .45, 'iron', 0, H / 2 + .02, 0);
+    const iron = (x, y, z) => { wb(f, .05, .05, .004, 'iron', x, y, z); };
+    const pull = (x, y, z) => { wb(f, .1, .05, .004, 'iron', x, y - .025, z); ring4(f, .03, .004, 'iron', x, y - .005, z + .008, { arc: PI, rz: PI, seg: 8 }); };
+    const lock = (x, y, z) => { ex(f, [[-.05, -.04], [.05, -.04], [.06, 0], [.05, .04], [-.05, .04], [-.06, 0]], .004, 'iron', x, y, z); wb(f, .008, .02, .003, 'black', x, y - .01, z + .003); };
+    // 下段：两只大抽屉；上段：小抽屉两格 + 拉门 + 抽屉
+    const z = .225;
+    [[.09, .25], [.36, .23]].forEach(([y, hh]) => { wb(f, w - .04, hh - .02, .02, face, 0, y, z); [-1, 1].forEach(s => pull(s * w * .3, y + hh * .62, z + .02)); lock(0, y + hh * .5, z + .02); });
+    const uy = .03 + H / 2 + .03;
+    [-1, 1].forEach(s => { wb(f, w / 2 - .03, .16, .02, face, s * w / 4, uy, z); pull(s * w / 4, uy + .11, z + .02); });
+    [-1, 1].forEach(s => { wb(f, w * .3 - .02, .24, .015, face, s * (w / 2 - w * .15 - .01), uy + .18, z); });
+    wb(f, w * .4 - .02, .24, .02, face, 0, uy + .18, z); lock(0, uy + .3, z + .02);
+    wb(f, w - .04, .12, .02, face, 0, uy + .44, z); [-1, 1].forEach(s => pull(s * w * .3, uy + .52, z + .02));
+    // 护角
+    [0, H / 2 - .03, H / 2 + .03, H - .05].forEach(y => [-1, 1].forEach(s => { iron(s * (w / 2 - .02), y, z + .022); wb(f, .004, .05, .05, 'iron', s * (w / 2 + .002), y, .2); }));
+    [-1, 1].forEach(s => { wb(f, .004, .08, .14, 'iron', s * (w / 2 + .002), H * .75, 0); ring4(f, .04, .006, 'iron', s * (w / 2 + .01), H * .75 - .02, 0, { ry: PI / 2, arc: PI, rz: PI, seg: 8 }); });
+  };
+  /* 屏风：六扇折曲、漆框、铜角饰，画面在各扇间连续 */
+  P.byobu = (f, o = {}) => {
+    const n = 6, pw = .5, H = 1.6, v = o.v != null ? o.v : Math.floor(fseed(f, 0, 0, 0) * 5);
+    const m = MMG.localMat('byobuV' + v, MMG.tex('fusuma', { v }), { roughness: .8, side: THREE.DoubleSide });
+    let ax = -(n * pw * Math.cos(.4)) / 2, az = 0;
+    for (let k = 0; k < n; k++) {
+      const a = k % 2 ? -.4 : .4, bx = ax + Math.cos(a) * pw, bz = az + Math.sin(a) * pw;
+      const fr = f.sub((ax + bx) / 2, 0, (az + bz) / 2, -a);
+      const g = new THREE.PlaneGeometry(pw - .03, H - .06); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setX(i, (k + uv.getX(i)) / n * .999);
+      g.translate(0, H / 2, 0); fr.geom(g, m, 0, 0, 0, { local: true, cast: true });
+      [-1, 1].forEach(s => wb(fr, .018, H, .022, 'blackLacquer', s * (pw / 2 - .009), 0, 0));
+      wb(fr, pw, .025, .022, 'blackLacquer', 0, H - .025, 0); wb(fr, pw, .025, .022, 'blackLacquer', 0, 0, 0);
+      [[-1, 0], [1, 0], [-1, 1], [1, 1]].forEach(([s, t]) => wb(fr, .03, .03, .026, 'brassAged', s * (pw / 2 - .015), t ? H - .03 : 0, 0));
+      ax = bx; az = bz;
+    }
+  };
+  /* 佛坛：外门敞开（漆面）、金箔内壁、须弥坛三层、宫殿屋顶、本尊、牌位、灯笼形烛台、香炉、花立、铃与铃垫 */
   P.butsudan = (f) => {
     f.block(1.0, .6);
     MMG.searchSpot(f, 'butsudan', { y: .85, z: .38 });
-    f.box(1.0, 1.7, .6, 'blackLacquer', 0, 0, 0);
-    f.box(.86, 1.2, .02, 'gold', 0, .35, .25);
-    f.box(.4, .5, .2, 'gold', 0, .85, .1);
-    [-.25, .25].forEach(x => { f.cyl(.02, .025, .2, 'gold', x, .75, .2); f.sphere(.02, 'lampWarm', x, .97, .2, { cast: false }); });
-    f.cyl(.06, .06, .05, 'brass', 0, .75, .22);
+    wb(f, 1.0, .1, .6, 'blackLacquer', 0, 0, 0);
+    wb(f, 1.0, 1.55, .04, 'blackLacquer', 0, .1, -.28);
+    [-1, 1].forEach(s => wb(f, .04, 1.55, .6, 'blackLacquer', s * .48, .1, 0));
+    wb(f, 1.04, .12, .62, 'blackLacquer', 0, 1.65, 0); wb(f, 1.08, .03, .64, 'gold', 0, 1.62, 0);
+    wb(f, .92, 1.5, .01, 'goldLeaf', 0, .12, -.255); [-1, 1].forEach(s => wb(f, .01, 1.5, .52, 'goldLeaf', s * .455, .12, 0)); wb(f, .92, .01, .52, 'goldLeaf', 0, 1.6, 0);
+    // 敞开的外门与内门（格子 + 金）
+    [-1, 1].forEach(s => {
+      const df = f.sub(s * .5, .12, .3, s * 1.9);
+      wb(df, .24, 1.48, .025, 'blackLacquer', -s * .12, 0, 0); mould(df, .22, 1.42, .015, .006, 'gold', -s * .12, .03, .012, 1);
+      const df2 = f.sub(s * .46, .12, .27, s * 1.2);
+      for (let k = 0; k < 6; k++) wb(df2, .2, .008, .015, 'gold', -s * .1, .2 + k * .2, 0); for (let k = 0; k < 3; k++) wb(df2, .008, 1.3, .015, 'gold', -s * (.02 + k * .08), .1, 0);
+    });
+    // 须弥坛
+    [[.88, .2, .5, .1], [.7, .5, .42, .05], [.5, .78, .34, .0]].forEach(([w, y, d, z]) => { wb(f, w, .05, d, 'gold', 0, y, z - .05); wb(f, w - .04, y - .1, .01, 'shuLacquer', 0, .1, z - .05 + d / 2 - .01); });
+    // 宫殿
+    wb(f, .3, .3, .2, 'goldLeaf', 0, .83, -.15); f.cone(.26, .14, 'gold', 0, 1.13, -.15, { seg: 4, ry: PI / 4, sz: .6 });
+    turned(f, [[0, 0], [1, 0], [.6, .2], [.5, .5], [.8, .7], [.4, 1], [0, 1]], .05, .2, 'gold', 0, .83, -.06, { seg: 10 });
+    // 牌位
+    [-.18, .18].forEach(x => { wb(f, .06, .22, .015, 'blackLacquer', x, .55, -.05); wb(f, .1, .04, .05, 'gold', x, .53, -.05); });
+    // 烛台、香炉、花立、铃
+    [-.3, .3].forEach(x => { turned(f, [[0, 0], [1, 0], [.3, .2], [.25, .8], [.8, .9], [0, 1]], .04, .22, 'brassAged', x, .25, .12, { seg: 8 }); f.cyl(.008, .008, .05, 'white', x, .47, .12, { seg: 5 }); flame(f, x, .52, .12); });
+    turned(f, [[0, 0], [.7, 0], [1, .4], [.9, 1], [0, .9]], .06, .07, 'brassAged', 0, .25, .14, { seg: 12 }); [-.01, .01].forEach(dx => f.cyl(.002, .002, .12, 'redCloth', dx, .31, .14, { seg: 3, rz: dx * 10 }));
+    [-.18, .18].forEach(x => { turned(f, TURN.vase, .03, .12, 'brassAged', x, .25, .15, { seg: 8 }); for (let k = 0; k < 4; k++) f.sphere(.03, 'plantDark', x + (k - 1.5) * .02, .4 + (k % 2) * .04, .15, { seg: 5, seg2: 4, sy: 1.4 }); });
+    const bell = f.sub(.38, 0, .42); cushion(bell, .12, .12, .03, 'redCloth', 0, 0, 0, { r: .02 }); turned(bell, TURN.bowl, .05, .06, 'brass', 0, .03, 0, { seg: 12 });
     const p = f.world(0, 1.0, .45); f.kit.lamp(p.x, p.y, p.z, { intensity: 2.5, range: 5, flicker: true, color: 0xffa040 });
   };
-  P.hibachi = (f) => { MMG.searchSpot(f, 'hibachi', { y: .42, z: .32 }); f.cyl(.28, .24, .4, 'porcelain', 0, 0, 0, { seg: 14 }); f.cyl(.24, .24, .02, 'ember', 0, .38, 0, { seg: 14 }); f.cyl(.01, .01, .35, 'iron', .1, .4, 0, { rz: .3 }); };
-  P.kotatsu = (f) => { f.block(1.3, 1.3); MMG.searchSpot(f, 'kotatsu', { y: .3, z: .75 }); f.box(1.0, .05, 1.0, 'lightWood', 0, .38, 0); f.box(1.3, .32, 1.3, 'futonRed', 0, .04, 0); f.box(1.05, .02, 1.05, 'futon', 0, .36, 0); };
-  P.chochin = (f, y, o = {}) => { // 红灯笼
+  P.hibachi = (f) => {
+    MMG.searchSpot(f, 'hibachi', { y: .42, z: .32 });
+    turned(f, [[0, 0], [.85, 0], [.9, .05], [1, .5], [.96, .9], [1, .95], [.95, 1], [.88, 1], [.86, .3], [0, .3]], .28, .4, 'blueWhite', 0, 0, 0, { seg: 16 });
+    f.cyl(.24, .24, .02, 'ash', 0, .34, 0, { seg: 16 });
+    for (let k = 0; k < 4; k++) f.box(.05, .03, .05, k % 2 ? 'ember' : 'coal', (k - 1.5) * .05, .35, (k % 2) * .04 - .02, { ry: k });
+    ring4(f, .1, .006, 'iron', 0, .4, 0, { rx: PI / 2, seg: 12 }); for (let k = 0; k < 3; k++) { const a = k / 3 * TAU; wb(f, .012, .06, .012, 'iron', Math.cos(a) * .1, .35, Math.sin(a) * .1); }
+    [-.01, .01].forEach(dz => f.cyl(.004, .003, .35, 'iron', .12, .36, .1 + dz, { rz: .35, seg: 4 }));
+  };
+  P.kotatsu = (f) => {
+    f.block(1.3, 1.3); MMG.searchSpot(f, 'kotatsu', { y: .3, z: .75 });
+    cushion(f, 1.3, 1.3, .3, 'futonRed', 0, .02, 0, { r: .15 });
+    [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([a, b]) => cushion(f, a ? .08 : 1.32, b ? .08 : 1.32, .1, 'futonRed', a * .64, 0, b * .64, { r: .03 }));
+    wb(f, 1.02, .03, 1.02, 'lightWood', 0, .36, 0); wb(f, .96, .002, .96, 'lightWood', 0, .39, 0);
+    f.kit.addSurf && f.kit.addSurf(f, 1, 1, .39);
+  };
+  P.chochin = (f, y, o = {}) => { // 灯笼：竹骨、上下黑漆箍、家纹
     f.cyl(.002, .002, .4, 'black', 0, y - .4, 0, { seg: 3 });
-    f.sphere(.2, o.white ? 'lampPaper' : 'redLacquer', 0, y - .62, 0, { sy: 1.35, seg: 12, cast: false });
-    f.cyl(.12, .12, .04, 'black', 0, y - .38, 0); f.cyl(.12, .12, .04, 'black', 0, y - .9, 0);
+    const mat = o.white ? 'lampPaper' : 'redLacquer';
+    f.sphere(.2, mat, 0, y - .62, 0, { sy: 1.35, seg: 12, seg2: 8, cast: false });
+    for (let k = -3; k <= 3; k += 2) { const t = k / 4, r = .2 * Math.sqrt(1 - t * t) + .002; ring4(f, r, .0025, 'bamboo', 0, y - .62 + t * .27, 0, { rx: PI / 2, seg: 16, rs: 3 }); }
+    f.cyl(.12, .12, .045, 'blackLacquer', 0, y - .4, 0, { seg: 12 }); f.cyl(.12, .12, .045, 'blackLacquer', 0, y - .885, 0, { seg: 12 });
+    ring4(f, .03, .004, 'brass', 0, y - .34, 0, { seg: 8, rs: 3 });
     const p = f.world(0, y - .62, 0); f.kit.lamp(p.x, p.y, p.z, { intensity: o.i || 3.5, range: 6, color: o.white ? 0xffc070 : 0xff6040 });
   };
-  P.getabako = (f, o = {}) => { const w = o.w || 1.6; f.block(w, .38); MMG.searchSpot(f, 'getabako', { y: .6, z: .24, w }); f.box(w, 1.1, .38, 'hinoki', 0, 0, 0); for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) f.box(w / 4 - .05, .3, .01, 'darkTimber', -w / 2 + (c + .5) * w / 4, .06 + r * .34, .19); };
-  P.geta = (f) => { for (let k = 0; k < 6; k++) { f.box(.12, .04, .24, 'hinoki', -.6 + k * .24, 0, 0); f.box(.1, .05, .02, 'black', -.6 + k * .24, .04, .05); } };
-  P.kamidana = (f, y) => { f.box(1.0, .05, .35, 'hinoki', 0, y, 0); f.box(.4, .35, .25, 'hinoki', 0, y + .05, 0); f.cone(.3, .15, 'hinoki', 0, y + .4, 0, { seg: 4, ry: PI / 4, sz: .6 }); };
-  P.tub = (f) => { f.block(1.1, 1.1); f.cyl(.55, .5, .65, 'hinoki', 0, 0, 0, { seg: 16 }); [.1, .5].forEach(y => f.cyl(.56, .56, .04, 'bamboo', 0, y, 0, { seg: 16 })); };
+  P.getabako = (f, o = {}) => {
+    const w = o.w || 1.6; f.block(w, .38); MMG.searchSpot(f, 'getabako', { y: .6, z: .24, w });
+    wb(f, w, .06, .38, 'darkTimber', 0, 0, 0); wb(f, w, 1.0, .36, 'hinoki', 0, .06, -.01); wb(f, w + .04, .04, .4, 'keyaki', 0, 1.06, 0);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) { const cx = -w / 2 + (c + .5) * w / 4, cy = .09 + r * .33; wb(f, w / 4 - .03, .3, .015, 'hinoki', cx, cy, .18); wb(f, .05, .02, .006, 'iron', cx, cy + .22, .19); wb(f, .03, .04, .004, 'paper', cx, cy + .12, .19); }
+  };
+  P.geta = (f) => { for (let k = 0; k < 6; k++) { const x = -.6 + k * .24, z = (k % 2) * .04; [-1, 1].forEach(s => { cushion(f, .1, .22, .025, 'hinoki', x + s * .055, .03, z, { r: .03 }); [-1, 1].forEach(b => wb(f, .08, .03, .015, 'hinoki', x + s * .055, 0, z + b * .06)); sw(f, [[x + s * .055 - .035, .06, z + .04, .005], [x + s * .055, .075, z - .07, .005], [x + s * .055 + .035, .06, z + .04, .005]], k % 2 ? 'redCloth' : 'black', { seg: 4 }); }); } };
+  P.kamidana = (f, y) => {
+    wb(f, 1.0, .04, .36, 'hinoki', 0, y, 0); [-1, 1].forEach(s => wb(f, .04, .2, .3, 'hinoki', s * .45, y - .2, -.02, { rz: 0 }));
+    wb(f, .4, .3, .22, 'hinoki', 0, y + .04, -.05); wb(f, .2, .2, .01, 'kiri', 0, y + .08, .065);
+    f.cone(.32, .14, 'hinoki', 0, y + .34, -.05, { seg: 4, ry: PI / 4, sz: .65 }); [-1, 1].forEach(s => wb(f, .02, .1, .02, 'hinoki', s * .06, y + .46, -.05, { rz: s * .4 }));
+    [-.35, .35].forEach(x => { turned(f, TURN.vase, .025, .12, 'porcelain', x, y + .04, .05, { seg: 8 }); for (let k = 0; k < 3; k++) f.sphere(.03, 'plantDark', x, y + .2 + k * .03, .05, { sx: .5, seg: 5, seg2: 4 }); });
+    [-.15, .15].forEach(x => turned(f, TURN.bottle, .02, .1, 'porcelain', x, y + .04, .12, { seg: 8 }));
+    MMG.D.shimenawa(f.sub(0, 0, .19), 1.0, y - .06);
+  };
+  P.tub = (f) => {
+    f.block(1.1, 1.1);
+    lt(f, [[0, 0], [.5, 0], [.55, .65], [.5, .65], [.46, .06], [0, .06]], 'hinoki', 0, 0, 0, { seg: 24 });
+    [.1, .5].forEach(y => ring4(f, .54 + y * .07, .015, 'bamboo', 0, y, 0, { rx: PI / 2, seg: 24, rs: 4 }));
+  };
   P.boiler = (f) => {
     f.block(1.4, 1.9);
     MMG.searchSpot(f, 'boiler', { y: .6, z: 1.05 });
-    f.cyl(.6, .6, 1.8, 'machine', 0, .2, 0, { rx: PI / 2, sz: 1 });
-    f.box(1.4, .25, .9, 'iron', 0, 0, 0);
-    f.cyl(.12, .12, 2.6, 'rust', .4, .6, -.4); f.cyl(.07, .07, 1.6, 'iron', -.5, 1.0, .4, { rz: PI / 2 });
-    f.cyl(.15, .15, .03, 'white', -.2, 1.1, .62, { rx: PI / 2, seg: 16 });
-    f.box(.3, .2, .02, 'ember', 0, .5, .63);
+    f.cyl(.6, .6, 1.8, 'machine', 0, .8, -.9, { rx: PI / 2, seg: 18 });
+    for (let k = 0; k < 5; k++) ring4(f, .605, .02, 'iron', 0, .8, -.85 + k * .42, { seg: 18, rs: 4 });
+    for (let k = 0; k < 16; k++) { const a = k / 16 * TAU; f.sphere(.018, 'iron', Math.cos(a) * .55, .8 + Math.sin(a) * .55, .9, { seg: 5, seg2: 4 }); }
+    wb(f, 1.4, .25, .9, 'iron', 0, 0, 0);
+    f.cyl(.12, .12, 2.6, 'rust', .4, .6, -.4, { seg: 10 }); sw(f, [[-.5, 1.0, .4, .07], [-.65, 1.0, .4, .07], [-.75, 1.1, .3, .07], [-.75, 2.2, .3, .07]], 'iron', { seg: 8 });
+    f.cyl(.15, .15, .03, 'white', -.2, 1.25, .9, { rx: PI / 2, seg: 16 }); ring4(f, .15, .015, 'brass', -.2, 1.25, .93, { seg: 16 }); f.box(.008, .11, .004, 'black', -.2, 1.22, .935, { rz: -.7 });
+    sw(f, [[.3, 1.2, .5, .02], [.3, 1.4, .5, .02], [.3, 1.45, .6, .02]], 'brass', { seg: 6 }); ring4(f, .07, .012, 'redLacquer', .3, 1.45, .63, { seg: 10 });
+    wb(f, .36, .26, .03, 'castIron', .2, .5, .92); wb(f, .3, .2, .02, 'ember', .2, .53, .925);
     const p = f.world(0, .7, 1.2); f.kit.lamp(p.x, p.y, p.z, { intensity: 3, range: 6, color: 0xff7030, flicker: true });
   };
 

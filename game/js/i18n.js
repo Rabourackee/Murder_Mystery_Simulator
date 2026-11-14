@@ -59,7 +59,7 @@ MMG.STR.zh = {
     frameFree: '{n}一直被关在{room}里——那么这次的凶手不可能是{n}。门闩被拉开了。', frameCleared: '手帕的来历已经弄清。{n}被放了出来。', confined: '（被关在这里）'
   },
   timeSkip: { night: '今天先到这里吧（等到入夜）', wait: '等一会儿（快进三十分钟）', waitAfternoon: '等到午后（快进）' },
-  map2: { legend: '图例', you: '你', crime: '现场', unknown: '未探索', people: '人物', goTo: '点击房间设为目的地', dest: '目的地：{r}', arrived: '已到达 {r}', clear: '清除目的地', rooms: '房间一览', owner: '{n}的房间', floorN: '{n}楼', here: '你在这里' },
+  map2: { legend: '图例', you: '你', crime: '现场', unknown: '未探索', people: '人物', goTo: '点击房间设为目的地', dest: '目的地：{r}', arrived: '已到达 {r}', clear: '清除目的地', rooms: '房间一览', owner: '{n}的房间', floorN: '{n}楼', basement: '地下', here: '你在这里' },
   next: '点击 / 空格 继续',
   topics: {
     greet: '寒暄', chat: '闲聊', self: '关于你自己', alibi: '{t}前后你在哪里？', victim: '你怎么看 {V}？',

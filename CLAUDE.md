@@ -111,7 +111,9 @@ The root `index.html` loads the generator scripts from `js/`, then the game scri
 - Set `plan.closureFx(world, closureText)` so the closure visibly changes the scene.
 - Set `plan.outsideNear = r => MMG.L.outsideNear(kit, r)`.
 
-Room fields: `{id, kind, name, poly:[[x,z]…], y, h, wall, ext, floor, ceil, win:{every,w,h,sill,kind}, outdoor, flat, noFloor, skirt, te}`.
+Room fields: `{id, kind, name, poly:[[x,z]…], y, h, level, slab, wall, ext, floor, ceil, win:{every,w,h,sill,kind}, outdoor, flat, noFloor, skirt, te}`.
+
+**Multiple floors.** `level` (0 = ground) and `y` (floor height; level ≥ 1 rooms usually at ground top + ~0.4 m slab) let rooms stack. Rooms only count as wall neighbours when their vertical ranges overlap; each pair gets a wall over its shared height, and a taller room's extra height on that edge becomes an outer wall (`leftover`). Upper rooms get a `slab` (default 0.3 m) and their exterior walls start just below it. A stairwell is a ground-level room tall enough to span the storeys, plus `kit.stairs(room, {a:[x,z], b:[x,z], y1, w, rails:[±1], wood, riser, carpet, rail, baluster})` after `buildRooms` (treads, risers, stringers, balusters, handrail; sets `room.ramp`). Connect the bottom with a door/arch and the top with `kind:'gap'` (`w` = stair width, `near` = top end) to the upper room; upper rooms must not overlap the stairwell footprint. `kit.roomAt(x,z,y)` / `kit.heightAt(x,z,y)` are floor-aware; collision segs/circles carry `[y0,y1]` (`Frame.block` sets it automatically). Openings start at the floor (`op.base`, actual height `op.hh`), so exterior dressing must read those instead of assuming sizes. `plan.wantsUpper(room)` says which rooms the story wants upstairs (rooms named 二楼/阁楼/塔…, the crime room for height tricks, Western guest rooms); `plan.passageBetweenFloors` for the secret-passage trick.
 
 Connection fields: `{a, b|'@ext', kind:'door'|'double'|'sliding'|'shoji'|'fusuma'|'kura'|'noren'|'arch'|'open'|'glassdoor', near:[x,z], at, w, char, color}`.
 

@@ -46,6 +46,7 @@ window.MMG = window.MMG || {};
       await sleep(20);
       if (!this.world) this.world = new MMG.World($('stage'));
       try { this.world.sens = +localStorage.getItem('mmg.sens') || 1; } catch (e) { }
+      MMG.texDefer = true; // 耗时贴图在开场镜头期间生成
       this.world.load(C);
       await sleep(20);
       this.portraits = {};
@@ -72,6 +73,7 @@ window.MMG = window.MMG || {};
     }
     frame(t) {
       const dt = Math.min(.05, (t - this.last) / 1000); this.last = t;
+      if (MMG.texPump) MMG.texPump(UI().cineActive ? 30 : 6);
       try { this.tick(dt); this.world.update(dt); } catch (e) { console.error(e); }
       requestAnimationFrame(tt => this.frame(tt));
     }
@@ -115,11 +117,11 @@ window.MMG = window.MMG || {};
       rng = rng || Math.random;
       for (let k = 0; k < 30; k++) {
         const p = MMG.freeSpot(kit, r, rng, []);
-        if (!taken || taken.every(q => (q[0] - p.x) ** 2 + (q[1] - p.z) ** 2 > 1.2)) { if (taken) taken.push([p.x, p.z]); return [p.x, p.z]; }
+        if (!taken || taken.every(q => (q[0] - p.x) ** 2 + (q[1] - p.z) ** 2 > 1.2)) { if (taken) taken.push([p.x, p.z]); return [p.x, p.z, r.y]; }
       }
-      return [r.c[0], r.c[1]];
+      return [r.c[0], r.c[1], r.y];
     }
-    placeAt(p, roomId, taken, face) { const s = this.spotIn(roomId, taken); p.npc.place(s[0], s[1], face != null ? face : Math.random() * PI * 2); p.npc.ch.setPose('idle'); p.npc.sitY = 0; }
+    placeAt(p, roomId, taken, face) { const s = this.spotIn(roomId, taken); p.npc.place(s[0], s[1], face != null ? face : Math.random() * PI * 2, s[2]); p.npc.ch.setPose('idle'); p.npc.sitY = 0; }
     roomOk(id) { return !!this.world.kit.roomById[id]; }
     /* 天气随“风暴强度”变化 */
     applyWeather(k, wind) {
@@ -242,7 +244,8 @@ window.MMG = window.MMG || {};
       const consider = (x, y, z, r, rad, obj) => {
         const dx = x - pp.x, dz = z - pp.z, d = Math.hypot(dx, dz);
         if (d > r) return;
-        if (d > .5 && kit.rayBlock(pp.x, pp.z, x, z) < .92) return; // 隔着墙
+        if (Math.abs(y - (pp.y + 1.1)) > 2.2) return;                       // 别的楼层
+        if (d > .5 && kit.rayBlock(pp.x, pp.z, x, z, pp.y) < .92) return; // 隔着墙
         let score;
         if (fp) {
           const vx = x - ray.o.x, vy = y - ray.o.y, vz = z - ray.o.z;
@@ -342,7 +345,7 @@ window.MMG = window.MMG || {};
       const hTop = room && !room.outdoor ? room.y + room.h - .3 : 99;
       const from = w.camera.position.clone();
       const to = new THREE.Vector3(a.x - dx / d * 1.3 + side.x * .7, Math.min(hTop, a.y + 1.75), a.z - dz / d * 1.3 + side.z * .7);
-      const t = w.kit.rayBlock(a.x, a.z, to.x, to.z); if (t < 1) { to.x = a.x + (to.x - a.x) * t * .8; to.z = a.z + (to.z - a.z) * t * .8; }
+      const t = w.kit.rayBlock(a.x, a.z, to.x, to.z, a.y); if (t < 1) { to.x = a.x + (to.x - a.x) * t * .8; to.z = a.z + (to.z - a.z) * t * .8; }
       w.cineCam({ from, to, look: new THREE.Vector3(b.x, b.y + p.ch.height * .88, b.z), lookFrom: w.cam.target.clone(), dur: .7, focus: b });
     }
     endTalk(p) {
@@ -693,7 +696,7 @@ window.MMG = window.MMG || {};
       const seats = (fctx.seats || []).slice();
       const head = fctx.headSeat || seats.find(s => s.head) || seats[0];
       const rest = seats.filter(s => s !== head);
-      const sit = (p, s) => { if (!s) { this.placeAt(p, din.id, []); return; } p.npc.place(s.p.x, s.p.z, s.face); p.npc.ch.setPose(s.kneel ? 'kneel' : 'sit'); p.npc.sitY = 0; p.npc.lookAt = null; };
+      const sit = (p, s) => { if (!s) { this.placeAt(p, din.id, []); return; } p.npc.place(s.p.x, s.p.z, s.face, din.y); p.npc.ch.setPose(s.kneel ? 'kneel' : 'sit'); p.npc.sitY = 0; p.npc.lookAt = null; };
       people.forEach((p, i) => sit(p, i === 0 ? head : rest[i - 1]));
       return head;
     }
@@ -743,7 +746,7 @@ window.MMG = window.MMG || {};
       this.phase = 'night'; this.updateHud();
       this.music('night');
       C.people.forEach(p => { if (p.kind !== 'detective') { const r = kit.roomById[p.roomId] ? p.roomId : C.plan.spawn.gather; this.placeAt(p, r, []); } });
-      this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5);
+      this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5, null, C.D.npc.pos.y);
       if (C.schedule === 'day') return this.quietNight();
       this.minutes = C.t2 - 30;
       this.applyWeather(.85, .7);
@@ -786,7 +789,7 @@ window.MMG = window.MMG || {};
       this.minutes = C.day2.roam;
       C.people.forEach(p => { if (p.kind !== 'detective' && p.kind !== 'watson') { p.npc.ch.setPose('idle'); this.placeAt(p, kit.roomById[C.plan.spawn.gather] ? C.plan.spawn.gather : p.roomId, []); } });
       const g = kit.roomById[C.plan.spawn.gather];
-      this.placeAt(C.D, g.id, []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5); C.W.npc.follow = C.D.npc;
+      this.placeAt(C.D, g.id, []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5, null, C.D.npc.pos.y); C.W.npc.follow = C.D.npc;
       C.V.npc.lookAt = C.D.npc.pos;
       w.endCine();
       this.wanderT = 6;
@@ -804,7 +807,7 @@ window.MMG = window.MMG || {};
             kit.doors.forEach(d => { if (d.link && (d.link.a === crime.id || d.link.b === crime.id)) d.locked = true; });
           });
         }
-        if (room && room.id === crime.id) { const l = crime.links.find(l => l.b !== '@ext') || crime.links[0]; if (l) { const s = MMG.pip(l.x + l.nx * .8, l.z + l.nz * .8, crime.poly) ? -1 : 1; w.player.place(l.x + l.nx * s * 1.2, l.z + l.nz * s * 1.2); } }
+        if (room && room.id === crime.id) { const l = crime.links.find(l => l.b !== '@ext') || crime.links[0]; if (l) { const s = MMG.pip(l.x + l.nx * .8, l.z + l.nz * .8, crime.poly) ? -1 : 1; w.player.place(l.x + l.nx * s * 1.2, l.z + l.nz * s * 1.2, null, crime.y); } }
         UI().toast(`<b>${esc(C.V.name)}</b>：“${esc(C.retime ? C.retime(T('cine.retire', { room: crime.name })) : T('cine.retire', { room: crime.name }))}”`, '', 6000);
         this.updateHud();
       }
@@ -826,7 +829,7 @@ window.MMG = window.MMG || {};
       // 尸体
       const V = C.V; V.alive = false; V.hold = false; V.npc.path = [];
       const bs = this.spotIn(crime.id, []);
-      V.npc.place(bs[0], bs[1], Math.random() * PI * 2); V.npc.ch.setPose(Math.random() < .6 ? 'dead' : 'deadFace'); V.npc.ch.update(.1);
+      V.npc.place(bs[0], bs[1], Math.random() * PI * 2, crime.y); V.npc.ch.setPose(Math.random() < .6 ? 'dead' : 'deadFace'); V.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(bs[0] + .2, crime.y + .013, bs[1]); kit.dyn(blood, 'fx');
       if (C.brokenDoor) kit.doors.forEach(d => { if (d.link && (d.link.a === crime.id || d.link.b === crime.id)) { d.forceOpen = true; d.leaves.forEach(l => { if (!l.slide) { l.pivot.rotation.z = .08; l.base += .25; } }); } });
       w.clueObjs.forEach(o => { o.visible = true; });
@@ -835,7 +838,7 @@ window.MMG = window.MMG || {};
         const a = i / 7 * PI * 1.6 + .3, r = 1.8 + (i % 2) * .5;
         let x = bs[0] + Math.cos(a) * r, z = bs[1] + Math.sin(a) * r;
         if (!MMG.pip(x, z, crime.poly)) { const s = this.spotIn(crime.id, taken); x = s[0]; z = s[1]; }
-        p.npc.place(x, z, Math.atan2(bs[0] - x, bs[1] - z)); p.npc.ch.setPose(i % 3 === 0 ? 'shock' : 'idle'); p.npc.lookAt = V.npc.pos; p.npc.follow = null;
+        p.npc.place(x, z, Math.atan2(bs[0] - x, bs[1] - z), crime.y); p.npc.ch.setPose(i % 3 === 0 ? 'shock' : 'idle'); p.npc.lookAt = V.npc.pos; p.npc.follow = null;
       });
       this.minutes = C.t1;
       if (C.schedule === 'day') this.applyWeather(.55, .5);
@@ -857,7 +860,7 @@ window.MMG = window.MMG || {};
       this.phase = 'investigate'; this.lock = false;
       this.minutes = Math.max(this.minutes, C.investStart);
       const vp = C.V.npc.pos;
-      C.D.npc.place(vp.x + 1.4, vp.z + 1.2, Math.atan2(-1.4, -1.2));
+      C.D.npc.place(vp.x + 1.4, vp.z + 1.2, Math.atan2(-1.4, -1.2), vp.y);
       C.W.npc.follow = C.D.npc;
       this.scatter();
       w.endCine({ x: vp.x, z: vp.z, y: vp.y + .3 });
@@ -885,7 +888,7 @@ window.MMG = window.MMG || {};
       const kit = this.world.kit, r = kit.roomById[roomId] || kit.roomById[this.C.plan.spawn.gather];
       p.alive = false; p.busy = false; p.hold = false; p.npc.path = []; p.npc.follow = null;
       const s = this.spotIn(r.id, []);
-      p.npc.place(s[0], s[1], Math.random() * 6); p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
+      p.npc.place(s[0], s[1], Math.random() * 6, r.y); p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(s[0], r.y + .013, s[1]); kit.dyn(blood, 'fx');
       // 这个人的证词与观察转给别人 / 变成遗体线索
       const C = this.C;
@@ -926,7 +929,7 @@ window.MMG = window.MMG || {};
       this.music('night');
       this.minutes = Math.max(this.minutes, C.night2);
       C.people.forEach(p => { if (p.alive && p.kind !== 'detective') { p.hold = false; this.placeAt(p, kit.roomById[p.roomId] ? p.roomId : C.plan.spawn.gather, []); } });
-      this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5);
+      this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5, null, C.D.npc.pos.y);
       this.applyWeather(.9, .8);
       await UI().cine([{ black: true, ch: T('cine.night2Title'), sub: MMG.fmtDay(this.minutes), text: T('cine.night2') }, { black: true, text: '……', auto: 1800, fx: () => MMG.audio.thunder(.4) }]);
       this.minutes = C.day3;
@@ -934,8 +937,8 @@ window.MMG = window.MMG || {};
       const p = C.victim2;
       if (p && p.alive) {
         const at = this.killPerson(p, C.secondRoom.id);
-        C.people.filter(q => q.alive && q.kind !== 'detective').forEach((q, i) => { const s = this.spotIn(at.room.id, [[at.x, at.z]]); q.npc.place(s[0], s[1], Math.atan2(at.x - s[0], at.z - s[1])); q.npc.ch.setPose(i % 3 ? 'idle' : 'shock'); });
-        C.D.npc.place(at.x + 1.3, at.z + 1.1);
+        C.people.filter(q => q.alive && q.kind !== 'detective').forEach((q, i) => { const s = this.spotIn(at.room.id, [[at.x, at.z]]); q.npc.place(s[0], s[1], Math.atan2(at.x - s[0], at.z - s[1]), at.room.y); q.npc.ch.setPose(i % 3 ? 'idle' : 'shock'); });
+        C.D.npc.place(at.x + 1.3, at.z + 1.1, null, at.room.y);
         const t2 = C.gen.chapters.find(c => c.key === 'second');
         this.log(t2 ? t2.title : T('cine.secondTitle'));
         const paras = C.secondParas || [MM.fill('{V2}在{R2}被发现时，已经没有了呼吸。', C.gen.ctx)];
@@ -1042,13 +1045,13 @@ window.MMG = window.MMG || {};
       const g = kit.roomById[C.plan.spawn.gather];
       const alive = C.people.filter(p => p.alive && p.kind !== 'detective');
       const cx = g.c[0], cz = g.c[1];
-      C.D.npc.place(cx, cz + 1.2, PI);
+      C.D.npc.place(cx, cz + 1.2, PI, g.y);
       alive.forEach((p, i) => {
         const a = PI + (i - (alive.length - 1) / 2) * (PI * .9 / Math.max(1, alive.length - 1));
         let x = cx + Math.sin(a) * 2.6, z = cz + 1.2 + Math.cos(a) * 2.6;
         if (!MMG.pip(x, z, g.poly)) { const s = this.spotIn(g.id, []); x = s[0]; z = s[1]; }
         p.confined = false; p.hold = false;
-        p.npc.place(x, z, Math.atan2(cx - x, cz + 1.2 - z)); p.npc.ch.setPose('idle'); p.npc.follow = null; p.npc.lookAt = C.D.npc.pos; p.npc.sitY = 0;
+        p.npc.place(x, z, Math.atan2(cx - x, cz + 1.2 - z), g.y); p.npc.ch.setPose('idle'); p.npc.follow = null; p.npc.lookAt = C.D.npc.pos; p.npc.sitY = 0;
       });
       C.D.npc.face = PI;
       w.cineCam({ from: new THREE.Vector3(cx + 3, g.y + 3.2, cz + 4.5), to: new THREE.Vector3(cx - 2.5, g.y + 2.4, cz + 4), look: new THREE.Vector3(cx, g.y + 1.2, cz - .4), dur: 12 });
