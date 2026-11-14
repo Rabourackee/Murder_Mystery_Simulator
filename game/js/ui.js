@@ -1,0 +1,268 @@
+/* 界面：HUD、对话、过场、手账、见取图、指认 */
+window.MMG = window.MMG || {};
+
+(function () {
+  const $ = id => document.getElementById(id);
+  const T = (k, v) => MMG.T(k, v);
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const UI = MMG.UI = {};
+  UI.esc = esc;
+
+  /* ---------- HUD ---------- */
+  UI.toast = function (html, cls, ms) {
+    const d = document.createElement('div'); d.className = 'toast ' + (cls || ''); d.innerHTML = html;
+    $('toasts').appendChild(d);
+    setTimeout(() => { d.style.transition = 'opacity .5s'; d.style.opacity = 0; setTimeout(() => d.remove(), 600); }, ms || 3200);
+  };
+  UI.prompt = function (text) {
+    if (!text) { $('prompt').classList.add('hidden'); return; }
+    $('promptText').textContent = text; $('prompt').classList.remove('hidden');
+  };
+  UI.hud = function (o) {
+    if (o.place != null) $('hudPlace').textContent = o.place;
+    if (o.room != null) $('hudRoom').innerHTML = o.room;
+    if (o.clock != null) $('hudClock').textContent = o.clock;
+    if (o.phase != null) $('hudPhase').textContent = o.phase;
+    if (o.obj != null) $('hudObj').textContent = o.obj;
+  };
+  UI.showHud = on => { $('hud').classList.toggle('hidden', !on); };
+
+  /* ---------- 对话 ---------- */
+  let typing = null;
+  UI.dlgOpen = function (p, portrait) {
+    $('dialogue').classList.remove('hidden');
+    $('dlgPortrait').src = portrait || '';
+    $('dlgName').textContent = p ? (p.met || p.kind === 'watson' || !p.alive ? p.name : T('stranger')) : '';
+    $('dlgRole').textContent = p ? p.role : '';
+    $('dlgOpts').innerHTML = '';
+    UI.dlgActive = true;
+  };
+  UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = p.role; };
+  UI.say = function (text, note) {
+    return new Promise(res => {
+      const el = $('dlgText');
+      $('dlgOpts').innerHTML = '';
+      if (typing) clearInterval(typing.iv);
+      let i = 0; const full = String(text);
+      el.innerHTML = '';
+      const done = () => { clearInterval(iv); typing = null; el.innerHTML = esc(full) + (note ? `<span class="note">${note}</span>` : ''); res(); };
+      const iv = setInterval(() => {
+        i += 2; el.textContent = full.slice(0, i);
+        if (i % 6 === 0 && MMG.audio) MMG.audio.blip();
+        if (i >= full.length) done();
+      }, 22);
+      typing = { iv, done };
+    });
+  };
+  UI.skipTyping = () => { if (typing) { typing.done(); return true; } return false; };
+  UI.options = function (opts) {
+    const box = $('dlgOpts'); box.innerHTML = '';
+    opts.forEach((o, i) => {
+      const b = document.createElement('button');
+      b.innerHTML = `<kbd>${i + 1}</kbd>${esc(o.label)}`;
+      if (o.done) b.classList.add('done'); if (o.cls) b.classList.add(o.cls);
+      b.onclick = () => { if (UI.skipTyping()) return; o.fn(); };
+      box.appendChild(b);
+    });
+    UI.curOpts = opts;
+  };
+  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); UI.dlgActive = false; UI.curOpts = null; if (typing) { clearInterval(typing.iv); typing = null; } };
+
+  /* ---------- 过场叙事 ---------- */
+  UI.cine = function (cards) {
+    return new Promise(async res => {
+      const box = $('cine'); box.classList.remove('hidden');
+      UI.cineActive = true;
+      $('hud').classList.add('cinehide');
+      for (const c of cards) {
+        if (c.cam && MMG.game) c.cam();
+        if (c.fx) c.fx();
+        box.classList.toggle('blackout', !!c.black);
+        const card = $('cineCard'); card.className = 'cine-card' + (c.center || c.black ? ' center' : '');
+        $('cineCh').textContent = c.ch || ''; $('cineSub').textContent = c.sub || '';
+        const t = $('cineText'); t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
+        t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
+        $('cineNext').textContent = T('next');
+        await waitAdvance(c.auto);
+      }
+      box.classList.add('hidden'); box.classList.remove('blackout');
+      UI.cineActive = false;
+      $('hud').classList.remove('cinehide');
+      res();
+    });
+  };
+  function waitAdvance(auto) {
+    return new Promise(res => {
+      const box = $('cine');
+      let done = false;
+      const fin = () => { if (done) return; done = true; box.removeEventListener('click', fin); removeEventListener('keydown', kd); res(); };
+      const kd = e => { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') { e.preventDefault(); fin(); } };
+      setTimeout(() => { box.addEventListener('click', fin); addEventListener('keydown', kd); }, 350);
+      if (auto) setTimeout(fin, auto);
+    });
+  }
+
+  /* ---------- 模态框 ---------- */
+  UI.modal = function (html, onClose) {
+    $('modal').classList.remove('hidden');
+    $('modalBox').innerHTML = `<button class="modal-close" id="mClose">✕ Esc</button>` + html;
+    $('mClose').onclick = () => UI.closeModal();
+    UI.modalOpen = true; UI._onClose = onClose;
+  };
+  UI.closeModal = function () {
+    if (UI.modalLocked) return;
+    $('modal').classList.add('hidden'); UI.modalOpen = false;
+    if (UI._onClose) { const f = UI._onClose; UI._onClose = null; f(); }
+  };
+
+  /* ---------- 手账 ---------- */
+  UI.notebook = function (tab, pickMode) {
+    const G = MMG.game, C = G.C;
+    tab = tab || UI.nbTab || 'evidence'; UI.nbTab = tab;
+    const tabs = ['evidence', 'people', 'alibi', 'story'];
+    let body = '';
+    if (tab === 'evidence') {
+      const found = C.clues.filter(c => c.found).sort((a, b) => a.foundOrder - b.foundOrder);
+      body = `<div class="ev-grid">` + found.map(c => evCard(C, c, pickMode)).join('') +
+        C.clues.filter(c => !c.found).map(() => `<div class="ev missing"><span class="no">No.？</span><p>${T('nb.missing')}</p></div>`).join('') + `</div>`;
+    } else if (tab === 'people') {
+      body = `<div class="cast-grid">` + C.people.filter(p => p.kind !== 'detective').map(p => personCard(G, C, p)).join('') + `</div>`;
+    } else if (tab === 'alibi') {
+      body = `<table class="table"><tr><th>${T('nb.who')}</th><th>${T('nb.claim')}</th><th>${T('nb.checked')}</th></tr>` +
+        C.suspects.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(p.role)}</small></td><td>${p.topics.alibi ? esc(p.alibi) : '<i style="color:#8b7a62">—</i>'}</td><td>${p.alibiCheck ? esc(p.alibiCheck) : ''}</td></tr>`).join('') + `</table>`;
+    } else {
+      body = `<div class="story">` + G.storyLog.map(s => s.h ? `<h3>${esc(s.h)}<small>${esc(s.sub || '')}</small></h3>` : `<p>${esc(s.p)}</p>`).join('') + `</div>`;
+    }
+    UI.modal(`<h2>${T('nb.title')}<small>${esc(C.gen.title)} · No.${esc(C.seed)}</small></h2>` +
+      (pickMode ? `<p style="color:#b0281d;margin:6px 0 0">${esc(pickMode.title)}</p>` : '') +
+      `<div class="tabs">${tabs.map(t => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${T('nb.' + t)}</button>`).join('')}</div>` + body,
+      pickMode && pickMode.onClose);
+    document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => UI.notebook(b.dataset.tab, pickMode));
+    document.querySelectorAll('.ev .mark').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const c = C.clueByNo[+b.dataset.no];
+      if (pickMode) { pickMode.pick(c); return; }
+      c.mark = !c.mark; UI.notebook('evidence');
+    });
+  };
+  function evCard(C, c, pick) {
+    const tags = [];
+    if (c.verdict) tags.push(`<span class="tag ${c.verdict === 'herring' ? 'herring' : 'true'}">${T('nb.' + (c.verdict === 'herring' ? 'herring' : c.verdict === 'key' ? 'key' : 'genuine'))}</span>`);
+    if (c.explained) tags.push(`<span class="tag explained">${T('nb.explained')}</span>`);
+    if (c.claim && c.claimed && !c.claim.result && !c.explained) tags.push(`<span class="tag claim">${T('claim.tag')}</span>`);
+    if (c.contra) tags.push(`<span class="tag contra">${T('claim.contra')}</span>`);
+    if (c.mark) tags.push(`<span class="tag hot">${T('nb.marked')}</span>`);
+    return `<div class="ev ${c.mark ? 'marked' : ''}"><span class="no">No.${c.no}</span><span class="src">${esc(c.srcLabel || '')}</span>
+      <p>${esc(cap(c.text))}</p><div class="tags">${tags.join('')}</div>
+      <button class="mark" data-no="${c.no}">${pick ? '✓' : (c.mark ? '★' : '☆')}</button></div>`;
+  }
+  const cap = s => s;
+  function personCard(G, C, p) {
+    const img = G.portraits[p.pid] || '';
+    const met = p.met || p.kind === 'watson' || !p.alive;
+    const lines = [];
+    if (met) {
+      lines.push(`<p><span class="k">${T('nb.relation')}</span>${esc(p.rel || '')}</p>`);
+      if (p.topics.alibi) lines.push(`<p><span class="k">${T('nb.alibiK')}</span>${esc(p.alibi)}</p>`);
+      if (p.confessed && p.secret) lines.push(`<p><span class="k">${T('nb.secret')}</span>${esc(p.secret.s)}</p>`);
+      if (p.shaken) lines.push(`<p style="color:#b0281d">${T('nb.note')}：……</p>`);
+      const rm = G.world.kit.roomById[p.roomId]; if (rm && p.kind !== 'watson') lines.push(`<p><span class="k">${T('nb.roomK')}</span>${esc(rm.name)}</p>`);
+    } else lines.push(`<p style="color:#8b7a62">${T('nb.notMet')}</p>`);
+    return `<div class="person ${p.alive ? '' : 'dead'}"><img src="${img}" alt=""><div><h4>${esc(met ? p.name : T('stranger'))}<small>${esc(met ? p.role : '')}</small></h4>${lines.join('')}</div></div>`;
+  }
+
+  /* ---------- 见取图：平面图 + 房间一览 + 点击设定目的地 ---------- */
+  UI.bigMap = function () {
+    const G = MMG.game, C = G.C, kit = G.world.kit;
+    const rooms = kit.rooms.filter(r => !r.outdoor && r.name);
+    const group = (r) => r.id.startsWith('gr_') ? 2 : C.plan.special.some(s => s.id === r.id) ? 0 : C.plan.commons.some(s => s.id === r.id) ? 1 : 3;
+    const heads = ['主要房间', '公共空间', '客房', '其他'];
+    const list = [0, 1, 2, 3].map(gi => {
+      const rs = rooms.filter(r => group(r) === gi); if (!rs.length) return '';
+      return `<h4>${heads[gi]}</h4>` + rs.map(r => {
+        const here = G.world.playerRoom === r, dest = G.wp && G.wp.room === r;
+        const ppl = C.people.filter(p => p.kind !== 'detective' && p.ch.root.visible && (p.met || p.kind === 'watson' || !p.alive) && kit.roomAt(p.ch.root.position.x, p.ch.root.position.z) === r).map(p => (p.alive ? '' : '† ') + p.name);
+        const crime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
+        return `<button class="rm ${here ? 'here' : ''} ${dest ? 'dest' : ''} ${G.visited.has(r.id) ? '' : 'unk'}" data-room="${r.id}"><b>${crime ? '✕ ' : ''}${esc(r.name)}</b>${here ? `<em>${T('map2.here')}</em>` : ''}${ppl.length ? `<small>${esc(ppl.join('、'))}</small>` : ''}</button>`;
+      }).join('');
+    }).join('');
+    UI.modal(`<h2>${T('map')}<small>${esc(C.gen.ctx.PF)} · ${T('map2.goTo')}</small></h2>
+      <div class="map-layout"><div class="map-wrap"><canvas id="bigmap" width="1000" height="680"></canvas>
+      <div class="map-legend"><span><i class="lg you"></i>${T('map2.you')}</span><span><i class="lg ppl"></i>${T('map2.people')}</span><span><i class="lg crime"></i>${T('map2.crime')}</span><span><i class="lg unk"></i>${T('map2.unknown')}</span>${G.wp ? `<button class="btn-plain" id="wpClear">${T('map2.clear')}</button>` : ''}</div></div>
+      <div class="map-list"><h3>${T('map2.rooms')}</h3>${list}</div></div>`);
+    const cv = $('bigmap');
+    G.world.minimap.draw(cv);
+    const pick = id => { G.setWaypoint(id); UI.closeModal(); };
+    document.querySelectorAll('.map-list .rm').forEach(b => b.onclick = () => pick(b.dataset.room));
+    if ($('wpClear')) $('wpClear').onclick = () => { G.wp = null; UI.closeModal(); };
+    cv.onclick = e => {
+      const rc = cv.getBoundingClientRect(), mm = G.world.minimap.last;
+      if (!mm) return;
+      const x = (e.clientX - rc.left) * cv.width / rc.width, y = (e.clientY - rc.top) * cv.height / rc.height;
+      const wx = mm.cx + (x - mm.W / 2) / mm.S, wz = mm.cz + (y - mm.H / 2) / mm.S;
+      const r = kit.roomAt(wx, wz); if (r && !r.outdoor) pick(r.id);
+    };
+    // 每秒刷新一次（人物会走动）
+    clearInterval(UI._mapT); UI._mapT = setInterval(() => { if (!UI.modalOpen || !$('bigmap')) { clearInterval(UI._mapT); return; } G.world.minimap.draw($('bigmap')); }, 1000);
+  };
+
+  /* ---------- 指认 ---------- */
+  UI.accuse = function (onDone) {
+    const G = MMG.game, C = G.C;
+    const st = { step: 0, culprit: null, evidence: null, method: null, motive: null };
+    const rng = MMG.rng(C.seed + '|acc');
+    const methods = rng.shuffle([C.gen.core].concat(rng.shuffle(MM.TRICKS.filter(t => t.id !== C.gen.core.id && t.cat !== 'narrative' && !C.gen.subs.includes(t))).slice(0, 3)));
+    const motives = rng.shuffle([C.gen.motive].concat(rng.shuffle(MM.MOTIVES.filter(m => m.id !== C.gen.motive.id)).slice(0, 3)));
+    const fill = s => MM.fill(s, C.gen.ctx);
+    UI.modalLocked = true;
+    const render = () => {
+      const steps = T('accuse.steps').map((s, i) => `<span class="${i === st.step ? 'on' : i < st.step ? 'ok' : ''}">${i + 1}. ${s}</span>`).join('');
+      let q = '', grid = '';
+      if (st.step === 0) {
+        q = T('accuse.q1');
+        const cands = C.people.filter(p => p.kind === 'suspect' || p.kind === 'official' || p.kind === 'watson');
+        grid = cands.map(p => choice('p:' + p.pid, `<img src="${G.portraits[p.pid]}"><div>${esc(p.name)}<small>${esc(p.role)}${p.alive ? '' : ' · †'}</small></div>`, st.culprit === 'p:' + p.pid)).join('') +
+          choice('p:V', `<img src="${G.portraits.V}"><div>${esc(T('accuse.victim', { n: C.V.name }))}<small>${T('accuse.victimSub')}</small></div>`, st.culprit === 'p:V') +
+          choice('all', `<div>${T('accuse.all')}<small>${T('accuse.allSub')}</small></div>`, st.culprit === 'all');
+      } else if (st.step === 1) {
+        q = T('accuse.q2');
+        grid = C.clues.filter(c => c.found).map(c => choice('c:' + c.no, `<div><small>No.${c.no}</small>${esc(c.text)}</div>`, st.evidence === 'c:' + c.no, 'wide')).join('');
+      } else if (st.step === 2) {
+        q = T('accuse.q3');
+        grid = methods.map(t => choice('t:' + t.id, `<div>${esc(t.name)}<small>${esc(t.desc)}</small></div>`, st.method === 't:' + t.id, 'wide')).join('');
+      } else {
+        q = T('accuse.q4');
+        grid = motives.map(m => choice('m:' + m.id, `<div>${esc(m.name)}<small>${esc(fill(m.hint))}</small></div>`, st.motive === 'm:' + m.id, 'wide')).join('');
+      }
+      const cur = [st.culprit, st.evidence, st.method, st.motive][st.step];
+      $('modal').classList.remove('hidden'); UI.modalOpen = true;
+      $('modalBox').innerHTML = `<h2>${T('accuse.title')}<small>${T('accuse.sub')}</small></h2><div class="acc-steps">${steps}</div><h3 style="margin:0 0 12px">${q}</h3><div class="choice-grid">${grid}</div>
+        <div class="acc-actions"><button class="btn-plain" id="accBack">${st.step ? T('accuse.back') : T('accuse.cancel')}</button><button class="btn-red" id="accNext" ${cur ? '' : 'disabled'}>${st.step === 3 ? T('accuse.confirm') : T('accuse.next')}</button></div>`;
+      document.querySelectorAll('.choice').forEach(b => b.onclick = () => { const k = ['culprit', 'evidence', 'method', 'motive'][st.step]; st[k] = b.dataset.v; render(); });
+      $('accBack').onclick = () => { if (st.step) { st.step--; render(); } else { UI.modalLocked = false; UI.closeModal(); onDone(null); } };
+      $('accNext').onclick = () => { if (st.step < 3) { st.step++; render(); } else { UI.modalLocked = false; $('modal').classList.add('hidden'); UI.modalOpen = false; onDone(st); } };
+    };
+    render();
+  };
+  function choice(v, inner, sel, cls) { return `<button class="choice ${sel ? 'sel' : ''} ${cls || ''}" data-v="${v}">${inner}</button>`; }
+
+  /* ---------- 结局 ---------- */
+  UI.verdict = function (res, onAgain, onTitle, onSame) {
+    const G = MMG.game, C = G.C, fill = s => MM.fill(s, C.gen.ctx);
+    const sol = C.gen.solution;
+    const row = (lbl, ok, txt) => `<div class="${ok ? 'ok' : 'ng'}">${lbl}<b>${ok ? '◯ ' : '✕ '}${esc(txt)}</b></div>`;
+    UI.modalLocked = false;
+    UI.modal(`<div class="verdict"><div class="rank-sub">${T('verdict.title')}</div><div class="rank">${res.rank}</div><div class="rank-sub">${T('verdict.rank.' + res.rank)}</div></div>
+      <div class="score-row">${row(T('accuse.steps')[0], res.ok.culprit, res.names.culprit)}${row(T('accuse.steps')[1], res.ok.evidence, res.names.evidence)}${row(T('accuse.steps')[2], res.ok.method, res.names.method)}${row(T('accuse.steps')[3], res.ok.motive, res.names.motive)}</div>
+      <div class="sol">
+        <h3>${T('verdict.culpritLine', { C: esc(sol.culprit) })}</h3>
+        ${sol.steps.map(s => `<h3>${T('verdict.method', { t: esc(s.name) })}</h3><ol>${s.steps.map(x => `<li>${esc(x)}</li>`).join('')}</ol>`).join('')}
+        <h3>${T('verdict.tell')}</h3><p>${esc(sol.tell)}</p>
+        <h3>${T('verdict.motive', { m: esc(C.gen.motive.name) })}</h3><p>${esc(sol.motive)}</p>
+        ${sol.twists.length ? `<h3>${T('verdict.twist')}</h3>` + sol.twists.map(t => `<p>${esc(t)}</p>`).join('') : ''}
+        <h3>${T('verdict.epi')}</h3>${C.gen.epilogue.map(t => `<p>${esc(t)}</p>`).join('')}
+      </div>
+      <div class="acc-actions"><button class="btn-plain" id="vTitle">${T('verdict.title2')}</button><span><button class="btn-plain" id="vSame">${T('verdict.sameLoc')}</button> <button class="btn-red" id="vAgain">${T('verdict.again')}</button></span></div>`, onTitle);
+    $('vAgain').onclick = onAgain; $('vTitle').onclick = () => { UI._onClose = null; UI.closeModal(); onTitle(); }; $('vSame').onclick = onSame;
+  };
+})();

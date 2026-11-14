@@ -1,0 +1,823 @@
+/* 引擎：渲染、天空与天气、灯光池、相机、玩家、NPC、交互、标签、小地图、肖像、音效 */
+window.MMG = window.MMG || {};
+
+(function () {
+  const PI = Math.PI;
+  const LIGHT_POOL = 10;
+
+  class World {
+    constructor(el) {
+      this.el = el;
+      const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      r.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+      r.setSize(innerWidth, innerHeight);
+      r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+      r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
+      r.outputColorSpace = THREE.SRGBColorSpace;
+      el.appendChild(r.domElement);
+      this.camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, .04, 900);
+      this.cam = { yaw: PI, pitch: .78, dist: 8.5, tYaw: PI, tPitch: .78, tDist: 8.5, target: new THREE.Vector3(), cine: null, fpPitch: -.08, bob: 0 };
+      // 视角：fp 第一人称（默认）/ tp 第三人称俯瞰
+      let v = 'fp'; try { v = localStorage.getItem('mmg.view') || 'fp'; } catch (e) { }
+      this.view = v === 'tp' ? 'tp' : 'fp';
+      this.sens = 1;
+      this.keys = {};
+      this.clock = new THREE.Clock();
+      this.t = 0;
+      addEventListener('resize', () => this.resize());
+      this.bindInput();
+      this.portraitR = null;
+    }
+    resize() {
+      this.renderer.setSize(innerWidth, innerHeight);
+      this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
+      if (this.composer) this.composer.setSize(innerWidth, innerHeight);
+    }
+    bindInput() {
+      const c = this.renderer.domElement;
+      let drag = null;
+      const look = (dx, dy) => {
+        if (this.view === 'fp') { this.cam.tYaw -= dx * .0024 * this.sens; this.cam.fpPitch = Math.max(-1.35, Math.min(1.2, this.cam.fpPitch - dy * .0022 * this.sens)); }
+        else { this.cam.tYaw -= dx * .006; this.cam.tPitch = Math.max(.12, Math.min(1.4, this.cam.tPitch + dy * .004)); }
+      };
+      c.addEventListener('pointerdown', e => {
+        // 第一人称：点击画面锁定鼠标；已锁定时左键 = 调查
+        if (document.pointerLockElement === c) { drag = null; if (this.onClick) this.onClick(e); return; }
+        if (this.view === 'fp' && this.controlsOn) { try { const p = c.requestPointerLock(); if (p && p.catch) p.catch(() => { }); } catch (err) { } }
+        drag = { x: e.clientX, y: e.clientY, moved: this.view === 'fp' ? 6 : 0 }; // 第一人称下拖动也能转视角，但首次点击不触发调查
+        c.setPointerCapture(e.pointerId);
+      });
+      c.addEventListener('pointermove', e => {
+        if (document.pointerLockElement === c) { look(e.movementX, e.movementY); return; }
+        if (!drag) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+        look(this.view === 'fp' ? dx * 1.6 : dx, this.view === 'fp' ? dy * 1.6 : dy);
+      });
+      c.addEventListener('pointerup', e => { if (drag && drag.moved < 5 && this.onClick) this.onClick(e); drag = null; });
+      c.addEventListener('wheel', e => { if (this.view === 'tp') this.cam.tDist = Math.max(2.4, Math.min(18, this.cam.tDist * (1 + Math.sign(e.deltaY) * .12))); e.preventDefault(); }, { passive: false });
+      document.addEventListener('pointerlockchange', () => { this.locked = document.pointerLockElement === c; document.body.classList.toggle('locked', this.locked); });
+      addEventListener('keydown', e => { this.keys[e.code] = true; });
+      addEventListener('keyup', e => { this.keys[e.code] = false; });
+      addEventListener('blur', () => { this.keys = {}; });
+    }
+
+    /* ================= 载入舞台 ================= */
+    load(C) {
+      this.C = C;
+      const scene = this.scene = new THREE.Scene();
+      MMG.setTexRng(MMG.rng(C.seed + '|tex'));
+      this.kit = new MMG.Kit(scene);
+      C.loc.build(this.kit, C.plan);
+      this.placeClues();
+      this.placeItems();
+      this.kit.finalize();
+      this.applyCutaway();
+      this.setupSky();
+      this.setupLights();
+      this.setupWeather();
+      this.makePeople();
+      this.labels = new MMG.Labels(this);
+      this.minimap = new MMG.Minimap(this);
+      const RP = THREEX.RenderPass, EC = THREEX.EffectComposer, UB = THREEX.UnrealBloomPass, OP = THREEX.OutputPass;
+      this.composer = new EC(this.renderer);
+      this.composer.addPass(new RP(scene, this.camera));
+      this.bloom = new UB(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82);
+      this.composer.addPass(this.bloom);
+      this.composer.addPass(new OP());
+      this.setTimeOfDay('dusk');
+    }
+
+    /* 剖面：玩家在室内时，把相机一侧的墙体削到齐腰高，像见取图一样俯瞰房间 */
+    applyCutaway() {
+      const U = this.cutU = { uCutP: { value: new THREE.Vector3() }, uCutD: { value: new THREE.Vector2(0, 1) }, uCutH: { value: 1.3 }, uCutOn: { value: 0 } };
+      const done = new Set();
+      ['main', 'doors', 'ceil'].forEach(L => {
+        const g = this.kit.layers[L]; if (!g) return;
+        g.traverse(m => {
+          if (!m.isMesh) return;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach(mat => {
+            if (done.has(mat) || mat.transparent) return; done.add(mat);
+            mat.onBeforeCompile = sh => {
+              Object.assign(sh.uniforms, U);
+              sh.vertexShader = 'varying vec3 vCutW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+              sh.fragmentShader = 'uniform vec3 uCutP; uniform vec2 uCutD; uniform float uCutH; uniform float uCutOn; varying vec3 vCutW;\n' +
+                sh.fragmentShader.replace('void main() {', 'void main() {\n if (uCutOn > .5) { vec2 cd = vCutW.xz - uCutP.xz; float ca = dot(cd, uCutD); if (ca > .55 && vCutW.y > uCutH && length(cd) < 18.) discard; }');
+            };
+            mat.needsUpdate = true;
+          });
+        });
+      });
+    }
+    /* ================= 天空 ================= */
+    setupSky() {
+      const g = new THREE.SphereGeometry(500, 32, 16);
+      this.skyU = { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() } };
+      const m = new THREE.ShaderMaterial({
+        uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+        vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+        fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0. ? mix(mid, top, pow(h, .6)) : mix(mid, bot, pow(-h, .5)); gl_FragColor = vec4(c, 1.); }'
+      });
+      this.sky = new THREE.Mesh(g, m); this.scene.add(this.sky);
+      // 月亮
+      this.moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: MMG.tex('glow'), color: 0xdfe8ff, fog: false, depthWrite: false }));
+      this.moon.scale.set(40, 40, 1); this.scene.add(this.moon);
+      // 星星
+      const sp = []; for (let i = 0; i < 900; i++) { const a = Math.random() * PI * 2, b = Math.random() * .9 + .05; sp.push(Math.cos(a) * Math.cos(b) * 450, Math.sin(b) * 450, Math.sin(a) * Math.cos(b) * 450); }
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+      this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 1.3, sizeAttenuation: false, fog: false, transparent: true, opacity: .8 }));
+      this.scene.add(this.stars);
+      this.scene.fog = new THREE.FogExp2(0x000000, .012);
+    }
+    /* 由钟点驱动的天色：hour 0..24，storm 0..1（阴云 / 暴风雪程度） */
+    setClock(minutes, storm) {
+      const hour = (((minutes / 60) % 24) + 24) % 24;
+      storm = Math.max(0, Math.min(1, storm || 0));
+      if (this._sky && Math.abs(this._sky.h - hour) < .04 && Math.abs(this._sky.s - storm) < .02) return;
+      this._sky = { h: hour, s: storm };
+      // 关键时刻的调色板 [时, 天顶, 地平, 下方, 雾, 雾浓度, 天光, 地光, 天光强度, 日光色, 日光强度, 星, 曝光]
+      const K = [
+        [0, 0x03060f, 0x0c1428, 0x05060a, 0x0a0f1c, .018, 0x3a4a7a, 0x1a1612, .45, 0x9fb0e0, .45, .9, 1.15],
+        [4.6, 0x060a18, 0x1a2036, 0x07080c, 0x121626, .016, 0x40507a, 0x1a1612, .48, 0x9fb0e0, .4, .7, 1.12],
+        [5.8, 0x2a3a66, 0xc0927a, 0x3a3038, 0x6a5a60, .012, 0x8a90b8, 0x3a3030, .65, 0xffb080, .9, .1, 1.05],
+        [7.2, 0x4a6aa0, 0xd8c4ae, 0x4a4840, 0x9a9aa2, .010, 0xa8b8d8, 0x4a4038, .8, 0xffd8b0, 1.6, 0, 1.0],
+        [10, 0x3f6db5, 0xb8cde0, 0x5a5850, 0xa6b2c0, .007, 0xc0d0ec, 0x5a5040, .95, 0xfff2e0, 2.3, 0, .95],
+        [14, 0x3a68b0, 0xbcd0e2, 0x5a5850, 0xa8b4c2, .007, 0xc4d4ee, 0x5a5040, .95, 0xfff0dc, 2.3, 0, .95],
+        [16.6, 0x3a5c98, 0xd8b890, 0x4a4038, 0xa0928a, .009, 0xb0b8d0, 0x4a3c30, .85, 0xffc890, 1.8, 0, 1.0],
+        [18, 0x1c2a52, 0xd08a5a, 0x2a1c1c, 0x6a4a48, .010, 0x8090c0, 0x3a2a20, .8, 0xffa060, 1.5, .15, 1.05],
+        [19.3, 0x0a1230, 0x3a3050, 0x0a0a10, 0x1a1a2a, .014, 0x4a5888, 0x201a16, .55, 0xb0a8d0, .6, .6, 1.12],
+        [24, 0x03060f, 0x0c1428, 0x05060a, 0x0a0f1c, .018, 0x3a4a7a, 0x1a1612, .45, 0x9fb0e0, .45, .9, 1.15]
+      ];
+      let i = 0; while (i < K.length - 2 && K[i + 1][0] <= hour) i++;
+      const a = K[i], b = K[i + 1], k = Math.max(0, Math.min(1, (hour - a[0]) / (b[0] - a[0] || 1)));
+      const col = (j) => new THREE.Color(a[j]).lerp(new THREE.Color(b[j]), k);
+      const num = (j) => a[j] + (b[j] - a[j]) * k;
+      const day = Math.max(0, Math.min(1, (num(10) - .5) / 1.8)); // 0 夜 … 1 正午
+      const P = { top: col(1), mid: col(2), bot: col(3), fog: col(4), fogD: num(5), hemiS: col(6), hemiG: col(7), hemi: num(8), sun: col(9), sunI: num(10), stars: num(11), exp: num(12) };
+      // 暴风：阴云压低饱和度与亮度，雾更浓
+      if (storm > 0) {
+        const grey = (c, l) => { const h = { h: 0, s: 0, l: 0 }; c.getHSL(h); c.setHSL(h.h, h.s * (1 - .75 * storm), h.l * (1 - (1 - l) * storm)); };
+        [P.top, P.mid, P.bot].forEach(c => grey(c, .55 + day * .25)); grey(P.fog, .7); grey(P.hemiS, .8);
+        P.fogD *= 1 + storm * (1.4 - day * .4); P.sunI *= 1 - storm * .75; P.hemi *= 1 - storm * .15; P.stars *= 1 - storm;
+      }
+      const L = this.C.loc;
+      if (L.fogBoost) P.fogD *= L.fogBoost;
+      this.skyU.top.value.copy(P.top); this.skyU.mid.value.copy(P.mid); this.skyU.bot.value.copy(P.bot);
+      this.scene.fog.color.copy(P.fog); this.scene.fog.density = P.fogD;
+      this.hemi.color.copy(P.hemiS); this.hemi.groundColor.copy(P.hemiG); this.hemi.intensity = P.hemi; this.hemiBase = P.hemi;
+      this.sun.color.copy(P.sun); this.sun.intensity = P.sunI;
+      // 太阳（夜里是月光）的方位随时刻移动
+      const sunA = (hour - 6) / 12 * PI, isDay = hour > 5.5 && hour < 19;
+      const elev = isDay ? Math.max(.18, Math.sin(sunA)) : .75;
+      const az = isDay ? sunA : (hour + 6) / 12 * PI;
+      this.sunOff = new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
+      this.stars.material.opacity = P.stars; this.moon.visible = !isDay && storm < .6;
+      this.renderer.toneMappingExposure = P.exp;
+      this.daylight = isDay ? day * (1 - storm * .5) : 0;
+      // 白天室内灯调暗，屋外的灯熄灭
+      if (!this.lampLock) { this.lampScale = .55 + (1 - this.daylight) * .45; this.outdoorLamp = this.daylight > .35 ? .05 : 1; }
+      this.tod = isDay ? 'day' : 'night';
+    }
+    setTimeOfDay(mode) {
+      const H = { dusk: 17.9, night: 23, storm: 22, dawn: 6.6, morning: 8.5, day: 13, afternoon: 16, evening: 18.6 };
+      if (H[mode] != null) { this.setClock(H[mode] * 60, mode === 'storm' ? .9 : this._sky ? this._sky.s : 0); return; }
+      this.tod = mode;
+      const P = {
+        dusk: { top: 0x1c2a52, mid: 0xd08a5a, bot: 0x2a1c1c, fog: 0x6a4a48, fogD: .010, hemiS: 0x8090c0, hemiG: 0x3a2a20, hemi: .8, sun: 0xffa060, sunI: 1.5, sunPos: [-60, 22, -80], stars: .15, exp: 1.05 },
+        night: { top: 0x03060f, mid: 0x0c1428, bot: 0x05060a, fog: 0x0a0f1c, fogD: .018, hemiS: 0x3a4a7a, hemiG: 0x1a1612, hemi: .45, sun: 0x9fb0e0, sunI: .45, sunPos: [40, 60, 30], stars: .9, exp: 1.15 },
+        storm: { top: 0x05070a, mid: 0x141a22, bot: 0x050607, fog: 0x10151c, fogD: .03, hemiS: 0x3a4250, hemiG: 0x141210, hemi: .42, sun: 0x8090a8, sunI: .25, sunPos: [40, 60, 30], stars: 0, exp: 1.15 },
+        dawn: { top: 0x3a5a8a, mid: 0xc8b0a0, bot: 0x3a3a40, fog: 0x8a8a98, fogD: .012, hemiS: 0xa8b8d8, hemiG: 0x4a4038, hemi: .75, sun: 0xffd0a0, sunI: 1.4, sunPos: [70, 18, 50], stars: 0, exp: 1.0 }
+      }[mode];
+      const L = this.C.loc;
+      if (L.fogBoost) P.fogD *= L.fogBoost;
+      this.skyU.top.value.set(P.top); this.skyU.mid.value.set(P.mid); this.skyU.bot.value.set(P.bot);
+      this.scene.fog.color.set(P.fog); this.scene.fog.density = P.fogD;
+      this.hemi.color.set(P.hemiS); this.hemi.groundColor.set(P.hemiG); this.hemi.intensity = P.hemi; this.hemiBase = P.hemi;
+      this.sun.color.set(P.sun); this.sun.intensity = P.sunI; this.sunOff = new THREE.Vector3(...P.sunPos);
+      this.stars.material.opacity = P.stars; this.moon.visible = mode === 'night';
+      this.moon.position.set(120, 160, -300);
+      this.renderer.toneMappingExposure = P.exp;
+    }
+
+    /* ================= 灯光 ================= */
+    setupLights() {
+      this.hemi = new THREE.HemisphereLight(0x8090c0, 0x302018, .5); this.scene.add(this.hemi);
+      this.sun = new THREE.DirectionalLight(0xffffff, 1);
+      this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+      const sc = this.sun.shadow.camera; sc.left = -28; sc.right = 28; sc.top = 28; sc.bottom = -28; sc.near = 1; sc.far = 220;
+      this.sun.shadow.bias = -.0006; this.sun.shadow.normalBias = .03;
+      this.scene.add(this.sun, this.sun.target);
+      this.fill = new THREE.PointLight(0xffe8d0, .9, 14, 1.2); this.scene.add(this.fill);
+      this.pool = [];
+      for (let i = 0; i < LIGHT_POOL; i++) { const l = new THREE.PointLight(0xffc27a, 0, 8, 1.6); l.userData.cur = 0; this.scene.add(l); this.pool.push(l); }
+      // 两盏带阴影的灯（最近的两处）
+      this.lampTimer = 0;
+    }
+    updateLights(dt, focus) {
+      this.lampTimer -= dt;
+      if (this.lampTimer <= 0) {
+        this.lampTimer = .2;
+        const fx = focus.x, fz = focus.z;
+        const scored = this.kit.lamps.map(l => ({ l, d: (l.x - fx) ** 2 + (l.z - fz) ** 2 - (l.prio || 0) * 20 }));
+        scored.sort((a, b) => a.d - b.d);
+        this.activeLamps = scored.slice(0, LIGHT_POOL).map(s => s.l);
+      }
+      const act = this.activeLamps || [];
+      for (let i = 0; i < LIGHT_POOL; i++) {
+        const L = this.pool[i], a = act[i];
+        if (!a) { L.intensity = 0; continue; }
+        if (L.userData.lamp !== a) { L.userData.lamp = a; L.position.set(a.x, a.y, a.z); L.color.set(a.color); L.distance = a.range; L.userData.cur = 0; }
+        let I = a.intensity * (this.lampScale != null ? this.lampScale : 1) * (a.outdoor ? this.outdoorLamp || 1 : 1);
+        if (a.flicker) I *= .82 + Math.sin(this.t * 13 + a.x) * .08 + Math.sin(this.t * 31 + a.z) * .06 + Math.random() * .05;
+        L.userData.cur += (I - L.userData.cur) * Math.min(1, dt * 5);
+        L.intensity = L.userData.cur;
+      }
+    }
+
+    /* ================= 天气 ================= */
+    setupWeather() {
+      // 雨
+      const n = 2600, rp = new Float32Array(n * 6);
+      for (let i = 0; i < n; i++) { const x = (Math.random() - .5) * 50, y = Math.random() * 25, z = (Math.random() - .5) * 50; rp.set([x, y, z, x + .05, y - .7, z + .05], i * 6); }
+      const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(rp, 3));
+      this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0x9fb0c8, transparent: true, opacity: .35 }));
+      this.rain.visible = false; this.rain.frustumCulled = false; this.scene.add(this.rain);
+      // 雪
+      const sn = 3000, sp = new Float32Array(sn * 3), sv = new Float32Array(sn);
+      for (let i = 0; i < sn; i++) { sp.set([(Math.random() - .5) * 60, Math.random() * 30, (Math.random() - .5) * 60], i * 3); sv[i] = Math.random(); }
+      const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+      this.snowSeed = sv;
+      this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ map: MMG.tex('flake'), size: .12, transparent: true, depthWrite: false, opacity: .9, color: 0xffffff }));
+      this.snow.visible = false; this.snow.frustumCulled = false; this.scene.add(this.snow);
+      // 蒸汽（温泉）
+      this.steams = [];
+      (this.kit.steam || []).forEach(s => {
+        for (let k = 0; k < 8; k++) {
+          const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: MMG.tex('smoke'), transparent: true, depthWrite: false, opacity: .0, color: s.smoke ? 0x9a9690 : 0xeef2f4 }));
+          m.userData = { x: s.x + (Math.random() - .5) * s.r * 1.4, z: s.z + (Math.random() - .5) * s.r * 1.4, y: s.y, t: Math.random() * 6, s: (s.smoke ? .8 : 1.5) + Math.random() * 2, smoke: s.smoke };
+          this.scene.add(m); this.steams.push(m);
+        }
+      });
+      this.weather = { rain: 0, snow: 0, wind: 0, lightning: 0 };
+    }
+    setWeather(w) { Object.assign(this.weather, w); this.rain.visible = this.weather.rain > 0; this.snow.visible = this.weather.snow > 0; }
+    updateWeather(dt, focus) {
+      const W = this.weather;
+      if (W.rain > 0) {
+        const p = this.rain.geometry.attributes.position, a = p.array;
+        const sp = 26 * dt, wx = W.wind * dt * 6;
+        for (let i = 0; i < a.length; i += 6) {
+          a[i + 1] -= sp; a[i + 4] -= sp; a[i] += wx; a[i + 3] += wx;
+          if (a[i + 1] < 0) { const x = (Math.random() - .5) * 50, z = (Math.random() - .5) * 50, y = 22 + Math.random() * 4; a[i] = x; a[i + 1] = y; a[i + 2] = z; a[i + 3] = x + .05 + W.wind * .15; a[i + 4] = y - .7; a[i + 5] = z + .05; }
+        }
+        p.needsUpdate = true; this.rain.position.set(focus.x, 0, focus.z);
+        this.rain.material.opacity = .22 + W.rain * .2;
+      }
+      if (W.snow > 0) {
+        const p = this.snow.geometry.attributes.position, a = p.array, s = this.snowSeed;
+        for (let i = 0, j = 0; i < a.length; i += 3, j++) {
+          a[i + 1] -= dt * (.8 + s[j] * .8) * (1 + W.wind * 1.5);
+          a[i] += Math.sin(this.t * .7 + s[j] * 20) * dt * .4 + W.wind * dt * 5; a[i + 2] += Math.cos(this.t * .5 + s[j] * 13) * dt * .3;
+          if (a[i + 1] < 0) { a[i] = (Math.random() - .5) * 60; a[i + 1] = 28 + Math.random() * 2; a[i + 2] = (Math.random() - .5) * 60; }
+          if (a[i] > 30) a[i] -= 60;
+        }
+        p.needsUpdate = true; this.snow.position.set(focus.x, 0, focus.z);
+        this.snow.material.size = .1 + W.snow * .06;
+      }
+      // 闪电
+      if (W.lightning > 0) {
+        this.nextBolt = (this.nextBolt || 4) - dt;
+        if (this.nextBolt <= 0) { this.nextBolt = 5 + Math.random() * 12; this.bolt = 1; MMG.audio && MMG.audio.thunder(.8 + Math.random() * 1.6); }
+      }
+      if (this.bolt > 0) {
+        this.bolt -= dt * 2.4;
+        const f = this.bolt > .7 || (this.bolt > .3 && this.bolt < .45) ? 1 : 0;
+        this.hemi.intensity = this.hemiBase + f * 2.2;
+        document.getElementById('flash').style.opacity = f * .3;
+        if (this.bolt <= 0) { this.hemi.intensity = this.hemiBase; document.getElementById('flash').style.opacity = 0; }
+      }
+      this.steams.forEach(m => {
+        const u = m.userData; u.t += dt * .35; const k = u.t % 4 / 4;
+        m.position.set(u.x + Math.sin(u.t) * .3, u.y + k * 3, u.z + Math.cos(u.t * .7) * .3);
+        if (u.smoke) m.position.x += k * 2.2 * (this.weather.wind || .3); // 烟被风吹斜
+        m.scale.setScalar(u.s * (.6 + k * 1.4)); m.material.opacity = Math.sin(k * PI) * (u.smoke ? .3 : .12);
+      });
+      if (this.kit.sea) this.kit.sea.amp = .25 + W.wind * .55;
+    }
+
+    /* ================= 线索与道具 ================= */
+    placeClues() {
+      const C = this.C, kit = this.kit, rng = MMG.rng(C.seed + '|place');
+      this.clueObjs = [];
+      const usedSurf = new Set();
+      if (MMG.search) MMG.search.assign(this);
+      C.clues.forEach(c => {
+        const pl = c.place;
+        if (pl.type !== 'room' && pl.type !== 'outside') return;
+        const room = kit.roomById[pl.room] || kit.roomById[C.crimeRoom.id];
+        // 优先藏进房间里合适的家具（抽屉、衣柜、灰烬……），需要玩家亲手搜查
+        if (pl.type === 'room' && pl.spot !== 'outside' && MMG.search) {
+          const s = MMG.search.hide(this, c, room);
+          if (s) { c.pos = new THREE.Vector3(s.x, s.y, s.z); c.obj = null; return; }
+        }
+        let pos = null, rot = rng() * PI * 2;
+        if (pl.type === 'outside' || pl.spot === 'outside') {
+          const o = MMG.L.outsideNear(kit, room);
+          if (o) { pos = new THREE.Vector3(o.x + o.nx * 1.4, kit.heightAt(o.x + o.nx * 1.4, o.z + o.nz * 1.4), o.z + o.nz * 1.4); rot = Math.atan2(o.nx, o.nz); }
+        }
+        if (!pos && pl.spot === 'surface') {
+          const surf = (kit.surfaces || []).filter(s => MMG.pip(s.p.x, s.p.z, room.poly) && !usedSurf.has(s));
+          if (surf.length) { const s = surf[rng.int(surf.length)]; usedSurf.add(s); pos = s.p.clone(); pos.x += (rng() - .5) * s.w * .4; pos.z += (rng() - .5) * s.d * .4; }
+        }
+        if (!pos && pl.spot === 'door') {
+          const l = room.links.find(l => l.b !== '@ext') || room.links[0];
+          if (l) { const s = MMG.pip(l.x + l.nx * .5, l.z + l.nz * .5, room.poly) ? 1 : -1; pos = new THREE.Vector3(l.x + l.nx * s * .45, room.y, l.z + l.nz * s * .45); rot = Math.atan2(l.nx, l.nz); }
+        }
+        if (!pos) pos = freeSpot(kit, room, rng, this.clueObjs);
+        const obj = MMG.clueObject(pl.shape);
+        obj.position.copy(pos); obj.rotation.y = rot;
+        obj.traverse(m => { if (m.isMesh) m.castShadow = false; });
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: MMG.tex('sparkle'), transparent: true, depthWrite: false, color: 0xffe0a0 }));
+        sp.scale.set(.45, .45, 1); sp.position.set(0, .25, 0); sp.renderOrder = 10; obj.add(sp);
+        obj.userData = { clue: c, sparkle: sp };
+        obj.visible = false;
+        kit.dyn(obj, 'clues');
+        this.clueObjs.push(obj);
+        c.obj = obj; c.pos = pos;
+      });
+    }
+    /* 场景道具（舞台物件 X，以及按诡计追加的布景） */
+    placeItems() {
+      const C = this.C, kit = this.kit;
+      this.examine = [];
+      const crime = kit.roomById[C.crimeRoom.id];
+      // 舞台道具：全部作为可调查的“风景”
+      const X = C.gen.ctx.X;
+      const F = MMG.F, P = MMG.P, D = MMG.D;
+      const rooms = C.plan.special.concat(C.plan.commons);
+      const clockOf = () => { for (const k in C.plan.ctxByRoom) { const c = C.plan.ctxByRoom[k]; if (c.clock) return { obj: c.clock, room: k }; } return null; };
+      /* 每件舞台道具都真的摆出来：按文字选择造型，按文字里的房间名决定摆在哪 */
+      const BUILD = [
+        [/摆钟|座钟|古董座钟/, r => { const ck = clockOf(); if (ck) { const p = ck.obj.position; this.stageClock = ck.obj; return { x: p.x + Math.sin(ck.obj.rotation.y) * .5, z: p.z + Math.cos(ck.obj.rotation.y) * .5, room: ck.room }; } const fr = F.against(kit, r, .7, { kind: 'tall', depth: .4 }); if (!fr) return null; this.stageClock = P.grandClock(fr, {}); return fr.world(0, 0, .6); }],
+        [/十字弓/, r => { const fr = F.onWall(kit, r, 1.0); if (!fr) return null; P.crossbow(fr, 1.8); return fr.world(0, 0, .6); }],
+        [/国际象棋|棋子/, r => { const fr = F.against(kit, r, .8, { depth: .7 }); if (!fr) return null; P.chessTable(fr); fr.box(.08, .04, .08, 'black', .4, .72, .1); return fr.world(0, 0, .7); }],
+        [/鹿角/, r => { const fr = F.onWall(kit, r, .6); if (!fr) return null; P.deerHead(fr, 2.3); return fr.world(0, 0, .6); }],
+        [/滑雪板/, r => { const fr = F.against(kit, r, 1.1, { depth: .2 }); if (!fr) return null; P.skis(fr); return fr.world(0, 0, .5); }],
+        [/设计图|图纸/, r => { const fr = F.against(kit, r, 1.2, { depth: .7 }); if (!fr) return null; P.table(fr, { w: 1.2, d: .7 }); D.blueprint(fr.sub(0, .76, 0)); return fr.world(0, 0, .6); }],
+        [/人偶/, r => { const fr = F.against(kit, r, .5, { depth: .5 }); if (!fr) return null; P.doll(fr); P.doll(fr.sub(.6, 0, 0)); return fr.world(.3, 0, .6); }],
+        [/一模一样的房门/, r => { const fr = F.onWall(kit, r, .4); if (!fr) return null; fr.box(.3, .12, .02, 'brass', 0, 1.6, .02); return fr.world(0, 0, .5); }],
+        [/古镜|镜/, r => { const fr = F.onWall(kit, r, .9); if (!fr) return null; P.mirror(fr, { w: .6, h: .8, y: 1.2 }); return fr.world(0, 0, .6); }],
+        [/石灯笼/, () => null],
+        [/族谱|登记簿|名单|日志|时刻表|航海日志|社刊|借阅卡/, r => { const s = (kit.surfaces || []).find(s => MMG.pip(s.p.x, s.p.z, r.poly)); if (!s) return null; const g = MMG.clueObject('book'); g.position.copy(s.p); kit.dyn(g, 'fx'); return { x: s.p.x, z: s.p.z }; }],
+        [/木屐/, r => { const fr = F.against(kit, r, 1.5, { depth: .3 }); if (!fr) return null; P.geta(fr); return fr.world(0, 0, .5); }],
+        [/望远镜/, r => { const p = freeSpot(kit, r, Math.random, []); P.telescope(kit.f.sub(p.x, r.y, p.z)); return p; }],
+        [/白板/, r => { const fr = F.onWall(kit, r, 1.4); if (!fr) return null; fr.box(1.3, .9, .03, 'white', 0, 1.1, .02); return fr.world(0, 0, .6); }]
+      ];
+      (C.plan.itemsX || []).forEach((txt, i) => {
+        const named = rooms.find(r => txt.indexOf(r.name) >= 0);
+        const r = kit.roomById[named ? named.id : C.plan.commons[i % 2].id] || kit.roomById[C.plan.commons[0].id];
+        let p = null;
+        const b = BUILD.find(([re]) => re.test(txt));
+        try { if (b) p = b[1](r); } catch (e) { console.warn('item', txt, e); }
+        if (!p) p = freeSpot(kit, r, MMG.rng(C.seed + 'x' + i), this.clueObjs);
+        this.examine.push({ x: p.x, z: p.z, text: txt, isX: txt === X, room: p.room || r.id });
+      });
+      // 时钟诡计：现场的钟停在“表面时间”
+      if (this.stageClock && this.stageClock.userData.setTime) {
+        const m = C.t1 || 0; this.stageClock.userData.setTime(Math.floor(m / 60) % 12, m % 60);
+      }
+      // 犯罪现场的门：被撞开
+      if (C.gen.tricks.some(t => ['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage'].includes(t.id))) {
+        C.brokenDoor = true;
+      }
+      if (C.gen.tricks.some(t => t.id === 'passage')) [crime, kit.roomById[C.secondRoom.id]].forEach(r => { if (!r) return; const p = freeSpot(kit, r, MMG.rng('trap' + r.id), []); kit.f.box(.9, .02, .9, 'darkTimber', p.x, r.y, p.z); kit.f.box(.08, .02, .04, 'iron', p.x + .3, r.y + .02, p.z); });
+      if (C.gen.tricks.some(t => t.id === 'remote')) { const w = MMG.F.onWall(kit, crime, .6, {}); if (w) w.box(.45, .3, .03, 'iron', 0, crime.h - .5, .02); }
+    }
+
+    /* ================= 人物 ================= */
+    makePeople() {
+      const C = this.C;
+      this.chars = {};
+      C.people.forEach(p => {
+        const ch = MMG.makeCharacter(Object.assign({}, p.look, { gender: p.gender }));
+        ch.person = p; p.ch = ch;
+        this.scene.add(ch.root);
+        this.chars[p.pid] = ch;
+        p.npc = new NPC(this, ch, p);
+      });
+      this.player = C.D.npc; this.player.isPlayer = true;
+      this.watson = C.W.npc;
+    }
+    portrait(p, size) {
+      size = size || 256;
+      if (!this.portraitR) {
+        this.portraitR = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: true });
+        this.portraitR.setSize(size, Math.round(size * 1.12)); this.portraitR.outputColorSpace = THREE.SRGBColorSpace;
+        this.portraitR.toneMapping = THREE.ACESFilmicToneMapping;
+        this.pScene = new THREE.Scene();
+        this.pScene.add(new THREE.HemisphereLight(0xfff0e0, 0x302018, 1.2));
+        const d = new THREE.DirectionalLight(0xffe0c0, 2.2); d.position.set(1.5, 2.5, 3); this.pScene.add(d);
+        const d2 = new THREE.DirectionalLight(0x8090ff, .8); d2.position.set(-2, 1, -1); this.pScene.add(d2);
+        this.pCam = new THREE.PerspectiveCamera(24, 1 / 1.12, .1, 20);
+      }
+      return MMG.renderPortrait(this.portraitR, this.pScene, this.pCam, p.look, p.gender);
+    }
+
+    /* ================= 每帧 ================= */
+    update(dt) {
+      this.t += dt;
+      const kit = this.kit;
+      const pl = this.player;
+      if (this.controlsOn && !this.cam.cine) pl.drive(dt, this.keys, this.cam.yaw);
+      Object.values(this.chars).forEach(ch => ch.person.npc.update(dt));
+      const people = Object.values(this.chars).filter(c => c.person.alive || c.person.npc.standing).map(c => c.root.position);
+      MMG.updateDoors(kit, dt, people);
+      kit.anim.forEach(f => f(this.t));
+      kit.fires.forEach((f, i) => f.children.forEach((m, k) => { m.scale.y = .8 + Math.sin(this.t * 14 + k * 2 + i) * .25 + Math.random() * .1; m.rotation.y = this.t * 2 + k; }));
+      this.clueObjs.forEach(o => {
+        if (!o.visible) return;
+        const sp = o.userData.sparkle; if (!sp.visible) return;
+        const d = o.position.distanceTo(pl.ch.root.position);
+        sp.material.opacity = d < (this.sparkleRange || 2.8) ? (.55 + Math.sin(this.t * 4 + o.position.x) * .35) * (this.hunch > 0 ? 1.6 : 1) : (this.hunch > 0 ? .8 : 0);
+        sp.material.rotation = this.t * .8;
+        sp.scale.setScalar(this.hunch > 0 ? .8 : .45);
+      });
+      if (this.hunch > 0) this.hunch -= dt;
+      // 室内 / 室外切换屋顶
+      const ppos = pl.ch.root.position;
+      const room = kit.roomAt(ppos.x, ppos.z);
+      this.playerRoom = room;
+      const inside = room && !room.outdoor;
+      const fp = this.view === 'fp';
+      // 第一人称时屋顶始终可见（从室内抬头看到的是天花板 / 屋架）；第三人称进屋后隐藏屋顶
+      const camRoom = this.cam.cine ? kit.roomAt(this.camera.position.x, this.camera.position.z) : room;
+      const camInside = camRoom && !camRoom.outdoor && this.camera.position.y < camRoom.y + camRoom.h;
+      const roofVis = fp && !this.cam.cine ? true : (!inside || !!(this.cam.cine && !this.cam.cine.noRoof && !inside));
+      if (kit.layers.roof) kit.layers.roof.visible = !!(this.forceRoof != null ? this.forceRoof : roofVis);
+      // 第一人称不显示自己的身体；过场镜头离自己很近时（对话）也隐藏，避免镜头钻进自己的头里
+      const cp0 = this.camera.position, nearSelf = Math.hypot(cp0.x - ppos.x, cp0.z - ppos.z) < .9 && Math.abs(cp0.y - ppos.y - 1.6) < .8;
+      pl.ch.root.visible = (!(fp && !this.cam.cine) && !nearSelf) || !!this.showSelf;
+      if (!this.controlsOn && document.pointerLockElement) document.exitPointerLock();
+      this.updateCamera(dt);
+      // 环境声：室内外、离暖炉的距离
+      if (MMG.audio) {
+        let fd = 99; const cp = this.camera.position;
+        for (const f of kit.fires) { const d = Math.hypot(f.position.x - cp.x, f.position.z - cp.z); if (d < fd) fd = d; }
+        MMG.audio.update(dt, { inside: !!(this.cam.cine ? camInside : inside), fireDist: fd });
+      }
+      if (this.cutU) {
+        const on = (!fp || this.cam.cine) && inside && !(this.cam.cine && this.cam.cine.noCut) && this.camera.position.y > (room ? room.y : 0) + 2.2;
+        this.cutU.uCutOn.value = on ? 1 : 0;
+        const fq = this.cam.cine && this.cam.cine.focus ? this.cam.cine.focus : ppos;
+        this.cutU.uCutP.value.set(fq.x, 0, fq.z);
+        const dx = this.camera.position.x - fq.x, dz = this.camera.position.z - fq.z, L = Math.hypot(dx, dz) || 1;
+        this.cutU.uCutD.value.set(dx / L, dz / L);
+        this.cutU.uCutH.value = (room ? room.y : 0) + 1.25;
+      }
+      this.fill.position.copy(this.camera.position);
+      const f = this.cam.cine ? this.cam.cine.focus || this.cam.target : ppos;
+      this.updateLights(dt, f);
+      this.rain.visible = this.weather.rain > 0 && !inside; this.snow.visible = this.weather.snow > 0 && !inside;
+      this.updateWeather(dt, f);
+      this.sun.position.copy(f).add(this.sunOff); this.sun.target.position.copy(f);
+      this.sky.position.copy(this.camera.position);
+      this.stars.position.copy(this.camera.position);
+      this.moon.position.copy(this.camera.position).add(new THREE.Vector3(120, 160, -300));
+      if (this.ferryBob) this.ferryBob(dt);
+      this.labels.update();
+      this.minimap.draw();
+      this.composer.render();
+    }
+    updateCamera(dt) {
+      const c = this.cam, cam = this.camera;
+      if (c.cine) {
+        const k = c.cine;
+        k.t = Math.min(1, (k.t || 0) + dt / (k.dur || 6));
+        const e = k.t < .5 ? 2 * k.t * k.t : 1 - Math.pow(-2 * k.t + 2, 2) / 2;
+        cam.position.lerpVectors(k.from, k.to, e);
+        const look = k.lookFrom ? new THREE.Vector3().lerpVectors(k.lookFrom, k.look, e) : k.look;
+        cam.lookAt(look);
+        return;
+      }
+      if (this.view === 'fp') {
+        // 第一人称：眼睛高度 + 走路时轻微的上下晃动
+        c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 22);
+        const pl = this.player, p = pl.ch.root.position;
+        const eye = (pl.ch.height || 1.75) * .935;
+        if (pl.moving) c.bob += dt * (pl.ch.pose === 'run' ? 13 : 8.5); else c.bob += (Math.round(c.bob / PI) * PI - c.bob) * Math.min(1, dt * 6);
+        const by = Math.abs(Math.sin(c.bob)) * (pl.ch.pose === 'run' ? .05 : .028), bx = Math.cos(c.bob) * .018;
+        const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw);
+        c.target.set(p.x + cy * bx, p.y + eye + by, p.z - sy * bx);
+        cam.position.copy(c.target);
+        pl.face = c.yaw + PI;
+        const cp = Math.cos(c.fpPitch);
+        cam.lookAt(c.target.x - sy * cp, c.target.y + Math.sin(c.fpPitch), c.target.z - cy * cp);
+        if (cam.fov !== 70) { cam.fov = 70; cam.updateProjectionMatrix(); }
+        return;
+      }
+      if (cam.fov !== 52) { cam.fov = 52; cam.updateProjectionMatrix(); }
+      c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 10);
+      c.pitch += (c.tPitch - c.pitch) * Math.min(1, dt * 10);
+      c.dist += (c.tDist - c.dist) * Math.min(1, dt * 8);
+      const p = this.player.ch.root.position;
+      c.target.lerp(new THREE.Vector3(p.x, p.y + 1.45, p.z), Math.min(1, dt * 12));
+      let d = c.dist;
+      const dir = new THREE.Vector3(Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch));
+      // 室内由剖面着色器处理遮挡；只保证相机不低于齐腰高度以下的视线
+      const room = this.playerRoom;
+      if (room && !room.outdoor) { const minY = room.y + 2.3; if (c.target.y + dir.y * d < minY) d = Math.max(d, (minY - c.target.y) / Math.max(.08, dir.y)); }
+      cam.position.copy(c.target).addScaledVector(dir, d);
+      cam.lookAt(c.target);
+    }
+    cineCam(opts) { // {from, to, look, dur, focus}
+      this.cam.cine = Object.assign({ t: 0 }, opts);
+    }
+    endCine(lookAt) {
+      this.cam.cine = null;
+      const p = this.player.ch.root.position;
+      this.cam.target.set(p.x, p.y + 1.45, p.z);
+      if (lookAt) this.faceTo(lookAt.x, lookAt.z, lookAt.y);
+      else if (this.view === 'fp') { this.cam.yaw = this.cam.tYaw = this.player.face + PI; }
+    }
+    /* 让镜头（第一人称）/ 玩家朝向某个点 */
+    faceTo(x, z, y) {
+      const p = this.player.pos, dx = x - p.x, dz = z - p.z;
+      this.player.face = Math.atan2(dx, dz);
+      this.cam.yaw = this.cam.tYaw = this.player.face + PI;
+      if (y != null) { const eye = p.y + (this.player.ch.height || 1.75) * .935; this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
+      else this.cam.fpPitch = -.08;
+    }
+    /* 在若干位置闪光片刻（直觉、伏笔等特技） */
+    flashSpots(list, sec) {
+      list.forEach(s => {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: MMG.tex('sparkle'), transparent: true, depthWrite: false, color: 0xffd080 }));
+        sp.scale.set(.6, .6, 1); sp.position.set(s.x, s.y + .1, s.z); sp.renderOrder = 10; this.kit.dyn(sp, 'fx');
+        const t0 = this.t;
+        const f = t => { const k = (t - t0) / sec; sp.material.opacity = Math.max(0, 1 - k) * (.6 + .4 * Math.sin(t * 6)); sp.material.rotation = t; if (k >= 1) { if (sp.parent) sp.parent.remove(sp); const i = this.kit.anim.indexOf(f); if (i >= 0) this.kit.anim.splice(i, 1); } };
+        this.kit.anim.push(f);
+      });
+    }
+    /* 第一人称的视线（世界坐标的原点与方向） */
+    viewRay() {
+      const o = this.camera.position.clone(), d = new THREE.Vector3(); this.camera.getWorldDirection(d);
+      return { o, d };
+    }
+    setView(v) {
+      this.view = v === 'tp' ? 'tp' : 'fp';
+      try { localStorage.setItem('mmg.view', this.view); } catch (e) { }
+      if (this.view === 'tp') { if (document.pointerLockElement) document.exitPointerLock(); this.cam.tYaw = this.cam.yaw = this.player.face + PI; }
+      else { this.cam.yaw = this.cam.tYaw = this.player.face + PI; this.cam.fpPitch = -.08; }
+      if (this.cutU) this.cutU.uCutOn.value = 0;
+    }
+  }
+  MMG.World = World;
+
+  function freeSpot(kit, room, rng, avoid) {
+    const [x0, z0, x1, z1] = room.bb;
+    for (let k = 0; k < 40; k++) {
+      const x = x0 + .7 + rng() * Math.max(.1, x1 - x0 - 1.4), z = z0 + .7 + rng() * Math.max(.1, z1 - z0 - 1.4);
+      if (!MMG.pip(x, z, room.poly)) continue;
+      if ((avoid || []).some(o => o.position && (o.position.x - x) ** 2 + (o.position.z - z) ** 2 < 1)) continue;
+      let ok = true;
+      for (const s of kit.circles) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + .3) ** 2) { ok = false; break; }
+      if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (segDist(x, z, s) < s.r + .45) { ok = false; break; } }
+      if (ok && inside(kit, room, x, z)) {}
+      if (ok) return new THREE.Vector3(x, room.y, z);
+    }
+    return new THREE.Vector3(room.c[0], room.y, room.c[1]);
+  }
+  MMG.freeSpot = freeSpot;
+  function segDist(x, z, s) { const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz || 1e-6; let t = ((x - s.ax) * dx + (z - s.az) * dz) / L2; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t); }
+  function inside() { return true; }
+
+  /* ================= 角色控制 ================= */
+  class NPC {
+    constructor(world, ch, p) {
+      this.w = world; this.ch = ch; this.p = p;
+      this.path = []; this.face = 0; this.speed = 1.35; this.onArrive = null; this.pose = 'idle';
+      this.follow = null;
+    }
+    place(x, z, face) {
+      const y = this.w.kit.heightAt(x, z);
+      this.ch.root.position.set(x, y, z);
+      if (face != null) { this.face = face; this.ch.root.rotation.y = face; }
+      this.path = []; this.dest = null;
+    }
+    get pos() { return this.ch.root.position; }
+    room() { return this.w.kit.roomAt(this.pos.x, this.pos.z); }
+    goTo(roomId, spot, then) {
+      const kit = this.w.kit, to = kit.roomById[roomId];
+      const from = this.room();
+      let path = from && to ? MMG.findPath(kit, from, to) : [];
+      if (path === null) path = [];
+      const end = spot || (to ? MMG.freeSpot(kit, to, Math.random, []) : null);
+      if (end) path.push(Array.isArray(end) ? end : [end.x, end.z]);
+      this.path = path; this.onArrive = then || null;
+      this.sitting = null;
+    }
+    walkTo(x, z, then) { this.path = [[x, z]]; this.onArrive = then || null; }
+    drive(dt, keys, yaw) {
+      let fx = 0, fz = 0;
+      if (keys.KeyW || keys.ArrowUp) fz -= 1; if (keys.KeyS || keys.ArrowDown) fz += 1;
+      if (keys.KeyA || keys.ArrowLeft) fx -= 1; if (keys.KeyD || keys.ArrowRight) fx += 1;
+      const run = keys.ShiftLeft || keys.ShiftRight;
+      const L = Math.hypot(fx, fz);
+      if (L > 0) {
+        this.path = [];
+        const s = (run ? 4.2 : 1.9) * dt;
+        const sy = Math.sin(yaw), cy = Math.cos(yaw);
+        const mx = (fx * cy + fz * sy) / L, mz = (-fx * sy + fz * cy) / L;
+        const kit = this.w.kit, p = this.pos;
+        const nx = p.x + mx * s, nz = p.z + mz * s;
+        const q = new THREE.Vector3(nx, 0, nz);
+        kit.collide(q, .28);
+        if (!kit.walkable || kit.walkable(q.x, q.z)) { p.x = q.x; p.z = q.z; }
+        else if (kit.walkable(q.x, p.z)) p.x = q.x; else if (kit.walkable(p.x, q.z)) p.z = q.z;
+        this.face = lerpAngle(this.face, Math.atan2(mx, mz), Math.min(1, dt * 12));
+        this.ch.speed = run ? 4.2 : 1.9;
+        this.ch.setPose(run ? 'run' : 'walk');
+        this.moving = true;
+        MMG.audio && MMG.audio.step(dt, run, surfaceAt(this.w, p.x, p.z));
+      } else if (!this.path.length) { this.moving = false; if (this.ch.pose === 'walk' || this.ch.pose === 'run') this.ch.setPose('idle'); }
+    }
+    update(dt) {
+      const ch = this.ch, p = this.pos;
+      if (this.follow && !this.p.busy) {
+        const t = this.follow.pos;
+        const d = Math.hypot(t.x - p.x, t.z - p.z);
+        const myRoom = this.room(), tRoom = this.follow.room();
+        if (d > 2.6 && (!this.path.length || this.repath <= 0)) {
+          this.repath = .8;
+          if (myRoom && tRoom && myRoom !== tRoom) { const pth = MMG.findPath(this.w.kit, myRoom, tRoom); this.path = (pth || []).concat([[t.x - Math.sin(this.follow.face) * 1.2, t.z - Math.cos(this.follow.face) * 1.2]]); }
+          else this.path = [[t.x - Math.sin(this.follow.face) * 1.3 + 0.6, t.z - Math.cos(this.follow.face) * 1.3]];
+        }
+        this.repath -= dt;
+        if (d < 1.6) this.path = [];
+        if (d > 22) { this.place(t.x - 1, t.z - 1); }
+      }
+      if (this.path.length) {
+        const [tx, tz] = this.path[0];
+        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
+        const sp = this.follow && Math.hypot(this.follow.pos.x - p.x, this.follow.pos.z - p.z) > 5 ? 3.6 : this.speed;
+        if (d < .12) { this.path.shift(); if (!this.path.length) { ch.setPose(this.restPose || 'idle'); if (this.onArrive) { const f = this.onArrive; this.onArrive = null; f(this); } } }
+        else {
+          const s = Math.min(d, sp * dt);
+          p.x += dx / d * s; p.z += dz / d * s;
+          this.face = lerpAngle(this.face, Math.atan2(dx, dz), Math.min(1, dt * 8));
+          ch.speed = sp; ch.setPose(sp > 3 ? 'run' : 'walk');
+        }
+      } else if (this.lookAt && !this.isPlayer && ch.pose !== 'dead' && ch.pose !== 'sit' && ch.pose !== 'kneel') {
+        const dx = this.lookAt.x - p.x, dz = this.lookAt.z - p.z;
+        if (dx * dx + dz * dz < 30) this.face = lerpAngle(this.face, Math.atan2(dx, dz), Math.min(1, dt * 3));
+      }
+      if (ch.pose !== 'dead' && ch.pose !== 'deadFace') {
+        const ty = this.w.kit.heightAt(p.x, p.z) + (this.sitY || 0);
+        p.y += (ty - p.y) * Math.min(1, dt * 12);
+      }
+      ch.root.rotation.y = this.face;
+      ch.update(dt);
+    }
+  }
+  MMG.NPC = NPC;
+  /* 脚下的材质（决定脚步声） */
+  function surfaceAt(w, x, z) {
+    const r = w.kit.roomAt(x, z);
+    const f = r && (r.floor || '');
+    if (r && f && (!r.outdoor || r.flat)) {
+      if (/tatami/.test(f)) return 'tatami';
+      if (/carpet|futon/.test(f)) return 'carpet';
+      if (/stone|flag|tile|doma|brick|rock/.test(f)) return 'stone';
+      if (/gravel/.test(f)) return 'gravel';
+      return 'wood';
+    }
+    const g = w.C && w.C.loc && w.C.loc.ground;
+    if (g) return g;
+    return w.weather && w.weather.snow > 0 || /snow|onsen/.test(w.C.loc.id) ? 'snow' : 'grass';
+  }
+  MMG.surfaceAt = surfaceAt;
+  function lerpAngle(a, b, t) { let d = b - a; while (d > PI) d -= PI * 2; while (d < -PI) d += PI * 2; return a + d * t; }
+  MMG.lerpAngle = lerpAngle;
+
+  /* ================= 肖像 ================= */
+  MMG.renderPortrait = function (renderer, scene, cam, look, gender) {
+    const ch = MMG.makeCharacter(Object.assign({}, look, { gender }));
+    scene.add(ch.root);
+    ch.update(.016); ch.P.head.updateWorldMatrix(true, true);
+    const hp = new THREE.Vector3(); ch.P.head.getWorldPosition(hp);
+    cam.position.set(hp.x + .32, hp.y + .16, hp.z + 1.85); cam.lookAt(hp.x, hp.y + .02, hp.z);
+    renderer.setClearColor(0x000000, 0);
+    renderer.render(scene, cam);
+    const url = renderer.domElement.toDataURL('image/png');
+    scene.remove(ch.root);
+    ch.root.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
+    return url;
+  };
+
+  /* ================= 名牌标签 ================= */
+  class Labels {
+    constructor(w) { this.w = w; this.el = document.getElementById('labels'); this.el.innerHTML = ''; this.map = new Map(); }
+    get(key, cls) {
+      if (!this.map.has(key)) { const d = document.createElement('div'); d.className = 'label ' + (cls || ''); this.el.appendChild(d); this.map.set(key, d); }
+      return this.map.get(key);
+    }
+    update() {
+      const w = this.w, cam = w.camera, v = new THREE.Vector3();
+      const pp = w.player.pos;
+      const show = !w.cam.cine && w.controlsOn;
+      Object.values(w.chars).forEach(ch => {
+        const p = ch.person; if (p.kind === 'detective') return;
+        const el = this.get(p.pid, p.alive ? '' : 'dead');
+        const d = ch.root.position.distanceTo(pp);
+        if (!show || d > 11 || !ch.root.visible) { el.style.opacity = 0; return; }
+        v.copy(ch.root.position); v.y += p.alive ? ch.height + .25 : .6;
+        v.project(cam);
+        if (v.z > 1) { el.style.opacity = 0; return; }
+        el.style.left = (v.x * .5 + .5) * innerWidth + 'px'; el.style.top = (-v.y * .5 + .5) * innerHeight + 'px';
+        el.style.opacity = d < 7 ? 1 : (11 - d) / 4;
+        const html = `<b>${p.alive ? '' : '† '}${p.met || !p.alive || p.kind === 'watson' ? p.name : MMG.T('stranger')}</b><small>${p.met || p.kind === 'watson' ? p.role : ''}</small>`;
+        if (el._h !== html) { el.innerHTML = html; el._h = html; }
+        el.className = 'label' + (p.alive ? '' : ' dead');
+      });
+    }
+  }
+  MMG.Labels = Labels;
+
+  /* ================= 小地图 ================= */
+  class Minimap {
+    constructor(w) { this.w = w; this.c = document.getElementById('minimap'); this.x = this.c.getContext('2d'); this.frame = 0; }
+    draw(big) {
+      if (!big && (this.frame++ % 3)) return;
+      const w = this.w, kit = w.kit;
+      const c = big || this.c, x = c.getContext('2d');
+      const W = c.width, H = c.height;
+      const pp = w.player.pos;
+      let S, cx, cz;
+      if (big) {
+        const rs = kit.rooms.filter(r => !r.outdoor || r.floor);
+        const bx0 = Math.min(...rs.map(r => r.bb[0])), bz0 = Math.min(...rs.map(r => r.bb[1])), bx1 = Math.max(...rs.map(r => r.bb[2])), bz1 = Math.max(...rs.map(r => r.bb[3]));
+        S = Math.min((W - 80) / (bx1 - bx0), (H - 80) / (bz1 - bz0)); cx = (bx0 + bx1) / 2; cz = (bz0 + bz1) / 2;
+      } else { S = 5; cx = pp.x; cz = pp.z; }
+      const X = px => W / 2 + (px - cx) * S, Z = pz => H / 2 + (pz - cz) * S;
+      if (big) this.last = { cx, cz, S, W, H };
+      const visited = MMG.game && MMG.game.visited;
+      x.clearRect(0, 0, W, H);
+      x.save();
+      if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = 'rgba(10,8,6,.78)'; x.fillRect(0, 0, W, H); }
+      const C = w.C;
+      kit.rooms.forEach(r => {
+        if (r.outdoor && !r.floor) return;
+        x.beginPath(); r.poly.forEach((p, i) => (i ? x.lineTo : x.moveTo).call(x, X(p[0]), Z(p[1]))); x.closePath();
+        const isCrime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
+        const unk = visited && !r.outdoor && !visited.has(r.id);
+        const dest = MMG.game && MMG.game.wp && MMG.game.wp.room === r;
+        if (big) { x.fillStyle = r.outdoor ? '#dcd2bb' : isCrime ? '#e7c4b8' : r === w.playerRoom ? '#f6edd6' : dest ? '#efe0a8' : unk ? '#cfc4ab' : '#e9dfc6'; x.fill(); if (unk) { x.save(); x.clip(); x.strokeStyle = 'rgba(42,32,23,.16)'; x.lineWidth = 1; for (let k = -H; k < W; k += 9) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); } x.restore(); } x.strokeStyle = '#2a2017'; x.lineWidth = 2.5; x.stroke(); }
+        else { x.fillStyle = r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'; x.fill(); x.strokeStyle = 'rgba(201,164,99,.55)'; x.lineWidth = 1; x.stroke(); }
+      });
+      // 门
+      kit.portals.forEach(l => { if (l.kind === 'open') return; x.fillStyle = big ? '#efe6d1' : 'rgba(10,8,6,.9)'; x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
+      // 房间名
+      if (big) {
+        x.textAlign = 'center'; x.textBaseline = 'middle';
+        kit.rooms.forEach(r => {
+          if (r.outdoor && !r.floor) return;
+          const [w0, d0] = [r.bb[2] - r.bb[0], r.bb[3] - r.bb[1]];
+          const fs = Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
+          x.font = `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = '#2a2017';
+          const name = r.name || '';
+          const lines = name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
+          lines.forEach((ln, i) => x.fillText(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * fs * 1.1));
+          if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = '#b0281d'; x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
+        });
+      }
+      // 目的地路线
+      if (this.w.wpPath && this.w.wpPath.length > 1) {
+        x.save(); x.strokeStyle = big ? 'rgba(176,40,29,.85)' : 'rgba(240,200,120,.9)'; x.lineWidth = big ? 3 : 2; x.setLineDash([6, 5]);
+        x.beginPath(); this.w.wpPath.forEach(([px, pz], i) => (i ? x.lineTo : x.moveTo).call(x, X(px), Z(pz))); x.stroke(); x.restore();
+      }
+      // 线索提示（推理作家的“伏笔”、高中生的“直觉”）
+      (C.clues || []).forEach(cl => {
+        if (!cl.pos || (cl.spot ? !C.discovered : !cl.obj || !cl.obj.visible)) return;
+        if (cl.found) { x.fillStyle = big ? '#2d6a3e' : 'rgba(120,200,140,.9)'; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 4 : 2, 0, 7); x.fill(); }
+        else if (cl.hinted) { x.strokeStyle = '#b0281d'; x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
+      });
+      // 人
+      Object.values(w.chars).forEach(ch => {
+        const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
+        x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
+        x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();
+        if (big && p.met) { x.font = '11px serif'; x.fillStyle = '#5a4632'; x.fillText(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 10); }
+      });
+      // 玩家
+      x.save(); x.translate(X(pp.x), Z(pp.z)); x.rotate(-w.player.face + PI);
+      x.fillStyle = '#d23c2c'; x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(0, 2); x.lineTo(-5, 5); x.closePath(); x.fill();
+      x.restore();
+      x.restore();
+      if (!big) { // 视角扇形
+        x.strokeStyle = 'rgba(201,164,99,.5)'; x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
+        x.fillStyle = 'rgba(242,234,216,.8)'; x.font = '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, 13);
+      }
+    }
+  }
+  MMG.Minimap = Minimap;
+
+})();

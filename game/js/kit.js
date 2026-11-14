@@ -1,0 +1,563 @@
+/* 建筑工具箱：
+ *  - 静态几何体按 (图层, 材质) 合批，UV 按世界坐标计算（贴图尺寸统一）
+ *  - 房间用凸多边形描述；buildRooms 自动求出共享边，生成内墙/外墙、门窗洞口与导航图
+ *  - 碰撞：线段 + 圆；导航：房间邻接图 + 门洞路点
+ */
+window.MMG = window.MMG || {};
+
+(function () {
+  /* ---------- 随机数 ---------- */
+  MMG.rng = function (seedStr) {
+    let h = 1779033703 ^ seedStr.length;
+    for (let i = 0; i < seedStr.length; i++) { h = Math.imul(h ^ seedStr.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    let a = (h ^ (h >>> 16)) >>> 0;
+    const r = function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    r.int = n => Math.floor(r() * n);
+    r.range = (a, b) => a + r() * (b - a);
+    r.pick = arr => arr[Math.floor(r() * arr.length)];
+    r.chance = p => r() < p;
+    r.shuffle = arr => { const b = arr.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; } return b; };
+    return r;
+  };
+
+  const V3 = () => new THREE.Vector3();
+  const tmpM = () => new THREE.Matrix4();
+
+  /* 世界坐标 UV：水平面用 (x,z)，竖直面用 (沿面方向, y - vOff) */
+  function worldUV(g, vOff) {
+    const pos = g.attributes.position, nor = g.attributes.normal;
+    let uv = g.attributes.uv;
+    if (!uv) { uv = new THREE.BufferAttribute(new Float32Array(pos.count * 2), 2); g.setAttribute('uv', uv); }
+    for (let i = 0; i < pos.count; i++) {
+      const nx = nor.getX(i), ny = nor.getY(i), nz = nor.getZ(i);
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      if (Math.abs(ny) > .7) uv.setXY(i, x, -z);
+      else {
+        const l = Math.hypot(nx, nz) || 1;
+        uv.setXY(i, (x * -nz + z * nx) / l, y - (vOff || 0));
+      }
+    }
+    uv.needsUpdate = true;
+  }
+  MMG.worldUV = worldUV;
+
+  /* ---------- 局部坐标系（家具等都在局部坐标里搭） ---------- */
+  class Frame {
+    constructor(kit, m) { this.kit = kit; this.m = m || new THREE.Matrix4(); }
+    sub(x, y, z, ry, s) {
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y || 0, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry || 0, 0)), new THREE.Vector3(s || 1, s || 1, s || 1));
+      return new Frame(this.kit, this.m.clone().multiply(m));
+    }
+    _put(g, mat, x, y, z, o) {
+      o = o || {};
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx || 0, o.ry || 0, o.rz || 0, 'YXZ'));
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(o.sx || 1, o.sy || 1, o.sz || 1));
+      g.applyMatrix4(this.m.clone().multiply(m));
+      this.kit.add(g, mat, o);
+      return g;
+    }
+    /* y 是底面高度 */
+    box(w, h, d, mat, x, y, z, o) { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
+    cyl(rt, rb, h, mat, x, y, z, o) { const g = new THREE.CylinderGeometry(rt, rb, h, (o && o.seg) || 12, 1, !!(o && o.open)); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
+    sphere(r, mat, x, y, z, o) { const g = new THREE.SphereGeometry(r, (o && o.seg) || 12, (o && o.seg2) || 8); return this._put(g, mat, x, y, z, o); }
+    cone(r, h, mat, x, y, z, o) { const g = new THREE.ConeGeometry(r, h, (o && o.seg) || 12); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
+    torus(r, t, mat, x, y, z, o) { const g = new THREE.TorusGeometry(r, t, 6, (o && o.seg) || 16, (o && o.arc) || Math.PI * 2); return this._put(g, mat, x, y, z, o); }
+    /* 竖直平面（正面朝 +z） */
+    plane(w, h, mat, x, y, z, o) { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, Object.assign({ cast: false }, o)); }
+    /* 地面贴片 */
+    decal(w, d, mat, x, y, z, o) { const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2); return this._put(g, mat, x, y + .012, z, Object.assign({ cast: false, local: true }, o)); }
+    geom(g, mat, x, y, z, o) { return this._put(g, mat, x, y, z, o); }
+    /* 家具占地：长方形碰撞 */
+    block(w, d, cx, cz) {
+      const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => this.world(x + (cx || 0), 0, z + (cz || 0)));
+      for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn'); }
+    }
+    /* 世界坐标 */
+    world(x, y, z) { return new THREE.Vector3(x, y, z).applyMatrix4(this.m); }
+    angle() { const e = new THREE.Euler().setFromRotationMatrix(this.m, 'YXZ'); return e.y; }
+  }
+  MMG.Frame = Frame;
+
+  /* ---------- Kit ---------- */
+  class Kit {
+    constructor(scene) {
+      this.scene = scene;
+      this.root = new THREE.Group(); scene.add(this.root);
+      this.layers = {}; // layer -> THREE.Group
+      this.batches = new Map();
+      this.segs = []; this.circles = [];
+      this.rooms = []; this.roomById = {};
+      this.doors = []; this.portals = [];
+      this.lamps = []; this.fires = [];
+      this.interact = []; this.anim = [];
+      this.f = new Frame(this);
+      this.groundFn = null;
+      this.bounds = null;
+      this.labelsAt = [];
+    }
+    layer(name) {
+      if (!this.layers[name]) { const g = new THREE.Group(); g.name = name; this.root.add(g); this.layers[name] = g; }
+      return this.layers[name];
+    }
+    add(g, matKey, o) {
+      o = o || {};
+      const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+      if (!o.local && !(mat.userData && mat.userData.localUV)) worldUV(g, o.vOff);
+      if (g.index === null) g = g; // all generators are indexed
+      const key = (o.layer || 'main') + '|' + mat.uuid + '|' + (o.cast === false ? 0 : 1);
+      if (!this.batches.has(key)) this.batches.set(key, { mat, layer: o.layer || 'main', cast: o.cast !== false, list: [] });
+      const b = this.batches.get(key);
+      // 合批要求属性一致
+      ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+      b.list.push(g.index ? g : g);
+    }
+    /* 动态物体（门扇、线索道具、火焰等） */
+    dyn(obj, layer) { this.layer(layer || 'dyn').add(obj); return obj; }
+
+    finalize() {
+      for (const b of this.batches.values()) {
+        const indexed = b.list.filter(g => g.index), flat = b.list.filter(g => !g.index);
+        [indexed, flat].forEach(list => {
+          if (!list.length) return;
+          for (let i = 0; i < list.length; i += 400) {
+            const merged = THREEX.mergeGeometries(list.slice(i, i + 400), false);
+            if (!merged) { console.warn('merge failed', b.mat.name); continue; }
+            merged.computeBoundingSphere();
+            const mesh = new THREE.Mesh(merged, b.mat);
+            mesh.castShadow = b.cast && !b.mat.transparent;
+            mesh.receiveShadow = true;
+            mesh.matrixAutoUpdate = false;
+            this.layer(b.layer).add(mesh);
+          }
+        });
+        b.list.forEach(g => g.dispose());
+      }
+      this.batches.clear();
+      this._buildSegGrid();
+    }
+
+    /* ---------- 碰撞 ---------- */
+    seg(ax, az, bx, bz, r, tag) { this.segs.push({ ax, az, bx, bz, r: r || .1, tag }); }
+    circle(x, z, r, tag) { this.circles.push({ x, z, r, tag }); }
+    _buildSegGrid() {
+      const C = 4; this.cell = C; const grid = new Map();
+      const addTo = (i, j, s) => { const k = i + ',' + j; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(s); };
+      this.segs.forEach(s => {
+        const x0 = Math.floor((Math.min(s.ax, s.bx) - s.r) / C), x1 = Math.floor((Math.max(s.ax, s.bx) + s.r) / C);
+        const z0 = Math.floor((Math.min(s.az, s.bz) - s.r) / C), z1 = Math.floor((Math.max(s.az, s.bz) + s.r) / C);
+        for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) addTo(i, j, s);
+      });
+      this.circles.forEach(c => {
+        for (let i = Math.floor((c.x - c.r) / C); i <= Math.floor((c.x + c.r) / C); i++)
+          for (let j = Math.floor((c.z - c.r) / C); j <= Math.floor((c.z + c.r) / C); j++) addTo(i, j, c);
+      });
+      this.grid = grid;
+    }
+    nearby(x, z) {
+      const C = this.cell, out = new Set();
+      const i0 = Math.floor(x / C), j0 = Math.floor(z / C);
+      for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) { const l = this.grid.get(i + ',' + j); if (l) l.forEach(s => out.add(s)); }
+      return out;
+    }
+    /* 把圆 (p, r) 推出所有障碍物 */
+    collide(p, r) {
+      for (let it = 0; it < 3; it++) {
+        for (const s of this.nearby(p.x, p.z)) {
+          if (s.ax !== undefined) {
+            const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz || 1e-6;
+            let t = ((p.x - s.ax) * dx + (p.z - s.az) * dz) / L2; t = Math.max(0, Math.min(1, t));
+            const cx = s.ax + dx * t, cz = s.az + dz * t;
+            const ex = p.x - cx, ez = p.z - cz, d = Math.hypot(ex, ez), R = r + s.r;
+            if (d < R && d > 1e-6) { p.x = cx + ex / d * R; p.z = cz + ez / d * R; }
+          } else {
+            const ex = p.x - s.x, ez = p.z - s.z, d = Math.hypot(ex, ez), R = r + s.r;
+            if (d < R && d > 1e-6) { p.x = s.x + ex / d * R; p.z = s.z + ez / d * R; }
+          }
+        }
+        if (this.bounds) {
+          const B = this.bounds;
+          p.x = Math.max(B[0] + r, Math.min(B[2] - r, p.x)); p.z = Math.max(B[1] + r, Math.min(B[3] - r, p.z));
+        }
+      }
+      return p;
+    }
+    /* 线段 a→b 是否被墙挡住（相机避让用），返回最近交点参数 t */
+    rayBlock(ax, az, bx, bz) {
+      let best = 1;
+      for (const s of this.segs) {
+        if (s.tag === 'low') continue;
+        const t = segInter(ax, az, bx, bz, s.ax, s.az, s.bx, s.bz);
+        if (t !== null && t < best) best = t;
+      }
+      return best;
+    }
+
+    /* ---------- 墙 ---------- */
+    wall(ax, az, bx, bz, o) {
+      const L = Math.hypot(bx - ax, bz - az); if (L < .02) return;
+      const dx = (bx - ax) / L, dz = (bz - az) / L;
+      const nx = -dz, nz = dx;
+      const t = o.t || .18, y0 = o.y0 || 0, H = o.h || 3.2, top = y0 + H;
+      const ry = Math.atan2(-dz, dx);
+      const layer = o.layer || 'main';
+      const ops = (o.openings || []).slice().sort((a, b) => a.at - b.at);
+      const piece = (s0, s1, ya, yb) => {
+        if (s1 - s0 < .005 || yb - ya < .005) return;
+        const cx = ax + dx * (s0 + s1) / 2, cz = az + dz * (s0 + s1) / 2;
+        [[o.matA, 1], [o.matB || o.matA, -1]].forEach(([mat, side]) => {
+          const g = new THREE.BoxGeometry(s1 - s0, yb - ya, t / 2);
+          g.rotateY(ry); g.translate(cx + nx * side * t / 4, (ya + yb) / 2, cz + nz * side * t / 4);
+          this.add(g, mat, { layer, vOff: o.vOff != null ? o.vOff : y0 });
+        });
+      };
+      let s = 0;
+      const solid = (s0, s1) => { piece(s0, s1, y0, top); if (o.collide !== false) this.seg(ax + dx * s0, az + dz * s0, ax + dx * s1, az + dz * s1, t / 2 + .02); };
+      for (const op of ops) {
+        const w = op.w || 1, a0 = Math.max(0, op.at - w / 2), a1 = Math.min(L, op.at + w / 2);
+        solid(s, a0);
+        const kind = op.kind || 'door';
+        const isWin = /win|glass/.test(kind) && kind !== 'glassdoor';
+        const oh = op.h || (isWin ? 1.4 : 2.2);
+        const sill = isWin ? (op.sill != null ? op.sill : .9) : 0;
+        if (kind !== 'gap') piece(a0, a1, y0 + sill + oh, top);
+        if (sill > 0) piece(a0, a1, y0, y0 + sill);
+        if (isWin && o.collide !== false) this.seg(ax + dx * a0, az + dz * a0, ax + dx * a1, az + dz * a1, t / 2 + .02);
+        const mid = (a0 + a1) / 2;
+        const fr = new Frame(this).sub(ax + dx * mid, y0, az + dz * mid, ry);
+        MMG.openingDress(this, fr, kind, a1 - a0, oh, sill, t, op, o);
+        s = a1;
+      }
+      solid(s, L);
+      return { L, dx, dz, nx, nz };
+    }
+
+    /* 地板 / 天花板 */
+    floor(poly, y, mat, o) {
+      o = o || {};
+      const shape = new THREE.Shape(poly.map(p => new THREE.Vector2(p[0], -p[1])));
+      let g;
+      if (y > .06 && o.slab !== false) { g = new THREE.ExtrudeGeometry(shape, { depth: y, bevelEnabled: false }); g.rotateX(-Math.PI / 2); }
+      else { g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2); g.translate(0, y, 0); }
+      this.add(g, mat, { layer: o.layer, cast: false, vOff: 0 });
+      if (y > .06 && o.skirt) { // 地板侧面（缘下）用深色
+        const g2 = new THREE.ExtrudeGeometry(shape, { depth: y - .02, bevelEnabled: false }); g2.rotateX(-Math.PI / 2);
+        this.add(g2, o.skirt, { layer: o.layer, cast: false });
+      }
+    }
+    ceiling(poly, y, mat, o) {
+      const shape = new THREE.Shape(poly.map(p => new THREE.Vector2(p[0], p[1])));
+      const g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
+      this.add(g, mat, { layer: (o && o.layer) || 'ceil', cast: false });
+    }
+
+    /* ---------- 屋顶 ---------- */
+    /* 四坡屋顶（寄栋）；ridge = 0 时为金字塔 */
+    hipRoof(x0, z0, x1, z1, y, rise, over, mat, o) {
+      o = o || {};
+      x0 -= over; z0 -= over; x1 += over; z1 += over;
+      const w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+      const alongX = w >= d;
+      const half = Math.min(w, d) / 2;
+      const r = o.gable ? 0 : half;
+      const pts = [];
+      let A, B; // 屋脊端点
+      if (alongX) { A = [x0 + r, cz]; B = [x1 - r, cz]; } else { A = [cx, z0 + r]; B = [cx, z1 - r]; }
+      if (o.gable) { if (alongX) { A = [x0, cz]; B = [x1, cz]; } else { A = [cx, z0]; B = [cx, z1]; } }
+      const c = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+      const pos = [];
+      const tri = (p, q, s) => { pos.push(p[0], p[1], p[2], q[0], q[1], q[2], s[0], s[1], s[2]); };
+      const top = y + rise;
+      const P = (p, yy) => [p[0], yy, p[1]];
+      if (alongX) {
+        // 南北两面（梯形）
+        tri(P(c[0], y), P(A, top), P(c[1], y)); tri(P(c[1], y), P(A, top), P(B, top));
+        tri(P(c[2], y), P(B, top), P(c[3], y)); tri(P(c[3], y), P(B, top), P(A, top));
+        if (!o.gable) { tri(P(c[3], y), P(A, top), P(c[0], y)); tri(P(c[1], y), P(B, top), P(c[2], y)); }
+      } else {
+        tri(P(c[1], y), P(B, top), P(c[2], y)); tri(P(c[1], y), P(A, top), P(B, top));
+        tri(P(c[3], y), P(A, top), P(c[0], y)); tri(P(c[3], y), P(B, top), P(A, top));
+        if (!o.gable) { tri(P(c[0], y), P(A, top), P(c[1], y)); tri(P(c[2], y), P(B, top), P(c[3], y)); }
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const g2 = g.toNonIndexed ? g : g;
+      g2.computeVertexNormals();
+      // 双面：把三角形反向再加一份
+      const idx = new THREE.BufferGeometry();
+      const arr = pos.slice();
+      for (let i = 0; i < pos.length; i += 9) { const t = arr.slice(i + 3, i + 6); arr.splice(i + 3, 3, ...arr.slice(i + 6, i + 9)); arr.splice(i + 6, 3, ...t); }
+      const all = new THREE.BufferGeometry();
+      all.setAttribute('position', new THREE.Float32BufferAttribute(pos.concat(arr), 3));
+      all.computeVertexNormals();
+      all.setIndex([...Array(all.attributes.position.count).keys()]);
+      this._roofUV(all);
+      this.add(all, mat, { layer: o.layer || 'roof', local: true });
+      if (o.gable) { // 山墙三角
+        const gp = [];
+        if (alongX) { gp.push(x0 + over * .9, y, z0 + over * .9, x0 + over * .9, top, cz, x0 + over * .9, y, z1 - over * .9); gp.push(x1 - over * .9, y, z1 - over * .9, x1 - over * .9, top, cz, x1 - over * .9, y, z0 + over * .9); }
+        else { gp.push(x1 - over * .9, y, z0 + over * .9, cx, top, z0 + over * .9, x0 + over * .9, y, z0 + over * .9); gp.push(x0 + over * .9, y, z1 - over * .9, cx, top, z1 - over * .9, x1 - over * .9, y, z1 - over * .9); }
+        const rev = []; for (let i = 0; i < gp.length; i += 9) rev.push(gp[i + 6], gp[i + 7], gp[i + 8], gp[i + 3], gp[i + 4], gp[i + 5], gp[i], gp[i + 1], gp[i + 2]);
+        const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(gp.concat(rev), 3));
+        gg.computeVertexNormals(); gg.setIndex([...Array(gg.attributes.position.count).keys()]);
+        this.add(gg, o.gableMat || 'stucco', { layer: o.layer || 'roof' });
+      }
+      if (o.ridgeMat) {
+        const dx = B[0] - A[0], dz = B[1] - A[1], L = Math.hypot(dx, dz);
+        if (L > .1) this.f.box(L + .3, .22, .3, o.ridgeMat, (A[0] + B[0]) / 2, top - .05, (A[1] + B[1]) / 2, { ry: Math.atan2(-dz, dx), layer: o.layer || 'roof' });
+      }
+    }
+    _roofUV(g) {
+      const pos = g.attributes.position, nor = g.attributes.normal;
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        const nx = nor.getX(i), nz = nor.getZ(i), l = Math.hypot(nx, nz) || 1;
+        const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+        uv[i * 2] = (x * -nz + z * nx) / l;
+        uv[i * 2 + 1] = (x * nx + z * nz) / l + y * .3;
+      }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    /* 圆锥 / 多边形尖顶 */
+    spire(x, z, y, r, h, seg, mat, o) {
+      const g = new THREE.ConeGeometry(r, h, seg, 1, true); g.translate(x, y + h / 2, z);
+      if (o && o.ry) { g.translate(-x, 0, -z); g.rotateY(o.ry); g.translate(x, 0, z); }
+      const m = typeof mat === 'string' ? MMG.mat(mat) : mat;
+      this.add(g, mat, { layer: (o && o.layer) || 'roof' });
+    }
+
+    addSurf(f, w, d, y) { (this.surfaces = this.surfaces || []).push({ p: f.world(0, y, 0), w, d }); }
+    /* ---------- 灯 ---------- */
+    lamp(x, y, z, o) { this.lamps.push(Object.assign({ x, y, z, color: 0xffc27a, intensity: 6, range: 9 }, o || {})); }
+
+    /* ---------- 门 ---------- */
+    addDoor(d) { this.doors.push(d); return d; }
+
+    /* ---------- 房间查询 ---------- */
+    roomAt(x, z) {
+      let best = null;
+      for (const r of this.rooms) {
+        if (r.noLookup) continue;
+        if (x < r.bb[0] || x > r.bb[2] || z < r.bb[1] || z > r.bb[3]) continue;
+        if (pip(x, z, r.poly)) { if (!best || (best.outdoor && !r.outdoor)) best = r; }
+      }
+      return best;
+    }
+    heightAt(x, z) {
+      const r = this.roomAt(x, z);
+      if (r && !r.outdoor) return r.y;
+      if (r && r.y != null && r.flat) return r.y;
+      return this.groundFn ? this.groundFn(x, z) : 0;
+    }
+  }
+  MMG.Kit = Kit;
+
+  /* ---------- 几何工具 ---------- */
+  function pip(x, z, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const xi = poly[i][0], zi = poly[i][1], xj = poly[j][0], zj = poly[j][1];
+      if (((zi > z) !== (zj > z)) && (x < (xj - xi) * (z - zi) / (zj - zi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+  MMG.pip = pip;
+  function segInter(ax, az, bx, bz, cx, cz, dx, dz) {
+    const r1 = bx - ax, r2 = bz - az, s1 = dx - cx, s2 = dz - cz;
+    const den = r1 * s2 - r2 * s1; if (Math.abs(den) < 1e-9) return null;
+    const t = ((cx - ax) * s2 - (cz - az) * s1) / den, u = ((cx - ax) * r2 - (cz - az) * r1) / den;
+    return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : null;
+  }
+  MMG.centroid = poly => { let x = 0, z = 0; poly.forEach(p => { x += p[0]; z += p[1]; }); return [x / poly.length, z / poly.length]; };
+  MMG.rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+  /* ---------- 房间 → 墙体 ---------- */
+  /* rooms: {id, poly, y, h, wall, ext, floor, ceil, outdoor, win: {every, kind, h, sill}, name}
+   * conns: {a, b ('@ext' 表示通往室外), kind, w, h, at (0..1), near:[x,z]} */
+  MMG.buildRooms = function (kit, rooms, conns, opts) {
+    opts = opts || {};
+    const EPS = .03;
+    rooms.forEach((r, i) => {
+      r.idx = i; r.y = r.y || 0; r.h = r.h || 3.2;
+      const xs = r.poly.map(p => p[0]), zs = r.poly.map(p => p[1]);
+      r.bb = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+      r.c = r.center || MMG.centroid(r.poly);
+      kit.rooms.push(r); kit.roomById[r.id] = r;
+      r.links = [];
+    });
+    /* 1. 每条边切分成与邻居共享的区间 */
+    const runs = [];
+    rooms.forEach(A => {
+      const P = A.poly;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length];
+        const L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < EPS) continue;
+        const dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L;
+        const ov = [];
+        rooms.forEach(B => {
+          if (B === A) return;
+          const Q = B.poly;
+          for (let j = 0; j < Q.length; j++) {
+            const r0 = Q[j], r1 = Q[(j + 1) % Q.length];
+            const d0 = Math.abs((r0[0] - p[0]) * dz - (r0[1] - p[1]) * dx), d1 = Math.abs((r1[0] - p[0]) * dz - (r1[1] - p[1]) * dx);
+            if (d0 > EPS || d1 > EPS) continue;
+            const t0 = (r0[0] - p[0]) * dx + (r0[1] - p[1]) * dz, t1 = (r1[0] - p[0]) * dx + (r1[1] - p[1]) * dz;
+            const a = Math.max(0, Math.min(t0, t1)), b = Math.min(L, Math.max(t0, t1));
+            if (b - a > EPS) ov.push({ a, b, B });
+          }
+        });
+        const cuts = new Set([0, L]); ov.forEach(o => { cuts.add(o.a); cuts.add(o.b); });
+        const cs = [...cuts].sort((a, b) => a - b);
+        let cur = null;
+        for (let k = 0; k < cs.length - 1; k++) {
+          const a = cs[k], b = cs[k + 1]; if (b - a < EPS) continue;
+          const m = (a + b) / 2;
+          const hit = ov.find(o => o.a <= m && o.b >= m);
+          const B = hit ? hit.B : null;
+          if (cur && cur.B === B && Math.abs(cur.b - a) < EPS) cur.b = b;
+          else { cur = { A, B, a, b, p, dx, dz }; runs.push(cur); }
+        }
+      }
+    });
+    /* 2. 整理为墙段 */
+    const walls = [];
+    runs.forEach(r => {
+      const A = r.A, B = r.B;
+      if (A.outdoor && (!B || B.outdoor)) return;
+      if (!A.outdoor && B && !B.outdoor && A.idx > B.idx) return;
+      if (A.outdoor && B && !B.outdoor) return; // 从室内一侧处理
+      const ax = r.p[0] + r.dx * r.a, az = r.p[1] + r.dz * r.a, bx = r.p[0] + r.dx * r.b, bz = r.p[1] + r.dz * r.b;
+      walls.push({ A, B: B && !B.outdoor ? B : null, out: B && B.outdoor ? B : null, ax, az, bx, bz, len: r.b - r.a, openings: [], open: false });
+    });
+    const sideOf = (w, room) => { // 房间在墙的 +n 侧？
+      const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2, L = w.len, nx = -(w.bz - w.az) / L, nz = (w.bx - w.ax) / L;
+      return pip(mx + nx * .2, mz + nz * .2, room.poly) ? 1 : -1;
+    };
+    /* 3. 门洞 */
+    conns.forEach(c => {
+      const A = kit.roomById[c.a];
+      if (!A) { console.warn('conn: no room', c.a); return; }
+      let cands;
+      const Bo = kit.roomById[c.b];
+      if (A.outdoor && Bo && Bo.outdoor) { // 两个室外区域：只登记导航连接
+        const r = runs.filter(r => (r.A === A && r.B === Bo)).sort((u, v) => (v.b - v.a) - (u.b - u.a))[0];
+        if (!r) { console.warn('conn: outdoor zones not adjacent', c.a, c.b); return; }
+        const w = { A, B: null, out: Bo, ax: r.p[0] + r.dx * r.a, az: r.p[1] + r.dz * r.a, bx: r.p[0] + r.dx * r.b, bz: r.p[1] + r.dz * r.b, len: r.b - r.a };
+        registerLink(kit, w, c, sideOf);
+        return;
+      }
+      if (c.b === '@ext') cands = walls.filter(w => w.A === A && !w.B);
+      else {
+        const B = kit.roomById[c.b];
+        if (!B) { console.warn('conn: no room', c.b); return; }
+        if (B.outdoor) cands = walls.filter(w => w.A === A && w.out === B);
+        else if (A.outdoor) cands = walls.filter(w => w.A === B && w.out === A);
+        else cands = walls.filter(w => (w.A === A && w.B === B) || (w.A === B && w.B === A));
+      }
+      if (c.near) cands = cands.slice().sort((u, v) => dist2(u, c.near) - dist2(v, c.near));
+      else cands = cands.slice().sort((u, v) => v.len - u.len);
+      const w = cands[0];
+      if (!w) { console.warn('conn: no shared wall', c.a, c.b); return; }
+      if (c.kind === 'open') { w.open = true; w.conn = c; registerLink(kit, w, c, sideOf); return; }
+      const ow = Math.min(c.w || (c.kind === 'double' ? 1.7 : 1.05), w.len - .3);
+      let at;
+      if (c.near) { const t = ((c.near[0] - w.ax) * (w.bx - w.ax) + (c.near[1] - w.az) * (w.bz - w.az)) / w.len; at = t; }
+      else at = (c.at != null ? c.at : .5) * w.len;
+      at = Math.max(ow / 2 + .15, Math.min(w.len - ow / 2 - .15, at));
+      const op = { at, w: ow, h: c.h, kind: c.kind || 'door', conn: c, char: c.char, color: c.color };
+      w.openings.push(op);
+      registerLink(kit, w, c, sideOf, op);
+    });
+    /* 4. 窗 */
+    walls.forEach(w => {
+      if (w.B || w.open) return;
+      const A = w.A; const win = A.win; if (!win) return;
+      const every = win.every || 2.6;
+      const n = Math.floor((w.len - .6) / every);
+      for (let k = 0; k < n; k++) {
+        const at = (k + .5) * w.len / n;
+        const ww = win.w || 1;
+        if (w.openings.some(o => Math.abs(o.at - at) < (o.w + ww) / 2 + .2)) continue;
+        w.openings.push({ at, w: ww, h: win.h, sill: win.sill, kind: win.kind || 'window' });
+      }
+    });
+    /* 5. 生成 */
+    walls.forEach(w => {
+      if (w.open) return;
+      const A = w.A, B = w.B;
+      const s = sideOf(w, A);
+      let matA, matB, y0, H;
+      if (B) {
+        const mA = A.wall, mB = B.wall;
+        matA = s > 0 ? mA : mB; matB = s > 0 ? mB : mA;
+        y0 = Math.min(A.y, B.y); H = Math.max(A.y + A.h, B.y + B.h) - y0;
+      } else {
+        const ext = A.ext || opts.ext || A.wall;
+        matA = s > 0 ? A.wall : ext; matB = s > 0 ? ext : A.wall;
+        y0 = Math.min(0, A.y) - (opts.found || 0); H = A.y + A.h - y0;
+      }
+      const t = (B ? (A.t || opts.t || .16) : (A.te || opts.te || .26));
+      kit.wall(w.ax, w.az, w.bx, w.bz, {
+        matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), layer: A.wallLayer || 'main',
+        trim: A.trim || opts.trim, style: opts.style, floorY: B ? Math.max(A.y, B.y) : A.y, ext: !B
+      });
+    });
+    /* 6. 地板与天花板 */
+    rooms.forEach(r => {
+      if (r.noFloor) return;
+      if (r.floor) kit.floor(r.poly, r.y, r.floor, { skirt: r.skirt, layer: r.floorLayer });
+      if (r.ceil) kit.ceiling(r.poly, r.y + r.h - .01, r.ceil);
+    });
+    kit.walls = walls;
+    return walls;
+  };
+  function dist2(w, p) { const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2; return (mx - p[0]) ** 2 + (mz - p[1]) ** 2; }
+  function registerLink(kit, w, c, sideOf, op) {
+    const A = w.A, B = w.B || w.out || null;
+    const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L, nx = -dz, nz = dx;
+    const at = op ? op.at : L / 2;
+    const x = w.ax + dx * at, z = w.az + dz * at;
+    const sA = sideOf(w, A);
+    const link = { x, z, nx: nx * sA, nz: nz * sA, a: A.id, b: B ? B.id : '@ext', kind: c.kind, conn: c, width: op ? op.w : L };
+    A.links.push(link);
+    if (B) B.links.push(link);
+    kit.portals.push(link);
+  }
+
+  /* ---------- 导航（房间图上的 BFS） ---------- */
+  MMG.findPath = function (kit, fromRoom, toRoom) {
+    if (!fromRoom || !toRoom) return null;
+    if (fromRoom === toRoom) return [];
+    const prev = new Map([[fromRoom.id, null]]);
+    const q = [fromRoom.id];
+    while (q.length) {
+      const id = q.shift();
+      if (id === toRoom.id) break;
+      const r = kit.roomById[id];
+      for (const l of r.links) {
+        if (l.b === '@ext') continue;
+        const other = l.a === id ? l.b : l.a;
+        if (prev.has(other)) continue;
+        prev.set(other, { from: id, link: l });
+        q.push(other);
+      }
+    }
+    if (!prev.has(toRoom.id)) return null;
+    const pts = [];
+    let cur = toRoom.id;
+    while (prev.get(cur)) {
+      const { from, link } = prev.get(cur);
+      // link 法线指向 a 一侧
+      const s = link.a === from ? 1 : -1;
+      const off = .75;
+      pts.unshift([link.x - link.nx * s * off, link.z - link.nz * s * off]);
+      pts.unshift([link.x + link.nx * s * off, link.z + link.nz * s * off]);
+      cur = from;
+    }
+    return pts;
+  };
+})();
