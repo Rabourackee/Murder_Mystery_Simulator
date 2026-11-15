@@ -354,7 +354,7 @@ MMG.LOC = MMG.LOC || {};
         JX.tris(kit, [P(xw, yb, vc - ew), P(xw, top - .05, vc), P(xw, yb, vc + ew)], o.gableMat || 'plasterWhite', L);
         for (let k = -3; k <= 3; k++) {
           const v = vc + k * ew / 4, hh = top - .05 - sl * Math.abs(v - vc) - yb;
-          if (hh > .1) JX.bar(kit, P(xw - si * .02, yb, v), P(xw - si * .02, yb + hh, v), .04, .04, 'darkTimber', L);
+          if (hh > .1) JX.bar(kit, P(xw - si * .026, yb, v), P(xw - si * .026, yb + hh, v), .04, .04, 'darkTimber', L); // 离妻壁面 6mm
         }
         JX.bar(kit, P(xw - si * .03, yb + .02, vc - ew), P(xw - si * .03, yb + .02, vc + ew), .1, .12, 'darkTimber', L);
         // 破风板 + 降栋
@@ -1166,7 +1166,8 @@ MMG.LOC = MMG.LOC || {};
     if (room.h < 2.5) return;
     (kit.walls || []).forEach(w => {
       if (w.open || (w.A !== room && w.B !== room)) return;
-      const A = w.A, t = (w.B ? (A.t || .16) : (A.te || .26)) / 2 + .018;
+      // 比通用的长押（F.trim，厚 0.035）再凸出 1.2cm，两者不在同一平面上
+      const A = w.A, t = (w.B ? (A.t || .16) : (A.te || .26)) / 2 + .03;
       const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L;
       let nx = -dz, nz = dx; const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
       if (!MMG.pip(mx + nx * .3, mz + nz * .3, room.poly)) { nx = -nx; nz = -nz; }

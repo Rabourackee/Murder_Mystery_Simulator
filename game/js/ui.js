@@ -38,16 +38,19 @@ window.MMG = window.MMG || {};
     UI.dlgActive = true;
   };
   UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = p.role; };
-  UI.say = function (text, note) {
+  /* ask：侦探的提问（先显示，不打字），随后是对方的回答 */
+  UI.say = function (text, note, ask) {
     return new Promise(res => {
       const el = $('dlgText');
       $('dlgOpts').innerHTML = '';
       if (typing) clearInterval(typing.iv);
       let i = 0; const full = String(text);
-      el.innerHTML = '';
-      const done = () => { clearInterval(iv); typing = null; el.innerHTML = esc(full) + (note ? `<span class="note">${note}</span>` : ''); res(); };
+      const head = ask ? `<span class="ask">${esc(T('youAsk', { q: ask }))}</span>` : '';
+      el.innerHTML = head;
+      const tt = document.createElement('span'); el.appendChild(tt);
+      const done = () => { clearInterval(iv); typing = null; el.innerHTML = head + esc(full) + (note ? `<span class="note">${note}</span>` : ''); res(); };
       const iv = setInterval(() => {
-        i += 2; el.textContent = full.slice(0, i);
+        i += 2; tt.textContent = full.slice(0, i);
         if (i % 6 === 0 && MMG.audio) MMG.audio.blip();
         if (i >= full.length) done();
       }, 22);
@@ -70,6 +73,8 @@ window.MMG = window.MMG || {};
 
   /* ---------- 过场叙事 ---------- */
   UI.cine = function (cards) {
+    // 读档快进：不显示卡片，只执行每张卡的效果
+    if (UI.ff) { cards.forEach(c => { if (c.cam && MMG.game) c.cam(); if (c.fx) c.fx(); }); return Promise.resolve(); }
     return new Promise(async res => {
       const box = $('cine'); box.classList.remove('hidden');
       UI.cineActive = true;
@@ -101,6 +106,27 @@ window.MMG = window.MMG || {};
       if (auto) setTimeout(fin, auto);
     });
   }
+
+  /* ---------- 暂停菜单 ---------- */
+  UI.pauseMenu = function (G) {
+    const C = G.C, pre = G.phase !== 'investigate';
+    UI.modal(`<h2>${T('pause.title')}<small>『${esc(C.gen.title)}』 · ${esc(C.loc.name)} · ${MMG.fmtDay(G.minutes)}</small></h2>
+      <nav class="front-menu pause-menu" id="pmMenu">
+        <button class="fm main" id="pmResume"><b>${T('pause.resume')}</b><small>${T('pause.resumeSub')}</small></button>
+        <button class="fm" id="pmSave"><b>${T('pause.save')}</b><small>${pre ? T('pause.saveSubPre') : T('pause.saveSub')}</small></button>
+        <button class="fm" id="pmGiveUp"><b>${T('pause.giveUp')}</b><small>${T('pause.giveUpSub')}</small></button>
+        <button class="fm ghost" id="pmQuit"><b>${T('pause.quit')}</b><small>${T('pause.quitSub')}</small></button>
+      </nav>
+      <div class="pause-confirm hidden" id="pmConfirm"><p id="pmQ"></p><div class="pm-row"><button class="hbtn accuse" id="pmYes">${T('pause.yes')}</button><button class="hbtn" id="pmNo">${T('pause.no')}</button></div></div>`);
+    const ask = (q, fn) => {
+      $('pmMenu').classList.add('hidden'); $('pmConfirm').classList.remove('hidden'); $('pmQ').textContent = q;
+      $('pmYes').onclick = fn; $('pmNo').onclick = () => { $('pmMenu').classList.remove('hidden'); $('pmConfirm').classList.add('hidden'); };
+    };
+    $('pmResume').onclick = () => UI.closeModal();
+    $('pmSave').onclick = () => G.saveAndQuit();
+    $('pmGiveUp').onclick = () => ask(T('pause.giveUpQ'), () => { UI.closeModal(); G.giveUp(); });
+    $('pmQuit').onclick = () => ask(T('pause.quitQ'), () => G.restart('title'));
+  };
 
   /* ---------- 模态框 ---------- */
   UI.modal = function (html, onClose) {
@@ -166,6 +192,7 @@ window.MMG = window.MMG || {};
       if (p.topics.alibi) lines.push(`<p><span class="k">${T('nb.alibiK')}</span>${esc(p.alibi)}</p>`);
       if (p.confessed && p.secret) lines.push(`<p><span class="k">${T('nb.secret')}</span>${esc(p.secret.s)}</p>`);
       if (p.shaken) lines.push(`<p style="color:#b0281d">${T('nb.note')}：……</p>`);
+      (p.notes || []).slice(-4).forEach(n => lines.push(`<p class="rumor"><span class="k">${T('nb.rumor')}</span>${esc(n)}</p>`));
       const rm = G.world.kit.roomById[p.roomId]; if (rm && p.kind !== 'watson') lines.push(`<p><span class="k">${T('nb.roomK')}</span>${esc(rm.name)}</p>`);
     } else lines.push(`<p style="color:#8b7a62">${T('nb.notMet')}</p>`);
     return `<div class="person ${p.alive ? '' : 'dead'}"><img src="${img}" alt=""><div><h4>${esc(met ? p.name : T('stranger'))}<small>${esc(met ? p.role : '')}</small></h4>${lines.join('')}</div></div>`;

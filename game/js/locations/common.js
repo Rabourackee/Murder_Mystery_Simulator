@@ -321,7 +321,8 @@ window.MMG = window.MMG || {};
       const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
       if (!MMG.pip(mx + nx * .25, mz + nz * .25, room.poly)) { nx = -nx; nz = -nz; }
       const doors = [], wins = [];
-      w.openings.forEach(o => { const iv = [o.at - o.w / 2 - .25, o.at + o.w / 2 + .25]; (/win|glass/.test(o.kind) && o.kind !== 'glassdoor' ? wins : doors).push(iv); });
+      // 门两侧留出贴脸 / 壁柱的宽度，家具才不会嵌进门框
+      w.openings.forEach(o => { const isWin = /win|glass/.test(o.kind) && o.kind !== 'glassdoor', m = isWin ? .3 : .45; const iv = [o.at - o.w / 2 - m, o.at + o.w / 2 + m]; (/win|glass/.test(o.kind) && o.kind !== 'glassdoor' ? wins : doors).push(iv); });
       out.push({ w, ax: w.ax, az: w.az, dx, dz, nx, nz, L, t: w.B ? .08 : .13, floor: sub([[.05, L - .05]], doors), tall: sub([[.05, L - .05]], doors.concat(wins)), decor: sub([[.1, L - .1]], doors.concat(wins)) });
     });
     return (room._slots = out);
@@ -353,15 +354,30 @@ window.MMG = window.MMG || {};
       s[kind].forEach(([a, b]) => { if (b - a >= width) cands.push({ s, a, b }); });
     });
     if (!cands.length) return null;
-    let c;
-    if (o.prefer === 'long') c = cands.sort((u, v) => (v.b - v.a) - (u.b - u.a))[0];
-    else if (o.face) { // 偏好朝向某点的墙
-      c = cands.sort((u, v) => score(v) - score(u))[0];
-      function score(k) { return k.s.nx * o.face[0] + k.s.nz * o.face[1]; }
-    } else c = cands[Math.floor((o.rng ? o.rng() : Math.random()) * cands.length)];
+    const depth0 = o.depth || .5;
+    // 不挡路：家具的占地不能压在房间的出入口（门、拱口、楼梯的上下口）前方 1m 以内
+    const links = (room.links || []).filter(l => l.x != null);
+    const blocked = (s, at) => {
+      const off = s.t + depth0 / 2 + (o.gap || 0), cx = s.ax + s.dx * at + s.nx * off, cz = s.az + s.dz * at + s.nz * off;
+      return links.some(l => {
+        const rx = l.x - cx, rz = l.z - cz, u = Math.abs(rx * s.dx + rz * s.dz) - width / 2, v = Math.abs(rx * s.nx + rz * s.nz) - depth0 / 2;
+        return Math.hypot(Math.max(0, u), Math.max(0, v)) < 1.0;
+      });
+    };
+    const R = () => (o.rng ? o.rng() : Math.random());
+    let order;
+    if (o.prefer === 'long') order = cands.slice().sort((u, v) => (v.b - v.a) - (u.b - u.a));
+    else if (o.face) order = cands.slice().sort((u, v) => (v.s.nx * o.face[0] + v.s.nz * o.face[1]) - (u.s.nx * o.face[0] + u.s.nz * o.face[1]));
+    else { order = cands.slice(); const k0 = Math.floor(R() * order.length); order = order.slice(k0).concat(order.slice(0, k0)); }
+    let c = null, at;
+    for (const cand of order) {
+      const span = cand.b - cand.a - width;
+      const tries = o.center ? [(cand.a + cand.b) / 2] : [cand.a + width / 2 + R() * span, cand.a + width / 2, cand.b - width / 2, (cand.a + cand.b) / 2];
+      const ok = tries.find(t => !blocked(cand.s, t));
+      if (ok != null) { c = cand; at = ok; break; }
+    }
+    if (!c) return null;
     const s = c.s;
-    let at;
-    if (o.center) at = (c.a + c.b) / 2; else { const span = c.b - c.a - width; at = c.a + width / 2 + (o.rng ? o.rng() : Math.random()) * span; }
     const lo = at - width / 2, hi = at + width / 2;
     take(s.floor, lo, hi);
     if (kind === 'tall' || o.blockDecor) { take(s.tall, lo, hi); take(s.decor, lo, hi); }
@@ -464,7 +480,7 @@ window.MMG = window.MMG || {};
         const marks = [0, wf.L];
         wf.ops.forEach(o => marks.push(o.a0 - .105, o.a1 + .105));
         marks.sort((a, b) => a - b);
-        const posts = [.0525, wf.L - .0525];
+        const posts = [.0465, wf.L - .0465]; // 角柱压进相邻墙 6mm，侧面不与墙面共面
         for (let i = 0; i < marks.length - 1; i += 2) { const a = marks[i], b = marks[i + 1]; if (b - a > 2.3) { const n = Math.round((b - a) / 1.82); for (let k = 1; k < n; k++) posts.push(a + (b - a) * k / n); } }
         posts.forEach(x => wb(wf.f, .105, H, .032, trimMat, x, 0, wf.th - .012 + .016));
         // 无 JP 装饰的洞口（西式门窗）两侧补柱
@@ -486,7 +502,7 @@ window.MMG = window.MMG || {};
       for (let j = 1; j < nz; j++) { const z = z0 + j * Dp / nz; wb(f, W, .12, .14, 'plasterWhite', x0 + W / 2, top - .12, z, L); }
     } else if (room.ceil === 'ceilWood' && st !== 'jp') { // 山庄：粗木明梁
       const along = W >= Dp, span = along ? W : Dp, n = Math.max(1, Math.round(span / 1.8));
-      for (let i = 1; i < n; i++) { const t = i / n; if (along) wb(f, .18, .22, Dp, 'darkTimber', x0 + t * W, top - .22, z0 + Dp / 2, L); else wb(f, W, .22, .18, 'darkTimber', x0 + W / 2, top - .22, z0 + t * Dp, L); }
+      for (let i = 1; i < n; i++) { const t = i / n; if (along) wb(f, .18, .22, Dp + .03, 'darkTimber', x0 + t * W, top - .22, z0 + Dp / 2, L); else wb(f, W + .03, .22, .18, 'darkTimber', x0 + W / 2, top - .22, z0 + t * Dp, L); } // 梁头插进墙里 1.5cm，端面不与墙面共面
     } else if (room.ceil === 'ceilWood' && st === 'jp') { // 竿缘天井
       const along = W >= Dp, span = along ? W : Dp, n = Math.max(2, Math.round(span / .45));
       for (let i = 1; i < n; i++) { const t = i / n; if (along) wb(f, .03, .035, Dp, 'sugi', x0 + t * W, top - .035, z0 + Dp / 2, L); else wb(f, W, .035, .03, 'sugi', x0 + W / 2, top - .035, z0 + t * Dp, L); }
@@ -548,7 +564,7 @@ window.MMG = window.MMG || {};
         if (tied) { const ty = yb + vt * H, tx = s * (w / 2 + .13 + W0 / 2 - W0 * .16); wb(f, W0 * .36, .03, .07, 'tassel', tx, ty - .015, z0 + .08); f.cone(.022, .09, 'tassel', tx + s * W0 * .12, ty - .11, z0 + .1, { seg: 5 }); }
       });
       // 蕾丝纱帘
-      pl(f, w + .08, top - o.y0 - .05, 'lace', 0, o.y0 + .0, z0 + .03);
+      pl(f, w + .08, top - o.y0 - .05, 'lace', 0, o.y0 + .0, z0 + .045); // 纱帘离窗框 1.5cm
       if (pelmet) {
         wb(f, w + .8, .3, .025, cm, 0, top - .3, z0 + .17); [-1, 1].forEach(s => wb(f, .025, .3, .16, cm, s * (w / 2 + .39), top - .3, z0 + .08));
         wb(f, w + .82, .03, .03, 'tassel', 0, top - .31, z0 + .18); wb(f, w + .82, .05, .006, 'tassel', 0, top - .36, z0 + .185);
@@ -679,6 +695,24 @@ window.MMG = window.MMG || {};
     }
   }
   F.light = lightRoom;
+  /* 地板细化：把建筑师给的笼统材质（tile / parquet）按房间用途换成更讲究的铺法
+     厨房：黑白方砖（战后为人造石研磨）；浴室：六角马赛克；温室 / 玄关前厅：维多利亚几何砖；
+     洋馆大厅：大理石棋盘；客厅 / 沙龙 / 餐厅：人字拼 */
+  MMG.refineFloor = r => {
+    const f = r.floor, k = r.kind || '';
+    const era = (MMG.game && MMG.game.C && MMG.game.C.era && MMG.game.C.era.id) || 'taisho';
+    if (f === 'tile') {
+      if (k === 'kitchen') return era === 'postwar' ? 'terrazzo' : 'tileChecker';
+      if (/bath|wash|lavatory|toilet/i.test(k)) return 'tileHex';
+      if (k === 'conservatory' || k === 'porch' || k === 'vestibule') return 'tileEncaustic';
+      if (k === 'pantry') return 'terrazzo';
+    }
+    if (f === 'parquet') {
+      if (k === 'hall' || k === 'yakataHall') return 'marbleChecker';
+      if (k === 'salon' || k === 'lounge' || k === 'dining') return 'herringbone';
+    }
+    return f;
+  };
   /* 顶花盘：石膏的同心线脚与叶饰 */
   function ceilingRose(f, h, r) {
     turned(f, [[0, 0], [1, 0], [.8, .3], [.7, .55], [.45, .65], [.3, .9], [0, 1]], r, .07, 'plasterWhite', 0, h - .07, 0, { seg: 14, layer: 'ceil' });

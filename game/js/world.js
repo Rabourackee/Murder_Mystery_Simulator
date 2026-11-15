@@ -67,7 +67,7 @@ window.MMG = window.MMG || {};
       this.C = C;
       const scene = this.scene = new THREE.Scene();
       MMG.setTexRng(MMG.rng(C.seed + '|tex'));
-      this.kit = new MMG.Kit(scene);
+      this.kit = new MMG.Kit(scene); this.kit.seed = C.seed;
       C.loc.build(this.kit, C.plan);
       this.placeClues();
       this.placeItems();
@@ -173,7 +173,7 @@ window.MMG = window.MMG || {};
       const az = isDay ? sunA : (hour + 6) / 12 * PI;
       this.sunOff = new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
       this.stars.material.opacity = P.stars; this.moon.visible = !isDay && storm < .6;
-      this.renderer.toneMappingExposure = P.exp;
+      this.baseExp = P.exp;
       this.daylight = isDay ? day * (1 - storm * .5) : 0;
       // 白天室内灯调暗，屋外的灯熄灭
       if (!this.lampLock) { this.lampScale = .55 + (1 - this.daylight) * .45; this.outdoorLamp = this.daylight > .35 ? .05 : 1; }
@@ -197,7 +197,7 @@ window.MMG = window.MMG || {};
       this.sun.color.set(P.sun); this.sun.intensity = P.sunI; this.sunOff = new THREE.Vector3(...P.sunPos);
       this.stars.material.opacity = P.stars; this.moon.visible = mode === 'night';
       this.moon.position.set(120, 160, -300);
-      this.renderer.toneMappingExposure = P.exp;
+      this.baseExp = P.exp;
     }
 
     /* ================= 灯光 ================= */
@@ -215,26 +215,65 @@ window.MMG = window.MMG || {};
       this.lampTimer = 0;
     }
     updateLights(dt, focus) {
+      // 灯光池（10 盏）：按“所在房间 → 相邻房间 → 距离”挑灯。
+      // 走进一个房间时它的灯早已在相邻房间阶段预先点亮，不会走近了才亮起来。
+      // 每盏灯固定占一个槽位，离开候选名单的才淡出让位。
+      const kit = this.kit, pool = this.pool;
+      if (!this._lampRooms) { this._lampRooms = true; kit.lamps.forEach(l => { const r = kit.roomAt(l.x, l.z, l.y - .3); l.room = r && !r.outdoor ? r : null; }); }
       this.lampTimer -= dt;
-      if (this.lampTimer <= 0) {
-        this.lampTimer = .2;
-        const fx = focus.x, fz = focus.z;
-        const fy = focus.y || 0;
-        const scored = this.kit.lamps.map(l => ({ l, d: (l.x - fx) ** 2 + (l.z - fz) ** 2 + Math.max(0, Math.abs(l.y - fy - 1.4) - 1.8) ** 2 * 8 - (l.prio || 0) * 20 }));
+      const fx = focus.x, fz = focus.z, fy = focus.y || 0;
+      const room = kit.roomAt(fx, fz, fy + .3);
+      const roomChanged = room !== this._lampRoom;
+      if (this.lampTimer <= 0 || roomChanged) {
+        this.lampTimer = .25; this._lampRoom = room;
+        const inRoom = room && !room.outdoor ? room : null, adj = new Set();
+        if (inRoom) (inRoom.links || []).forEach(l => { const o = l.a === inRoom.id ? l.b : l.a; if (o && o !== '@ext' && kit.roomById[o]) adj.add(kit.roomById[o]); });
+        const held = new Set(pool.map(L => L.userData.lamp).filter(Boolean));
+        const scored = kit.lamps.map(l => {
+          let d = (l.x - fx) ** 2 + (l.z - fz) ** 2 + Math.max(0, Math.abs(l.y - fy - 1.4) - 1.8) ** 2 * 8 - (l.prio || 0) * 20 - (held.has(l) ? 6 : 0);
+          if (inRoom && l.room === inRoom) d -= 1e5;          // 本房间的灯全部点亮
+          else if (inRoom && adj.has(l.room)) d -= 1e4;       // 相邻房间（门开着看得见，也为走进去预备）
+          else if (inRoom && !l.room) d += 400;               // 屋里时，屋外的灯靠后
+          return { l, d };
+        });
         scored.sort((a, b) => a.d - b.d);
-        this.activeLamps = scored.slice(0, LIGHT_POOL).map(s => s.l);
+        const top = scored.slice(0, LIGHT_POOL).map(s => s.l);
+        this.wantLamps = new Set(top);
+        this.lampQueue = top.filter(l => !held.has(l));
       }
-      const act = this.activeLamps || [];
+      const want = this.wantLamps || new Set(), queue = this.lampQueue || [];
+      const ls = this.lampScale != null ? this.lampScale : 1;
+      // 镜头切换（过场、传送）后的第一刻：直接换灯，不做淡入淡出
+      const snap = this._lampSnap > 0; if (snap) this._lampSnap--;
+      const target = a => want.has(a) ? a.intensity * ls * (a.outdoor ? this.outdoorLamp || 1 : 1) : 0;
+      // 本房间的灯若在排队，抢占一个最不重要的槽位（正在淡出的、或离得最远的非本房间灯）
+      for (const a of queue.slice()) {
+        if (!(this._lampRoom && a.room === this._lampRoom) && !snap) continue;
+        if (pool.some(L => !L.userData.lamp || (!want.has(L.userData.lamp) && L.userData.cur < .06))) break;
+        let vic = null, vs = 1e9;
+        pool.forEach(L => { const u = L.userData; if (u.lamp && !want.has(u.lamp) && u.cur < vs) { vs = u.cur; vic = L; } });
+        if (!vic) break;
+        vic.userData.cur = 0; // 让位（这盏灯已不在候选名单里，通常在别的房间）
+      }
       for (let i = 0; i < LIGHT_POOL; i++) {
-        const L = this.pool[i], a = act[i];
+        const L = pool[i], u = L.userData;
+        if ((!u.lamp || (!want.has(u.lamp) && u.cur < .06)) && queue.length) {
+          const a = queue.shift(); u.lamp = a; L.position.set(a.x, a.y, a.z); L.color.set(a.color); L.distance = a.range;
+          // 本房间里的灯直接以全亮度接入（人在房里，灯本来就开着），其它的淡入
+          u.cur = snap || (this._lampRoom && a.room === this._lampRoom) ? target(a) : 0;
+        }
+        const a = u.lamp;
         if (!a) { L.intensity = 0; continue; }
-        if (L.userData.lamp !== a) { L.userData.lamp = a; L.position.set(a.x, a.y, a.z); L.color.set(a.color); L.distance = a.range; L.userData.cur = 0; }
-        let I = a.intensity * (this.lampScale != null ? this.lampScale : 1) * (a.outdoor ? this.outdoorLamp || 1 : 1);
-        if (a.flicker) I *= .82 + Math.sin(this.t * 13 + a.x) * .08 + Math.sin(this.t * 31 + a.z) * .06 + Math.random() * .05;
-        L.userData.cur += (I - L.userData.cur) * Math.min(1, dt * 5);
-        L.intensity = L.userData.cur;
+        const I = target(a);
+        // 人所在房间里的灯始终是全亮（灯本来就开着）；其它房间的灯淡入淡出
+        if (snap || (I > u.cur && this._lampRoom && a.room === this._lampRoom)) u.cur = I; else u.cur += (I - u.cur) * Math.min(1, dt * (I > u.cur ? 4.5 : 7));
+        let out = u.cur;
+        // 烛火 / 炉火的摇曳用平滑噪声，不用每帧随机数
+        if (a.flicker) out *= .86 + Math.sin(this.t * 7.3 + a.x) * .05 + Math.sin(this.t * 13.1 + a.z * 1.7) * .04 + Math.sin(this.t * 2.1 + a.x * .3) * .03;
+        L.intensity = out;
       }
     }
+    snapLights() { this._lampSnap = 2; this.lampTimer = 0; }
 
     /* ================= 天气 ================= */
     setupWeather() {
@@ -481,18 +520,75 @@ window.MMG = window.MMG || {};
         Object.values(this.chars).forEach(ch => { if (ch === pl.ch) return; const hid = ch.root.position.y > lvTop - 1; if (hid) { ch.root.visible = false; ch._lvHid = true; } else if (ch._lvHid) { ch.root.visible = true; ch._lvHid = false; } });
       }
       this.fill.position.copy(this.camera.position);
-      const f = this.cam.cine ? this.cam.cine.focus || this.cam.target : ppos;
+      // 过场里按镜头所看之处挑灯（没有指定焦点时用注视点），平时按玩家位置
+      const f = this.cam.cine ? this.cam.cine.focus || this.cam.cine.look || this.cam.target : ppos;
       this.updateLights(dt, f);
       this.rain.visible = this.weather.rain > 0 && !inside; this.snow.visible = this.weather.snow > 0 && !inside;
       this.updateWeather(dt, f);
-      this.sun.position.copy(f).add(this.sunOff); this.sun.target.position.copy(f);
+      // 阴影相机按阴影贴图的像素网格对齐，避免玩家走动时阴影边缘抖动
+      {
+        const sh = this.sun.shadow.camera, texel = (sh.right - sh.left) / this.sun.shadow.mapSize.x;
+        const d = this.sunOff.clone().normalize(), up = Math.abs(d.y) > .99 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+        const rx = new THREE.Vector3().crossVectors(up, d).normalize(), ry = new THREE.Vector3().crossVectors(d, rx);
+        const a = Math.round(f.dot(rx) / texel) * texel, b = Math.round(f.dot(ry) / texel) * texel, c = f.dot(d);
+        const fs = this._sunF || (this._sunF = new THREE.Vector3());
+        fs.copy(rx).multiplyScalar(a).addScaledVector(ry, b).addScaledVector(d, c);
+        this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
+      }
       this.sky.position.copy(this.camera.position);
       this.stars.position.copy(this.camera.position);
       this.moon.position.copy(this.camera.position).add(new THREE.Vector3(120, 160, -300));
       if (this.ferryBob) this.ferryBob(dt);
       this.labels.update();
       this.minimap.draw();
+      this.renderer.toneMappingExposure = (this.baseExp || 1) * (this.autoExp || 1);
       this.composer.render();
+      this.adaptExposure(dt, inside);
+    }
+    /* 自动曝光（眼睛适应）：每隔一会儿读取画面中央一小块的平均亮度，
+       把曝光缓慢推向目标值。限制范围很窄：暗处看得清，但夜晚依旧是夜晚 */
+    adaptExposure(dt, inside) {
+      if (this.autoExp == null) this.autoExp = 1;
+      const gl = this.renderer.getContext();
+      const A = this._ae || (this._ae = { t: 0, P: 20, pending: null });
+      // 异步测光：像素先拷进 GPU 缓冲区（PBO），等 GPU 做完再取回——
+      // 以前直接 readPixels 会让 CPU 等整帧画完，每 0.35 秒卡一下（走路时一停一跳）
+      if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+        const P = A.P, N = P * P * 4;
+        if (A.pending) {
+          const st = gl.clientWaitSync(A.pending.sync, 0, 0);
+          if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) {
+            const buf = A.buf || (A.buf = new Uint8Array(N * 9));
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, A.pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, buf); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+            gl.deleteSync(A.pending.sync);
+            let sum = 0, wsum = 0;
+            for (let k = 0; k < 9; k++) { let sm = 0; for (let i = k * N; i < (k + 1) * N; i += 4) sm += .2126 * buf[i] + .7152 * buf[i + 1] + .0722 * buf[i + 2]; const wt = k === 4 ? 2 : 1; sum += sm / (P * P) * wt; wsum += wt; }
+            this._aeLum = sum / wsum; this._aeExp = A.pending.exp; A.pending = null;
+          } else if (st === gl.WAIT_FAILED) { gl.deleteSync(A.pending.sync); A.pending = null; }
+        }
+        A.t -= dt;
+        if (!A.pending && A.t <= 0) {
+          A.t = .3;
+          try {
+            if (!A.pbo) { A.pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, A.pbo); gl.bufferData(gl.PIXEL_PACK_BUFFER, N * 9, gl.STREAM_READ); }
+            else gl.bindBuffer(gl.PIXEL_PACK_BUFFER, A.pbo);
+            const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+            for (let k = 0; k < 9; k++) { const gx = k % 3, gy = (k / 3) | 0; gl.readPixels(Math.round(W * (.2 + gx * .3) - P / 2), Math.round(H * (.25 + gy * .25) - P / 2), P, P, gl.RGBA, gl.UNSIGNED_BYTE, k * N); }
+            gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+            A.pending = { sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0), exp: this.autoExp };
+            gl.flush();
+          } catch (e) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); A.pending = null; }
+        }
+      }
+      const L = this._aeLum;
+      if (L == null || this.cam.cine && this.cam.cine.fixedExp) return;
+      const ins = inside || (this.cam.cine && this.cam.cine.focus);
+      // 目标亮度（0–255，sRGB）：室内 64，屋外白天不提亮，屋外夜里只稍微提一点
+      const target = ins ? 64 : (this.daylight > .3 ? 70 : 42);
+      const lo = .82, hi = ins ? 1.75 : (this.daylight > .3 ? 1.05 : 1.3);
+      // 测光时的曝光 × 修正量（测光结果晚一两帧到达，用当时的曝光计算才不会过冲）
+      const want = Math.max(lo, Math.min(hi, (this._aeExp || this.autoExp) * Math.pow(target / Math.max(4, L), .9)));
+      this.autoExp += (want - this.autoExp) * Math.min(1, dt * .9);
     }
     updateCamera(dt) {
       const c = this.cam, cam = this.camera;
@@ -501,6 +597,12 @@ window.MMG = window.MMG || {};
         k.t = Math.min(1, (k.t || 0) + dt / (k.dur || 6));
         const e = k.t < .5 ? 2 * k.t * k.t : 1 - Math.pow(-2 * k.t + 2, 2) / 2;
         cam.position.lerpVectors(k.from, k.to, e);
+        // 室内过场：镜头始终留在所看房间之内（不穿墙、不出天花板、不钻进家具）
+        if (k.room) {
+          clampToRoom(k.room, cam.position, .32);
+          const q = { x: cam.position.x, z: cam.position.z }; this.kit.collide(q, .22, cam.position.y - 1.2);
+          if (MMG.pip(q.x, q.z, k.room.poly)) { cam.position.x = q.x; cam.position.z = q.z; }
+        }
         const look = k.lookFrom ? new THREE.Vector3().lerpVectors(k.lookFrom, k.look, e) : k.look;
         cam.lookAt(look);
         return;
@@ -535,8 +637,48 @@ window.MMG = window.MMG || {};
       cam.position.copy(c.target).addScaledVector(dir, d);
       cam.lookAt(c.target);
     }
-    cineCam(opts) { // {from, to, look, dur, focus}
-      this.cam.cine = Object.assign({ t: 0 }, opts);
+    cineCam(opts) { // {from, to, look, dur, focus, free}
+      const k = this.cam.cine = Object.assign({ t: 0 }, opts);
+      if ((opts.dur || 6) > 1.5) this.snapLights();
+      // 看向室内的镜头被限制在那个房间里；镜头已在房间内时，不需要剖面
+      if (!k.free && k.look) {
+        const r = this.kit.roomAt(k.look.x, k.look.z, k.look.y - .3);
+        if (r && !r.outdoor) {
+          k.room = r; k.noCut = true; k.noRoof = true;
+          // 起点 / 终点若在房外、被墙挡住或贴着家具（栏杆、柜子），就绕着被拍的人另找一个开阔的机位
+          // 对话镜头（很短）从当前视点出发，不另找机位
+          if ((k.dur || 6) > 1.5) {
+            if (k.from) k.from = this.fitCam(r, k.look, k.from.clone());
+            if (k.to) k.to = this.fitCam(r, k.look, k.to.clone());
+          }
+        }
+      }
+    }
+    /* 室内机位：在房间里、离墙与家具至少 0.45m、与被拍对象之间没有墙 */
+    fitCam(room, look, p) {
+      const kit = this.kit, y0 = room.y + .2, y1 = room.y + 2.8;
+      const clear = (x, z) => {
+        let d = 1.6;
+        const P = room.poly;
+        for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, z, P[j][0], P[j][1], P[i][0], P[i][1]));
+        for (const s of kit.nearby(x, z)) {
+          if (s.y0 != null && (s.y1 < y0 || s.y0 > y1)) continue;
+          d = Math.min(d, (s.ax !== undefined ? segD(x, z, s.ax, s.az, s.bx, s.bz) : Math.hypot(x - s.x, z - s.z)) - s.r);
+        }
+        return d;
+      };
+      const free = (x, z) => kit.rayBlock(look.x, look.z, x, z, room.y) >= .97;
+      if (MMG.pip(p.x, p.z, room.poly) && clear(p.x, p.z) >= .45 && free(p.x, p.z)) return p;
+      const d0 = Math.max(2, Math.min(4.5, Math.hypot(p.x - look.x, p.z - look.z))), a0 = Math.atan2(p.x - look.x, p.z - look.z);
+      let best = null, bs = -1e9;
+      for (let i = 0; i < 24; i++) for (const sc of [1, .8, .62, .45]) {
+        const a = a0 + i / 24 * PI * 2, d = d0 * sc, x = look.x + Math.sin(a) * d, z = look.z + Math.cos(a) * d;
+        if (!MMG.pip(x, z, room.poly)) continue;
+        const c = clear(x, z); if (c < .4 || !free(x, z)) continue;
+        const sc2 = Math.min(c, 1.4) + Math.cos(a - a0) * .5 + sc * .6;
+        if (sc2 > bs) { bs = sc2; best = new THREE.Vector3(x, p.y, z); }
+      }
+      return best || p;
     }
     endCine(lookAt) {
       this.cam.cine = null;
@@ -594,8 +736,109 @@ window.MMG = window.MMG || {};
     return new THREE.Vector3(room.c[0], room.y, room.c[1]);
   }
   MMG.freeSpot = freeSpot;
+  /* 把一个点收进房间多边形内（离墙至少 m），并限制在地板与天花板之间 */
+  function clampToRoom(room, p, m) {
+    const top = room.y + Math.max(1.2, room.h) - .28;
+    if (p.y > top) p.y = top; if (p.y < room.y + .5) p.y = room.y + .5;
+    const P = room.poly;
+    for (let it = 0; it < 3; it++) {
+      let best = 1e9, qx = 0, qz = 0, ex = 0, ez = 0;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+        const ax = P[j][0], az = P[j][1], dx = P[i][0] - ax, dz = P[i][1] - az, L2 = dx * dx + dz * dz || 1e-6;
+        let t = ((p.x - ax) * dx + (p.z - az) * dz) / L2; t = Math.max(0, Math.min(1, t));
+        const cx = ax + dx * t, cz = az + dz * t, d = Math.hypot(p.x - cx, p.z - cz);
+        if (d < best) { best = d; qx = cx; qz = cz; const L = Math.sqrt(L2); ex = -dz / L; ez = dx / L; }
+      }
+      const inside = MMG.pip(p.x, p.z, P);
+      if (inside && best >= m) return p;
+      if (!MMG.pip(qx + ex * .05, qz + ez * .05, P)) { ex = -ex; ez = -ez; }
+      p.x = qx + ex * m; p.z = qz + ez * m;
+    }
+    return p;
+  }
+  MMG.clampToRoom = clampToRoom;
   function segDist(x, z, s) { const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz || 1e-6; let t = ((x - s.ax) * dx + (z - s.az) * dz) / L2; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - s.ax - dx * t, z - s.az - dz * t); }
   function inside() { return true; }
+  function segD(x, z, ax, az, bx, bz) { const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1e-6; let t = ((x - ax) * dx + (z - az) * dz) / L2; t = Math.max(0, Math.min(1, t)); return Math.hypot(x - ax - dx * t, z - az - dz * t); }
+
+  /* ================= 房间内寻路：0.25m 网格上的 A*，绕开家具与栏杆 ================= */
+  const NAV_CELL = .25, NAV_R = .27;
+  function navGrid(kit, room) {
+    if (room._nav) return room._nav;
+    const [x0, z0, x1, z1] = room.bb, nx = Math.max(1, Math.ceil((x1 - x0) / NAV_CELL)), nz = Math.max(1, Math.ceil((z1 - z0) / NAV_CELL));
+    const ry = room.y || 0, onLv = s => s.y0 == null || !(ry + 1.6 < s.y0 || ry + .3 > s.y1);
+    const segs = kit.segs.filter(s => onLv(s) && Math.max(s.ax, s.bx) > x0 - 1 && Math.min(s.ax, s.bx) < x1 + 1 && Math.max(s.az, s.bz) > z0 - 1 && Math.min(s.az, s.bz) < z1 + 1);
+    const circ = kit.circles.filter(c => onLv(c) && c.x > x0 - 1 && c.x < x1 + 1 && c.z > z0 - 1 && c.z < z1 + 1);
+    const block = new Uint8Array(nx * nz);
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + .5) * NAV_CELL, z = z0 + (j + .5) * NAV_CELL;
+      let b = !MMG.pip(x, z, room.poly);
+      if (!b) for (const s of segs) if (segDist(x, z, s) < s.r + NAV_R) { b = true; break; }
+      if (!b) for (const c of circ) if (Math.hypot(x - c.x, z - c.z) < c.r + NAV_R) { b = true; break; }
+      block[j * nx + i] = b ? 1 : 0;
+    }
+    return (room._nav = { x0, z0, nx, nz, block });
+  }
+  /* a → b（同一房间内）绕开障碍的折线；返回不含起点的世界坐标点列，失败返回 null */
+  function navPath(kit, room, a, b) {
+    if (!room || room.outdoor) return null;
+    const G = navGrid(kit, room); if (G.nx * G.nz > 60000) return null;
+    const NX = G.nx, free = (i, j) => i >= 0 && j >= 0 && i < NX && j < G.nz && !G.block[j * NX + i];
+    const cellOf = (x, z) => [Math.floor((x - G.x0) / NAV_CELL), Math.floor((z - G.z0) / NAV_CELL)];
+    const snap = ([i, j]) => {
+      if (free(i, j)) return [i, j];
+      for (let r = 1; r < 10; r++) { let best = null, bd = 1e9; for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) { if (Math.max(Math.abs(di), Math.abs(dj)) !== r || !free(i + di, j + dj)) continue; const d = di * di + dj * dj; if (d < bd) { bd = d; best = [i + di, j + dj]; } } if (best) return best; }
+      return null;
+    };
+    const ca = cellOf(a[0], a[1]), cb = cellOf(b[0], b[1]);
+    const s = snap(ca), g = snap(cb); if (!s || !g) return null;
+    const wp = (i, j) => [G.x0 + (i + .5) * NAV_CELL, G.z0 + (j + .5) * NAV_CELL];
+    const goalPt = free(cb[0], cb[1]) ? b : wp(g[0], g[1]);
+    const los = (p, q) => { const L = Math.hypot(q[0] - p[0], q[1] - p[1]), n = Math.ceil(L / .1); for (let k = 1; k < n; k++) { const t = k / n, c = cellOf(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t); if (!free(c[0], c[1])) return false; } return true; };
+    const startPt = free(ca[0], ca[1]) ? a : wp(s[0], s[1]);
+    if (los(startPt, goalPt)) return startPt === a ? [goalPt] : [startPt, goalPt];
+    // A*（八方向）
+    const N = NX * G.nz, gs = new Float32Array(N).fill(1e9), par = new Int32Array(N).fill(-1), done = new Uint8Array(N);
+    const heap = [], push = (f, i) => { heap.push([f, i]); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, r = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
+    const si = s[1] * NX + s[0], gi = g[1] * NX + g[0];
+    const h = i => { const dx = Math.abs(i % NX - g[0]), dz = Math.abs(((i / NX) | 0) - g[1]); return Math.max(dx, dz) + .414 * Math.min(dx, dz); };
+    gs[si] = 0; push(h(si), si);
+    let found = false, it = 0;
+    while (heap.length && it++ < 20000) {
+      const [, i] = pop(); if (done[i]) continue; done[i] = 1;
+      if (i === gi) { found = true; break; }
+      const ci = i % NX, cj = (i / NX) | 0;
+      for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+        if (!di && !dj) continue; const ni = ci + di, nj = cj + dj; if (!free(ni, nj)) continue;
+        if (di && dj && (!free(ci + di, cj) || !free(ci, cj + dj))) continue; // 不斜穿墙角
+        const k = nj * NX + ni, c = gs[i] + (di && dj ? 1.414 : 1);
+        if (c < gs[k]) { gs[k] = c; par[k] = i; push(c + h(k), k); }
+      }
+    }
+    if (!found) return null;
+    const cells = []; for (let i = gi; i !== -1; i = par[i]) cells.unshift(wp(i % NX, (i / NX) | 0));
+    cells[0] = startPt; cells[cells.length - 1] = goalPt;
+    // 拉直：能直接看到的点之间不走锯齿
+    const out = []; let cur = cells[0], k = 0;
+    while (k < cells.length - 1) { let j = cells.length - 1; while (j > k + 1 && !los(cur, cells[j])) j--; out.push(cells[j]); cur = cells[j]; k = j; }
+    return startPt === a ? out : [startPt].concat(out);
+  }
+  MMG.navPath = navPath;
+  /* 若 (x,z) 落在家具 / 墙里，返回房间内最近的空位；否则原样返回 */
+  function navSnap(kit, room, x, z) {
+    if (!room || room.outdoor) return [x, z];
+    const G = navGrid(kit, room), NX = G.nx, free = (i, j) => i >= 0 && j >= 0 && i < NX && j < G.nz && !G.block[j * NX + i];
+    const i0 = Math.floor((x - G.x0) / NAV_CELL), j0 = Math.floor((z - G.z0) / NAV_CELL);
+    if (free(i0, j0)) return [x, z];
+    for (let r = 1; r < 14; r++) {
+      let best = null, bd = 1e9;
+      for (let di = -r; di <= r; di++) for (let dj = -r; dj <= r; dj++) { if (Math.max(Math.abs(di), Math.abs(dj)) !== r || !free(i0 + di, j0 + dj)) continue; const d = di * di + dj * dj; if (d < bd) { bd = d; best = [G.x0 + (i0 + di + .5) * NAV_CELL, G.z0 + (j0 + dj + .5) * NAV_CELL]; } }
+      if (best) return best;
+    }
+    return [x, z];
+  }
+  MMG.navSnap = navSnap;
 
   /* ================= 角色控制 ================= */
   class NPC {
@@ -607,10 +850,18 @@ window.MMG = window.MMG || {};
     place(x, z, face, yHint) {
       const y = this.w.kit.heightAt(x, z, yHint != null ? yHint + .3 : null);
       this.ch.root.position.set(x, y, z);
+      if (this.isPlayer && this.w.snapLights) this.w.snapLights();
       if (face != null) { this.face = face; this.ch.root.rotation.y = face; }
       this.path = []; this.dest = null;
     }
     get pos() { return this.ch.root.position; }
+    /* 站位落在家具里时挪到最近的空位（坐下、倒地的人不用） */
+    unstick() {
+      const r = this.room(); if (!r || r.outdoor) return this;
+      const [x, z] = navSnap(this.w.kit, r, this.pos.x, this.pos.z);
+      if (x !== this.pos.x || z !== this.pos.z) { this.pos.x = x; this.pos.z = z; }
+      return this;
+    }
     room() { return this.w.kit.roomAt(this.pos.x, this.pos.z, this.pos.y + .3); }
     goTo(roomId, spot, then) {
       const kit = this.w.kit, to = kit.roomById[roomId];
@@ -619,10 +870,22 @@ window.MMG = window.MMG || {};
       if (path === null) path = [];
       const end = spot || (to ? MMG.freeSpot(kit, to, Math.random, []) : null);
       if (end) path.push(Array.isArray(end) ? end : [end.x, end.z]);
-      this.path = path; this.onArrive = then || null;
+      this.path = this.refine(path); this.onArrive = then || null;
       this.sitting = null;
     }
-    walkTo(x, z, then) { this.path = [[x, z]]; this.onArrive = then || null; }
+    walkTo(x, z, then) { this.path = this.refine([[x, z]]); this.onArrive = then || null; }
+    /* 门与门之间的直线换成房间内绕开家具的折线（跨门的那一段仍是直线） */
+    refine(raw) {
+      const kit = this.w.kit, out = []; let cur = [this.pos.x, this.pos.z], y = this.pos.y;
+      for (const pt of raw) {
+        const r1 = kit.roomAt(cur[0], cur[1], y + .3), r2 = kit.roomAt(pt[0], pt[1], y + .3);
+        const loc = r1 && r1 === r2 && !r1.outdoor ? navPath(kit, r1, cur, pt) : null;
+        if (loc && loc.length) loc.forEach(q => out.push(q)); else out.push(pt);
+        if (r2 && !r2.outdoor) y = r2.ramp ? MMG.rampY(r2, pt[0], pt[1]) : r2.y;
+        cur = pt;
+      }
+      return out;
+    }
     drive(dt, keys, yaw) {
       let fx = 0, fz = 0;
       if (keys.KeyW || keys.ArrowUp) fz -= 1; if (keys.KeyS || keys.ArrowDown) fz += 1;
@@ -655,8 +918,8 @@ window.MMG = window.MMG || {};
         const myRoom = this.room(), tRoom = this.follow.room();
         if (d > 2.6 && (!this.path.length || this.repath <= 0)) {
           this.repath = .8;
-          if (myRoom && tRoom && myRoom !== tRoom) { const pth = MMG.findPath(this.w.kit, myRoom, tRoom); this.path = (pth || []).concat([[t.x - Math.sin(this.follow.face) * 1.2, t.z - Math.cos(this.follow.face) * 1.2]]); }
-          else this.path = [[t.x - Math.sin(this.follow.face) * 1.3 + 0.6, t.z - Math.cos(this.follow.face) * 1.3]];
+          if (myRoom && tRoom && myRoom !== tRoom) { const pth = MMG.findPath(this.w.kit, myRoom, tRoom); this.path = this.refine((pth || []).concat([[t.x - Math.sin(this.follow.face) * 1.2, t.z - Math.cos(this.follow.face) * 1.2]])); }
+          else this.path = this.refine([[t.x - Math.sin(this.follow.face) * 1.3 + 0.6, t.z - Math.cos(this.follow.face) * 1.3]]);
         }
         this.repath -= dt;
         if (d < 1.6) this.path = [];
@@ -742,7 +1005,9 @@ window.MMG = window.MMG || {};
         if (v.z > 1) { el.style.opacity = 0; return; }
         el.style.left = (v.x * .5 + .5) * innerWidth + 'px'; el.style.top = (-v.y * .5 + .5) * innerHeight + 'px';
         el.style.opacity = d < 7 ? 1 : (11 - d) / 4;
-        const html = `<b>${p.alive ? '' : '† '}${p.met || !p.alive || p.kind === 'watson' ? p.name : MMG.T('stranger')}</b><small>${p.met || p.kind === 'watson' ? p.role : ''}</small>`;
+        // 自言自语 / 低语（dialogue.js 的屋内闲谈）
+        const bk = p.alive && p.bark && w.t >= p.bark.at && w.t < p.bark.until && d < 9 ? `<i class="bark">${MMG.UI.esc(p.bark.text)}</i>` : '';
+        const html = bk + `<b>${p.alive ? '' : '† '}${p.met || !p.alive || p.kind === 'watson' ? p.name : MMG.T('stranger')}</b><small>${p.met || p.kind === 'watson' ? p.role : ''}</small>`;
         if (el._h !== html) { el.innerHTML = html; el._h = html; }
         el.className = 'label' + (p.alive ? '' : ' dead');
       });

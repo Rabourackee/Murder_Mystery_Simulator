@@ -32,7 +32,25 @@ MMG.STR.zh = {
   viewName: { fp: '第一人称', tp: '俯瞰' }, musicName: { on: '音乐 ♪', off: '音乐 ✕' },
   lockHint: '点击画面以环视 · Esc 释放鼠标',
   viewToast: { fp: '第一人称视角', tp: '俯瞰视角（见取图式）' },
+  ldScene: '正在布置现场……',
+  pause: {
+    btn: '菜单',
+    title: '暂停',
+    resume: '继续调查', resumeSub: '回到现场',
+    save: '保存并返回首页', saveSub: '下次从首页「继续调查」接着查下去', saveSubPre: '调查开始前保存：下次将从抵达洋馆时重新经历此案',
+    giveUp: '放弃此案', giveUpSub: '揭晓真相，记入事件档案（不计成绩）',
+    quit: '不保存，返回首页', quitSub: '本案的进度将会丢失',
+    giveUpQ: '真的要放弃吗？真相将被揭晓，此案记为「未破」。',
+    quitQ: '不保存就离开？本案的调查进度将会丢失。',
+    yes: '确定', no: '取消',
+    saved: '已保存。可在首页「继续调查」。',
+    restoring: '正在重返现场……',
+    resumed: '调查继续。',
+    truthTitle: '真相',
+    abandoned: '未破'
+  },
   home: {
+    continue: '继续调查',
     newCase: '新的案件', newCaseSub: '选择舞台与侦探，度过那一夜', archive: '事件档案', archiveCount: '{n} 件已结案', archiveNone: '还没有结案的记录。去解决你的第一个案件吧。',
     howto: '操作说明', howtoSub: '如何调查，如何推理', settings: '设置', settingsSub: '音乐、视角与灵敏度',
     atelier: '诡计构筑所 ↗', atelierSub: '本作所依据的案件生成器', back: '← 返回',
@@ -55,7 +73,7 @@ MMG.STR.zh = {
     meetGive: '你来了。……那天{t}前后，我在走廊尽头看见了一个人。', meetLate: '{room}里一片寂静。',
     deadTitle: '口封じ', deadText: '{n}倒在{room}里，已经没有了呼吸。就在约定的时刻之前——有人抢先了一步。', deadLate: '{n}没有等到你。人们在{room}发现了{n}的遗体。',
     overheard: '（你没有注意到，有人站在不远处，把你们的对话听得一清二楚。）', dmFound: '死亡留言',
-    frameTitle: '染血的手帕', frameW: '老师……这下{n}可解释不清了。大家都在说，应该先把{n}关起来。', frameLock: '众人不顾{n}的抗议，把{n}关进了{room}。门从外面闩上了。',
+    frameTitle: '染血的手帕', frameW: '{Wcall}……这下{n}可解释不清了。大家都在说，应该先把{n}关起来。', frameLock: '众人不顾{n}的抗议，把{n}关进了{room}。门从外面闩上了。',
     frameFree: '{n}一直被关在{room}里——那么这次的凶手不可能是{n}。门闩被拉开了。', frameCleared: '手帕的来历已经弄清。{n}被放了出来。', confined: '（被关在这里）'
   },
   timeSkip: { night: '今天先到这里吧（等到入夜）', wait: '等一会儿（快进三十分钟）', waitAfternoon: '等到午后（快进）' },
@@ -63,9 +81,12 @@ MMG.STR.zh = {
   next: '点击 / 空格 继续',
   topics: {
     greet: '寒暄', chat: '闲聊', self: '关于你自己', alibi: '{t}前后你在哪里？', victim: '你怎么看 {V}？',
-    others: '其他人有什么可疑的？', noticed: '有没有注意到什么？', observe: '仔细观察', present: '出示证物……', bye: '结束谈话',
+    others: '问问其他人……', noticed: '有没有注意到什么？', observe: '仔细观察', present: '出示证物……', bye: '结束谈话',
     back: '返回', search: '能让我看看你的房间吗？', insight: '使用特技：{n}',
-    w_think: '你怎么看？', w_hint: '接下来该查哪里？', w_theory: '说说你的推理'
+    w_think: '你怎么看？', w_hint: '接下来该查哪里？', w_theory: '说说你的推理', w_chat: '聊聊别的',
+    how: '你和 {V} 是怎么认识的？', why: '为什么来{P}？', vpre: '你怎么看 {V}？', vimp: '{V}说的“重要的事”……', place: '关于这座{P}',
+    proof: '有人能证明吗？', heard: '那时候，听到什么了吗？', last: '最后一次见到 {V} 是什么时候？', enemy: '谁会想要 {V} 的命？', vstrange: '{V}最近有什么反常？',
+    press: '追问：你还隐瞒了什么', vPlace: '关于这座{P}', vGuests: '关于今晚的客人……', vImportant: '你说的“重要的事”是什么？', vInvite: '为什么请我来？'
   },
   watson: {
     arrive: ['这就是{P}吗……比照片上还要阴森。', '老师，主人好像在等我们。'],
@@ -76,9 +97,13 @@ MMG.STR.zh = {
     hintTalk: '{n}那边，我们还没好好问过话。',
     hintDone: '能查的地方差不多都查过了。剩下的，就交给您的脑子了。',
     after: ['真是可怕……', '凶手就在我们中间吗？'],
-    theoryNone: '我还没有头绪……'
+    theoryNone: '我还没有头绪……',
+    falseSol: '我觉得凶手是{O}！{why}'
   },
   observeNone: '{n}看起来有些疲惫，但没有什么特别之处。',
+  observeLead: '你不动声色地打量着{n}……',
+  youAsk: '——「{q}」',
+  bodyWeapon: '经初步检验，致命的凶器被认定为{WP}。',
   bodyIntro: '{n}倒在那里，已经没有了呼吸。',
   bodyNothing: '再看下去，也看不出更多东西了。',
   clueFound: '发现线索 No.{no}',
@@ -139,7 +164,7 @@ MMG.STR.zh = {
     title: '侦探手账', evidence: '证物', people: '登场人物', story: '事件经过', alibi: '不在场证明',
     mark: '可疑', marked: '★ 可疑', found: '发现于', explained: '已解释', herring: '红鲱鱼', genuine: '真线索', key: '决定性',
     missing: '尚未发现', relation: '关系', alibiK: '证词', secret: '秘密', note: '备注', dead: '死亡',
-    roomK: '房间', notMet: '尚未见过', time: '时刻', who: '人物', claim: '自称', checked: '核实'
+    roomK: '房间', rumor: '传闻', notMet: '尚未见过', time: '时刻', who: '人物', claim: '自称', checked: '核实'
   },
   src: { room: '{r}', body: '{n}的遗体', testimony: '{n}的证词', observe: '观察{n}', outside: '{r}外' },
   accuse: {
@@ -155,7 +180,7 @@ MMG.STR.zh = {
     rank: { S: '名侦探', A: '敏锐的侦探', B: '侦探见习', C: '被骗的读者', D: '凶手的共犯' },
     culpritLine: '凶手——{C}', tell: '决定性的破绽', motive: '动机 · {m}', method: '手法 · {t}', twist: '另一个真相',
     epi: '终章', again: '再来一案', title2: '返回标题', sameLoc: '同一舞台，新的案件',
-    falseSol: '第{n}个解答 · {by}的推理', falseRef: '然而……'
+    falseSol: '第{n}个解答 · {by}的推理', falseRef: '然而……', notSo: '……然而，真相并非如此。', confess: '告白'
   },
   cine: {
     arriveTitle: '{era} · {PF}', night: '夜深了。众人各自回到了房间。', nightSub: '深夜',
@@ -167,7 +192,7 @@ MMG.STR.zh = {
     heard: '{t}前后，你在半梦半醒之间，似乎听到了{s}。风声太大，你没能确定。',
     sounds: ['一声沉闷的响动', '有人在走廊里放轻脚步走过的声音', '什么东西倒在地板上的声音', '一扇门被轻轻关上的声音', '短促的、像是被捂住的叫声'],
     quietNight: '第一夜平安无事地过去了。只有风声，一直没有停。', morningTitle: '第二日 · 清晨', breakfast: '早餐时分', breakfastText: '一夜之间，积雪（积水）又深了几分。众人在{room}围坐，谁都没有提起昨晚的事。',
-    retire: '“我要在{room}待一会儿。谁也不许来打扰——听清楚了吗？”', heardDay: '{t}前后，屋子深处传来了{s}。', screamDay: '一声尖叫划破了午后的寂静。',
+    retire: '我要在{room}待一会儿。谁也不许来打扰——听清楚了吗？', heardDay: '{t}前后，屋子深处传来了{s}。', screamDay: '一声尖叫划破了午后的寂静。',
     night2Title: '第二夜', night2: '谁都没有说出口，但每个人都把房门锁上了。', day3Title: '第三日 · 清晨', day3: '天亮了。可是，并不是所有人都看到了这个早晨。', dawnDay: '风暴终于停了。远处传来了救援的声音。在那之前——'
   },
   dinner: {

@@ -31,6 +31,7 @@ kbd { font-family: var(--type); font-size: 11px; border: 1px solid rgba(242, 234
 .label small { display: block; font-family: var(--latin); font-style: italic; color: var(--gold); font-size: 11px; }
 .label.clue { color: #ffe3a3; font-size: 12px; }
 .label.dead b { color: #d9a59e; }
+.label .bark { display: block; margin: 0 auto 6px; width: max-content; max-width: 280px; white-space: normal; font-style: normal; font-size: 13.5px; line-height: 1.45; color: #f2ead8; background: rgba(14, 10, 7, .78); border: 1px solid rgba(201, 164, 99, .35); border-radius: 3px; padding: 5px 10px; text-shadow: none; animation: tin .3s ease-out; }
 
 /* ===== HUD ===== */
 #hud { position: fixed; inset: 0; pointer-events: none; transition: opacity .4s; }
@@ -70,6 +71,7 @@ kbd { font-family: var(--type); font-size: 11px; border: 1px solid rgba(242, 234
 .dlg-name b { font-size: 20px; font-weight: 800; }
 .dlg-name span { margin-left: 12px; font-size: 13px; color: var(--gold); font-family: var(--latin); font-style: italic; }
 .dlg-text { margin-top: 8px; font-size: 16.5px; line-height: 1.7; flex: 1; white-space: pre-wrap; }
+.dlg-text .ask { display: block; margin-bottom: 6px; color: #b9a886; font-size: 14px; font-style: italic; }
 .dlg-text .note { display: block; margin-top: 8px; padding: 8px 10px; background: rgba(242, 234, 216, .08); border-left: 3px solid var(--red-hi); font-size: 15px; font-style: italic; }
 .dlg-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .dlg-opts button { background: rgba(242, 234, 216, .06); border: 1px solid rgba(201, 164, 99, .3); padding: 6px 12px; font-size: 14px; border-radius: 2px; }
@@ -119,6 +121,7 @@ kbd { font-family: var(--type); font-size: 11px; border: 1px solid rgba(242, 234
 .person { display: flex; gap: 12px; background: #fbf6ea; border: 1px solid rgba(42, 32, 23, .2); padding: 10px; }
 .person img { width: 76px; height: 86px; object-fit: cover; background: #2a2017; flex: none; }
 .person h4 { margin: 0; font-size: 17px; }
+.person .rumor { font-size: 12.5px; color: #5a4a36; margin: 3px 0; }
 .person h4 small { font-weight: 400; color: #8b7a62; margin-left: 6px; font-size: 13px; }
 .person p { margin: 3px 0; font-size: 13.5px; line-height: 1.5; }
 .person .k { color: #8b7a62; font-size: 12px; margin-right: 4px; }

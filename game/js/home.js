@@ -18,6 +18,20 @@ window.MMG = window.MMG || {};
     clear() { try { localStorage.removeItem(AKEY); } catch (e) { } }
   };
 
+  /* ================= 存档（单一存档位，localStorage） ================= */
+  const SKEY = 'mmg.save';
+  MMG.saveSlot = {
+    get() { try { return JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch (e) { return null; } },
+    set(rec) { try { localStorage.setItem(SKEY, JSON.stringify(rec)); return true; } catch (e) { return false; } },
+    clear(seed) { try { const r = this.get(); if (!seed || (r && r.seed === seed)) localStorage.removeItem(SKEY); } catch (e) { } }
+  };
+  MMG.resumeGame = function (rec) {
+    MMG.audio.start();
+    stopArt();
+    MMG.game = new MMG.Game();
+    MMG.game.resume(rec);
+  };
+
   /* ================= 开始游戏 ================= */
   MMG.startGame = function (loc, det, seed) {
     MMG.audio.start();
@@ -37,6 +51,13 @@ window.MMG = window.MMG || {};
     document.querySelectorAll('.lang-switch button').forEach(b => { b.classList.toggle('on', b.dataset.lang === 'zh'); b.onclick = e => { e.stopPropagation(); MMG.UI.toast('English is coming soon. 英文版即将推出。'); }; });
     $('startBtn').onclick = () => MMG.startGame(sel.loc, sel.det, $('seedIn').value.trim() || null);
     renderArchive(); renderHowto(); renderSettings();
+    // 继续调查（存档）
+    const sv = MMG.saveSlot.get();
+    if (sv && MMG.LOC[sv.loc]) {
+      $('btnContinue').classList.remove('hidden');
+      $('continueSub').textContent = `『${sv.title}』 · ${sv.locName || ''} · ${sv.clock || ''} · ${sv.date || ''}`;
+      $('btnContinue').onclick = () => MMG.resumeGame(sv);
+    }
     startArt();
     // 标题音乐：浏览器要求先有一次用户操作
     const kick = () => { MMG.audio.start(); if (!MMG.game) MMG.audio.music('title', false, 7); removeEventListener('pointerdown', kick); removeEventListener('keydown', kick); };
@@ -92,7 +113,7 @@ window.MMG = window.MMG || {};
     $('archiveCount').textContent = l.length ? T('home.archiveCount', { n: l.length }) : T('home.archiveEmpty');
     const box = $('archiveList'); if (!box) return;
     if (!l.length) { box.innerHTML = `<p class="empty">${T('home.archiveNone')}</p>`; return; }
-    box.innerHTML = `<div class="arch">` + l.map((r, i) => `<div class="arch-row rank-${r.rank}"><div class="arch-rank">${r.rank}</div><div class="arch-main"><b>『${esc(r.title)}』</b><small>${esc(r.loc)} · ${esc(r.det)} · No.${esc(r.seed)}</small><p>${T('home.culprit')}：${esc(r.culprit)}　${r.ok ? '◯' : '✕'}　${esc(r.date)}</p></div><button class="btn-plain" data-i="${i}">${T('home.replay')}</button></div>`).join('') + `</div><div class="acc-actions"><span></span><button class="btn-plain" id="archClear">${T('home.clear')}</button></div>`;
+    box.innerHTML = `<div class="arch">` + l.map((r, i) => `<div class="arch-row rank-${r.rank}"><div class="arch-rank">${r.rank}</div><div class="arch-main"><b>『${esc(r.title)}』</b><small>${r.abandoned ? T('pause.abandoned') + ' · ' : ''}${esc(r.loc)} · ${esc(r.det)} · No.${esc(r.seed)}</small><p>${T('home.culprit')}：${esc(r.culprit)}　${r.ok ? '◯' : '✕'}　${esc(r.date)}</p></div><button class="btn-plain" data-i="${i}">${T('home.replay')}</button></div>`).join('') + `</div><div class="acc-actions"><span></span><button class="btn-plain" id="archClear">${T('home.clear')}</button></div>`;
     box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const r = l[+b.dataset.i]; MMG.startGame(r.locId, r.detId, r.seed); });
     $('archClear').onclick = () => { MMG.archive.clear(); renderArchive(); };
   }

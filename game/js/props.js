@@ -422,7 +422,7 @@ window.MMG = window.MMG || {};
     const faces = si ? [ii] : [1, -1];
     faces.forEach(sg => {
       const za = si ? zf + ii * .045 : sg * .02, zb = sg * (t / 2 + .045);
-      B.box(trim, w + .2, .032, Math.abs(zb - za), 0, s - .032, (za + zb) / 2);
+      B.box(trim, w + .2, .032, Math.abs(zb - za), 0, s - .026, (za + zb) / 2); // 窗台板高出墙顶 6mm，避免共面
       B.box(trim, w + .2, .024, .02, 0, s - .028, zb);
       if (s > .3) B.box(trim, w + .08, .11, .022, 0, s - .032 - .11, sg * (t / 2 + .011));
     });
@@ -450,7 +450,7 @@ window.MMG = window.MMG || {};
       B.plane('windowGlass', cw - .02, s + h - fw - ty - .05, cx, ty + .05, zf);
       B.box('iron', .22, .01, .012, cx + k * .05, s + fw + .02, zf + ii * .05);
     });
-    B.box(trim, w + .16, .05, t / 2 + .06, 0, s - .05, ii * (t / 4 + .03));
+    B.box(trim, w + .16, .05, t / 2 + .054, 0, s - .044, ii * (t / 4 + .033)); // 内侧面离墙面 6mm
     [-1, 1].forEach(k => B.box(trim, .12, h + .05, .04, k * (w / 2 + .06), s - .05, ii * (t / 2 + .02)));
     B.box(trim, w + .28, .12, .045, 0, s + h, ii * (t / 2 + .022));
   }
@@ -458,7 +458,7 @@ window.MMG = window.MMG || {};
   function jpGlassWindow(B, w, h, s, t, si, trim, o) {
     o = o || {};
     const ii = si || 1, zb = si ? -ii * Math.max(.03, t / 2 - .05) : 0;
-    B.box(trim, w, .045, Math.min(t, .14), 0, s - .045, zb); B.box(trim, w, .06, Math.min(t, .14), 0, s + h - .045, zb);
+    B.box(trim, w, .045, Math.min(t, .14), 0, s - .039, zb); B.box(trim, w, .06, Math.min(t, .14), 0, s + h - .045, zb);
     const lw = w / 2 + .02;
     [-1, 1].forEach(k => glassSlider(B, k * (w / 4 - .01), lw, h - .05, s, zb + k * .018, { wood: trim === 'white' ? 'white' : 'hinoki', koshi: 0, frost: o.frost != null ? o.frost : (s < 1 ? .4 : 0), lites: h > 1.1 ? 3 : 2 }));
     // 室内额缘
@@ -477,7 +477,7 @@ window.MMG = window.MMG || {};
   function shojiWindow(B, w, h, s, t, si, trim, o) {
     o = o || {};
     const ii = si || 1, half = Math.max(.07, t / 2);
-    B.box(trim, w, .04, t + .01, 0, s - .04, 0); B.box(trim, w, .07, t + .01, 0, s + h - .045, 0);
+    B.box(trim, w, .04, t + .01, 0, s - .034, 0); B.box(trim, w, .07, t + .01, 0, s + h - .045, 0);
     const lw = w / 2 + .015, lh = h - .05;
     if (si) [-1, 1].forEach(k => glassSlider(B, k * (w / 4 - .008), lw, lh, s, -ii * (half - .02 - (k > 0 ? .024 : 0)), { koshi: 0, frost: 0, lites: lh > 1.1 ? 3 : 2, wood: trim === 'darkTimber' ? 'hinoki' : trim }));
     [-1, 1].forEach(k => shojiPanel(B, k * (w / 4 - .008), lw, lh, s, ii * (half - .02 - (k > 0 ? .024 : 0)), { pz: -ii, d: .02, pattern: o.pattern }));
@@ -539,7 +539,7 @@ window.MMG = window.MMG || {};
       B.box(trim, .035, h - .13, .05, 0, sill + .07, 0);
       [.62, .82].forEach(tt => B.box(trim, w - .1, .035, .05, 0, sill + h * tt, 0));
       B.plane('windowGlass', w - .1, h - .13, 0, sill + .07, 0);
-      B.box(trim, w + .04, .03, .14, 0, sill - .03, ii * .03);
+      B.box(trim, w + .04, .03, .14, 0, sill - .024, ii * .03);
       B.into(fr, L); return;
     }
     if (kind === 'noren') {
@@ -813,7 +813,7 @@ window.MMG = window.MMG || {};
     wb(f, w - .88, .3, .02, wood, 0, .42, -d / 2 + .04);
     // 桌面：木框 + 皮革镶面 + 金线
     wb(f, w + .04, .03, d + .04, wood, 0, .74, 0); wb(f, w + .02, .02, d + .02, wood, 0, .77, 0);
-    wb(f, w - .16, .003, d - .16, 'leatherGreen', 0, .788, 0); f.box(w - .18, .001, .004, 'gold', 0, .791, d / 2 - .09); f.box(w - .18, .001, .004, 'gold', 0, .791, -d / 2 + .09);
+    wb(f, w - .16, .003, d - .16, 'leatherGreen', 0, .7905, 0); f.box(w - .18, .001, .004, 'gold', 0, .791, d / 2 - .09); f.box(w - .18, .001, .004, 'gold', 0, .791, -d / 2 + .09);
     f.kit.addSurf(f, w, d, .79);
     if (o.items !== false) {
       const era = o.era || ERA();
@@ -1205,12 +1205,21 @@ window.MMG = window.MMG || {};
   P.rug = (f, o = {}) => {
     const w = o.w || 3, d = o.d || 2;
     const v = o.mat === 'carpetBlue' ? 1 : o.mat === 'carpetGreen' ? 2 : o.mat === 'carpetRed' || !o.mat ? 0 : 3;
-    const m = MMG.localMat('rug' + v, MMG.tex('rug', { v }), { roughness: 1 });
+    // 长宽比超过 1.8 的是走廊长地毯：用沿长度无缝重复的纹样，花纹保持原比例，不被拉长
+    const L = Math.max(w, d), S = Math.min(w, d), runner = L / S > 1.8;
+    const m = runner ? MMG.localMat('runner' + v, MMG.tex('runner', { v }), { roughness: 1 })
+      : MMG.localMat('rug' + v, MMG.tex('rug', { v }), { roughness: 1 });
     const g = new THREE.BoxGeometry(w, .012, d); g.translate(0, .006, 0);
-    const uv = g.attributes.uv; if (w > d) for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), vv = uv.getY(i); uv.setXY(i, vv, u); }
+    const uv = g.attributes.uv, pos = g.attributes.position;
+    // 顶面按位置重算 UV：u 横跨短边，v 沿长边（长地毯按实际长度重复）
+    for (let i = 0; i < uv.count; i++) {
+      const px = pos.getX(i), pz = pos.getZ(i);
+      const a = w > d ? pz / d + .5 : px / w + .5, l = w > d ? px / w + .5 : pz / d + .5;
+      uv.setXY(i, a, runner ? l * L / (S * 2) : l);
+    }
     f.geom(g, m, 0, 0, 0, { local: true, cast: false });
     const fr = (w > d ? [[w / 2 + .03, 0, true], [-w / 2 - .03, 0, true]] : [[0, d / 2 + .03, false], [0, -d / 2 - .03, false]]);
-    fr.forEach(([x, z, side]) => { for (let k = 0; k < 2; k++) wb(f, side ? .05 : w - .04, .003, side ? d - .04 : .05, k ? 'paperOld' : 'linen', x + (side ? (x > 0 ? 1 : -1) * k * .01 : 0), 0, z + (side ? 0 : (z > 0 ? 1 : -1) * k * .01), { cast: false }); });
+    fr.forEach(([x, z, side]) => { for (let k = 0; k < 2; k++) wb(f, side ? .05 : w - .04, .003 + k * .003, side ? d - .04 : .05, k ? 'paperOld' : 'linen', x + (side ? (x > 0 ? 1 : -1) * k * .012 : 0), .001, z + (side ? 0 : (z > 0 ? 1 : -1) * k * .012), { cast: false }); });
   };
   /* 吊灯：大正为煤气吊灯（向上的磨砂灯罩与纱罩光），昭和以后为电吊灯（向下的郁金香灯罩）；顶花盘、吊链、车削中柱、S 形灯臂、水晶坠 */
   P.chandelier = (f, y, o = {}) => {
@@ -1279,14 +1288,49 @@ window.MMG = window.MMG || {};
     const p = f.world(0, y + .05, .15); f.kit.lamp(p.x, p.y, p.z, { intensity: 2.5, range: 5 });
   };
   /* 油画：三层线脚的描金框、画布、挂画线与挂钩（挂在画镜线上） */
+  /* 真实的古典油画（paintings.js，公有领域的低分辨率复制品）：按横竖构图挑选，
+     同一栋建筑里依次轮换，不重复；死之岛常常挂在最显眼的第一幅 */
+  const artTex = {};
+  function artFor(f, portrait) {
+    const all = MMG.PAINTINGS || []; if (!all.length) return null;
+    const kit = f.kit, K = portrait ? 'P' : 'L';
+    kit._art = kit._art || {};
+    if (!kit._art[K]) {
+      const list = all.filter(p => portrait ? p.h > p.w : p.w >= p.h);
+      const r = MMG.rng((kit.seed || 'art') + '|art' + K);
+      for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+      if (!portrait && r() < .65) { const k = list.findIndex(p => p.id === 'isle_dead'); if (k > 0) list.unshift(list.splice(k, 1)[0]); }
+      kit._art[K] = { list, i: 0 };
+    }
+    const A = kit._art[K]; if (!A.list.length) return null;
+    // 真迹用完后，重复的与程序生成的油画交替出现，同一栋楼里不至于到处是同一幅画
+    if (A.i >= A.list.length && (A.i++ - A.list.length) % 2 === 0) return null;
+    const p = A.list[A.i++ % A.list.length];
+    if (!artTex[p.id]) {
+      const img = new Image(), t = new THREE.Texture(img);
+      t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+      img.onload = () => { t.needsUpdate = true; }; img.src = p.src;
+      // 老油画：微微泛黄的光油
+      artTex[p.id] = MMG.localMat('art_' + p.id, t, { roughness: .42, metalness: 0, color: 0xf0e6d2 });
+    }
+    return { p, m: artTex[p.id] };
+  }
   P.painting = (f, o = {}) => {
-    const w = o.w || 1, h = o.h || .8, y = o.y || 1.5, b = Math.min(.09, w * .1);
+    let w = o.w || 1, h = o.h || .8;
+    const art = o.procedural ? null : artFor(f, !!o.portrait);
+    if (art) { // 按原作比例调整画布，面积大致不变
+      const ar = art.p.h / art.p.w; let nw = Math.sqrt(w * h / ar), nh = nw * ar;
+      if (nh > h * 1.35) { nh = h * 1.35; nw = nh / ar; }
+      if (nw > w * 1.3) { nw = w * 1.3; nh = nw * ar; }
+      w = nw; h = nh;
+    }
+    const y = o.y || 1.5, b = Math.min(.09, w * .1);
     const y0 = y - h / 2;
     mould(f, w + 2 * b, h + 2 * b, b, .03, 'gold', 0, y0 - b, 0, 1);
     mould(f, w + .02, h + .02, .015, .035, 'brassAged', 0, y0 - .01, 0, 1);
     wb(f, w, h, .02, 'linen', 0, y0, .005);
-    const m = MMG.localMat('paint' + (o.portrait ? 'P' : '') + (o.v || 0), MMG.tex('painting', { portrait: o.portrait, sky: o.sky, v: o.v }), { roughness: .55 });
-    const g = new THREE.PlaneGeometry(w, h); g.translate(0, y, .016);
+    const m = art ? art.m : MMG.localMat('paint' + (o.portrait ? 'P' : '') + (o.v || 0), MMG.tex('painting', { portrait: o.portrait, sky: o.sky, v: o.v }), { roughness: .55 });
+    const g = new THREE.PlaneGeometry(w, h); g.translate(0, y, .022); // 画布面离衬布 7mm，避免共面闪烁
     f.geom(g, m, 0, 0, 0, { local: true, cast: false });
     if (o.portrait) wb(f, .12, .03, .006, 'brass', 0, y0 - b - .045, .03);
     const hy = o.railY != null ? Math.max(o.railY, y + h / 2 + b + .15) : y + h / 2 + b + (o.hang || .5);

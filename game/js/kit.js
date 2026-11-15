@@ -171,7 +171,8 @@ window.MMG = window.MMG || {};
       const yy = y != null ? y : p.y;
       for (let it = 0; it < 3; it++) {
         for (const s of this.nearby(p.x, p.z)) {
-          if (yy != null && (yy + 1.6 < s.y0 || yy + .25 > s.y1)) continue;
+          // 脚下 0.5m 以内的墙顶可以跨过（楼梯顶端接着楼层地板下的墙时，人还没走到最高一级）
+          if (yy != null && (yy + 1.6 < s.y0 || yy + .5 > s.y1)) continue;
           if (s.ax !== undefined) {
             const dx = s.bx - s.ax, dz = s.bz - s.az, L2 = dx * dx + dz * dz || 1e-6;
             let t = ((p.x - s.ax) * dx + (p.z - s.az) * dz) / L2; t = Math.max(0, Math.min(1, t));
@@ -215,6 +216,8 @@ window.MMG = window.MMG || {};
       const layer = o.layer || 'main';
       const ops = (o.openings || []).slice().sort((a, b) => a.at - b.at);
       const piece = (s0, s1, ya, yb) => {
+        // 墙的两端缩进 4mm：端面躲进柱子 / 转角里，不与柱面共面闪烁（洞口两侧的侧面不动）
+        if (s0 < .001) s0 = .004; if (s1 > L - .001) s1 = L - .004;
         if (s1 - s0 < .005 || yb - ya < .005) return;
         const cx = ax + dx * (s0 + s1) / 2, cz = az + dz * (s0 + s1) / 2;
         [[o.matA, 1], [o.matB || o.matA, -1]].forEach(([mat, side]) => {
@@ -224,7 +227,14 @@ window.MMG = window.MMG || {};
         });
       };
       let s = 0;
-      const solid = (s0, s1) => { piece(s0, s1, y0, top); if (o.collide !== false) this.seg(ax + dx * s0, az + dz * s0, ax + dx * s1, az + dz * s1, t / 2 + .02, null, y0, top); };
+      // 碰撞胶囊在洞口一侧缩回一个半径，圆头才不会伸进门洞（厚墙上的窄口以前会被堵死）
+      const solid = (s0, s1) => {
+        piece(s0, s1, y0, top);
+        if (o.collide === false || s1 - s0 < .005) return;
+        const r = t / 2 + .02, c0 = s0 > .001 ? s0 + r : s0, c1 = s1 < L - .001 ? s1 - r : s1;
+        if (c1 > c0) this.seg(ax + dx * c0, az + dz * c0, ax + dx * c1, az + dz * c1, r, null, y0, top);
+        else { const m = (s0 + s1) / 2; this.seg(ax + dx * m, az + dz * m, ax + dx * m, az + dz * m, Math.max(.04, (s1 - s0) / 2), null, y0, top); }
+      };
       for (const op of ops) {
         const w = op.w || 1, a0 = Math.max(0, op.at - w / 2), a1 = Math.min(L, op.at + w / 2);
         solid(s, a0);
@@ -250,15 +260,36 @@ window.MMG = window.MMG || {};
     /* 地板 / 天花板 */
     floor(poly, y, mat, o) {
       o = o || {};
+      // 顶面：完整的房间多边形
       const shape = new THREE.Shape(poly.map(p => new THREE.Vector2(p[0], -p[1])));
-      let g;
-      if (o.thick) { g = new THREE.ExtrudeGeometry(shape, { depth: o.thick, bevelEnabled: false }); g.rotateX(-Math.PI / 2); g.translate(0, y - o.thick, 0); } // 楼板（楼上的房间）
-      else if (y > .06 && o.slab !== false) { g = new THREE.ExtrudeGeometry(shape, { depth: y, bevelEnabled: false }); g.rotateX(-Math.PI / 2); }
-      else { g = new THREE.ShapeGeometry(shape); g.rotateX(-Math.PI / 2); g.translate(0, y, 0); }
-      this.add(g, mat, { layer: o.layer, cast: false, vOff: 0 });
-      if (y > .06 && o.skirt && !o.thick) { // 地板侧面（缘下）用深色
-        const g2 = new THREE.ExtrudeGeometry(shape, { depth: y - .02, bevelEnabled: false }); g2.rotateX(-Math.PI / 2);
-        this.add(g2, o.skirt, { layer: o.layer, cast: false });
+      const top = new THREE.ShapeGeometry(shape); top.rotateX(-Math.PI / 2); top.translate(0, y, 0);
+      this.add(top, mat, { layer: o.layer, cast: false, vOff: 0 });
+      // 侧面（楼板厚度 / 架高地板的缘下）：向内缩 2cm，躲到墙面后面，避免与墙面共面闪烁；
+      // 只建一层侧面（以前地板与缘下两层侧面重叠在同一平面上）
+      const raised = !o.thick && y > .06 && o.slab !== false;
+      if (o.thick || raised) {
+        const y0 = o.thick ? y - o.thick : 0, y1 = o.thick ? y : (o.skirt ? y - .02 : y);
+        const sideMat = !o.thick && o.skirt ? o.skirt : mat;
+        let A2 = 0; for (let k = 0; k < poly.length; k++) { const a = poly[k], b = poly[(k + 1) % poly.length]; A2 += a[0] * b[1] - b[0] * a[1]; }
+        const sg = A2 > 0 ? 1 : -1, ins = .02, pos = [];
+        for (let k = 0; k < poly.length; k++) {
+          const a = poly[k], b = poly[(k + 1) % poly.length], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz); if (L < 1e-4) continue;
+          // 向内的法线（多边形逆时针时为 (-dz, dx)）
+          const nx = -dz / L * sg, nz = dx / L * sg, ax = a[0] + nx * ins, az = a[1] + nz * ins, bx = b[0] + nx * ins, bz = b[1] + nz * ins;
+          // 朝外的面：从外面看是逆时针
+          pos.push(ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y0, az, bx, y1, bz, ax, y1, az);
+        }
+        const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.computeVertexNormals();
+        // 确保法线朝外（与向内法线相反）；若相反则翻转三角形
+        const P = g.attributes.position, N = g.attributes.normal;
+        if (pos.length) {
+          const a = poly[0], b = poly[1 % poly.length], dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1;
+          const inx = -dz / L * sg, inz = dx / L * sg;
+          if (N.getX(0) * inx + N.getZ(0) * inz > 0) { for (let t = 0; t < P.count; t += 3) { const x = P.getX(t + 1), yy = P.getY(t + 1), z = P.getZ(t + 1); P.setXYZ(t + 1, P.getX(t + 2), P.getY(t + 2), P.getZ(t + 2)); P.setXYZ(t + 2, x, yy, z); } g.computeVertexNormals(); }
+        }
+        this.add(g, sideMat, { layer: o.layer, cast: false });
+        if (o.thick) { const bot = top.clone(); bot.translate(0, y0 - y, 0); const ix = bot.index; for (let t = 0; t < ix.count; t += 3) { const v = ix.getX(t + 1); ix.setX(t + 1, ix.getX(t + 2)); ix.setX(t + 2, v); } bot.computeVertexNormals(); this.add(bot, mat, { layer: o.layer, cast: false }); }
       }
     }
     ceiling(poly, y, mat, o) {
@@ -457,6 +488,7 @@ window.MMG = window.MMG || {};
     const EPS = .03;
     rooms.forEach((r, i) => {
       r.idx = i; r.y = r.y || 0; r.h = r.h || 3.2;
+      if (MMG.refineFloor && !r.outdoor) r.floor = MMG.refineFloor(r);
       r.level = r.level != null ? r.level : (r.y > 2 ? 1 : 0);
       r.top = r.y + r.h;
       const xs = r.poly.map(p => p[0]), zs = r.poly.map(p => p[1]);

@@ -487,7 +487,8 @@ MMG.L = MMG.L || {};
       const glass = F.ops.some(op => op.kind === 'glasswall');
       const minSill = Math.min(9, ...F.ops.filter(op => WINK.test(op.kind) || op.kind === 'glasswall').map(op => op.sill != null ? op.sill : .9));
       const porch = !!(F.out && F.out.floor);
-      const gaps = doors.map(d => [d.at - d.w / 2 - .02, d.at + d.w / 2 + .02]);
+      // 勒脚止于门贴脸外缘（贴脸约宽 0.17m），不与贴脸叠在同一平面
+      const gaps = doors.map(d => [d.at - d.w / 2 - .19, d.at + d.w / 2 + .19]);
       /* 屋檐高于墙顶时补一段檐墙（例如餐厅墙 4.0m 而大屋顶在 4.6m） */
       const eave = o.raise ? o.raise(F) : null;
       if (eave && eave > F.top + .02) {
@@ -917,7 +918,8 @@ MMG.L = MMG.L || {};
         ws.forEach(w => {
           if (!test(w)) return;
           const ta = (w.ax - p[0]) * ux + (w.az - p[1]) * uz, tb = (w.bx - p[0]) * ux + (w.bz - p[1]) * uz, s = tb >= ta ? 1 : -1;
-          const gaps = w.openings.filter(cut).map(op => { const c = ta + s * op.at; return [c - op.w / 2 - .03, c + op.w / 2 + .03]; });
+          // 护墙板 / 踢脚止于门窗贴脸的外缘（贴脸宽约 0.1–0.15m），不压进贴脸
+          const gaps = w.openings.filter(cut).map(op => { const c = ta + s * op.at, m = /win|glass/.test(op.kind) && op.kind !== 'glassdoor' ? .11 : .15; return [c - op.w / 2 - m, c + op.w / 2 + m]; });
           FAC.pieces(Math.min(ta, tb), Math.max(ta, tb), gaps).forEach(iv => cov.push(iv));
         });
         return cov.map(([a, b]) => [a < .05 ? -ext0 : a, b > L - .05 ? L + ext1 : b]);

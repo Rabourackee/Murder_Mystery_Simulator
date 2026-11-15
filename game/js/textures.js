@@ -307,6 +307,39 @@ window.MMG = window.MMG || {};
       noise(x, S, S, 16);
       return toTex(c, [1 / 1.5, 1 / 1.5]);
     },
+    runner(o) { // 走廊长地毯（本地 UV，沿长度方向无缝重复）：两侧镶边 + 重复的小章纹
+      const W = 256, H = 512, c = canvas(W, H), x = c.getContext('2d');
+      const P = RUGPAL[o.v || 0];
+      x.fillStyle = P.field; x.fillRect(0, 0, W, H);
+      // 地纹：斜格（周期 32，保证上下无缝）
+      x.strokeStyle = P.minor; x.globalAlpha = .35; x.lineWidth = 1.5;
+      for (let i = -24; i < 24; i++) { x.beginPath(); x.moveTo(i * 32, 0); x.lineTo(i * 32 + H, H); x.moveTo(i * 32 + H, 0); x.lineTo(i * 32, H); x.stroke(); }
+      x.globalAlpha = 1;
+      // 两个重复章纹（每 256 像素一个）
+      for (let k = 0; k < 2; k++) {
+        x.save(); x.translate(W / 2, 128 + k * 256);
+        [[70, 96, P.border], [58, 82, P.accent], [44, 62, P.field2], [24, 34, P.border], [10, 14, P.accent]].forEach(([rx, ry, col]) => {
+          x.fillStyle = col; x.beginPath();
+          for (let q = 0; q <= 24; q++) { const a = q / 24 * TAU, wob = 1 + .1 * Math.cos(a * 6); x.lineTo(Math.cos(a) * rx * wob * (q % 2 ? .82 : 1), Math.sin(a) * ry * wob * (q % 2 ? .82 : 1)); } x.fill();
+        });
+        x.restore();
+        // 章纹之间的小花
+        [[W / 2, k * 256], [W / 2 - 60, k * 256 + 20], [W / 2 + 60, k * 256 + 20], [W / 2 - 60, k * 256 - 20], [W / 2 + 60, k * 256 - 20]].forEach(([px, py]) => { x.fillStyle = P.minor; x.beginPath(); x.arc(px, (py + H) % H, 5, 0, TAU); x.fill(); });
+      }
+      // 两侧的边：外缘 + 主边 + 卷草
+      [0, 1].forEach(sd => {
+        const X0 = sd ? W - 48 : 0;
+        x.fillStyle = P.outer; x.fillRect(sd ? W - 10 : 0, 0, 10, H);
+        x.fillStyle = P.border; x.fillRect(sd ? W - 44 : 10, 0, 34, H);
+        x.fillStyle = P.accent; x.fillRect(sd ? W - 48 : 44, 0, 4, H);
+        x.strokeStyle = P.accent; x.lineWidth = 2.5; x.beginPath();
+        for (let t = 0; t <= H; t += 4) x.lineTo(X0 + (sd ? 21 : 27) + Math.sin(t / H * TAU * 8) * 8, t); x.stroke();
+        for (let t = 16; t < H; t += 64) { x.fillStyle = P.minor; x.beginPath(); x.arc(X0 + (sd ? 21 : 27), t, 4, 0, TAU); x.fill(); }
+      });
+      for (let i = 0; i < 14000; i++) { x.fillStyle = hex(rnd() < .5 ? '#000000' : '#ffffff', .05); x.fillRect(rnd() * W, rnd() * H, 1, 2); }
+      noise(x, W, H, 14);
+      const t = toTex(c); t.wrapS = THREE.ClampToEdgeWrapping; return t;
+    },
     rug(o) { // 整张波斯地毯（本地 UV）：外缘、主边、中心大章纹、角花
       const W = 512, H = 768, c = canvas(W, H), x = c.getContext('2d');
       const P = RUGPAL[o.v || 0];
@@ -567,6 +600,92 @@ window.MMG = window.MMG || {};
       return toTex(c);
     },
     chess() { const c = canvas(256), x = c.getContext('2d'); for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { x.fillStyle = (i + j) % 2 ? '#2a1a10' : '#d9c39a'; x.fillRect(i * 32, j * 32, 32, 32); } noise(x, 256, 256, 10); return clampT(toTex(c)); },
+    floorTile(o) { // 地砖：checker 黑白方砖 / hex 六角马赛克 / encaustic 维多利亚几何砖 / terrazzo 人造石研磨 / marble 大理石棋盘
+      const S = 1024, c = canvas(S), x = c.getContext('2d'), P = o.pattern;
+      const grout = o.grout || '#9a9488';
+      const glaze = (x0, y0, w, h) => { const g = x.createLinearGradient(x0, y0, x0 + w, y0 + h); g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(1, 'rgba(0,0,0,.06)'); x.fillStyle = g; x.fillRect(x0, y0, w, h); };
+      const marbleCell = (x0, y0, T, col, vein) => {
+        x.fillStyle = col; x.fillRect(x0, y0, T, T);
+        for (let i = 0; i < 8; i++) { x.fillStyle = hex(vein, .05); x.beginPath(); x.ellipse(x0 + rnd() * T, y0 + rnd() * T, 10 + rnd() * T * .4, 4 + rnd() * 18, rnd() * 3, 0, TAU); x.fill(); }
+        x.save(); x.beginPath(); x.rect(x0, y0, T, T); x.clip();
+        for (let k = 0; k < 2; k++) { x.strokeStyle = hex(vein, .3 + rnd() * .3); x.lineWidth = .6 + rnd() * 1.4; let px = x0 + rnd() * T, py = y0; x.beginPath(); x.moveTo(px, py); while (py < y0 + T) { px += (rnd() - .5) * 26; py += 8 + rnd() * 20; x.lineTo(px, py); } x.stroke(); }
+        x.restore();
+      };
+      if (P === 'checker' || P === 'marble') {
+        const n = o.n || 8, T = S / n;
+        x.fillStyle = grout; x.fillRect(0, 0, S, S);
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          const dark = (i + j) % 2 === 1, x0 = i * T + 1.5, y0 = j * T + 1.5, w = T - 3;
+          if (P === 'marble') marbleCell(x0, y0, w, dark ? '#1e1c1b' : '#e9e5dc', dark ? '#c8c0b0' : '#6a645a');
+          else { x.fillStyle = shadeHex(dark ? (o.b || '#1d1c1a') : (o.a || '#ece7da'), .94 + rnd() * .1); x.fillRect(x0, y0, w, w); glaze(x0, y0, w, w); }
+          x.fillStyle = 'rgba(0,0,0,.05)'; x.fillRect(x0, y0 + w - 3, w, 3);
+        }
+      } else if (P === 'hex') { // 白色六角马赛克，间或一朵黑色小花（浴室、厨房）
+        x.fillStyle = grout; x.fillRect(0, 0, S, S);
+        const cols = 24, R = S / cols / 1.5, rows = Math.round(S / (R * Math.sqrt(3))), H = S / rows;
+        for (let i = -1; i <= cols + 1; i++) for (let j = -1; j <= rows + 1; j++) {
+          const cx = i * R * 1.5, cy = j * H + (((i % 2) + 2) % 2 ? H / 2 : 0);
+          const ci = ((i % 8) + 8) % 8, cj = ((j % 8) + 8) % 8;
+          const flower = (ci === 3 && cj === 3) || (ci === 3 && (cj === 2 || cj === 4)) || ((ci === 2 || ci === 4) && (cj === 3 || cj === 2));
+          x.fillStyle = flower ? '#1e2422' : shadeHex(o.a || '#eeebe2', .95 + rnd() * .07);
+          x.beginPath(); for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3; x.lineTo(cx + Math.cos(a) * (R - 1.5), cy + Math.sin(a) * (H / 2 - 1.3) / Math.sin(Math.PI / 3)); } x.fill();
+        }
+      } else if (P === 'encaustic') { // 维多利亚几何砖：八角 + 角上的黑色小方砖
+        const n = 8, T = S / n, oc = T * .2929;
+        x.fillStyle = grout; x.fillRect(0, 0, S, S);
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          const x0 = i * T, y0 = j * T, col = (i + j) % 2 ? (o.a || '#a8452e') : (o.b || '#d8c39a');
+          x.fillStyle = shadeHex(col, .92 + rnd() * .12);
+          x.beginPath(); [[oc, 0], [T - oc, 0], [T, oc], [T, T - oc], [T - oc, T], [oc, T], [0, T - oc], [0, oc]].forEach(([a, b2]) => x.lineTo(x0 + a + (a < T / 2 ? 1.5 : -1.5), y0 + b2 + (b2 < T / 2 ? 1.5 : -1.5))); x.fill();
+          x.fillStyle = (i + j) % 2 ? '#d8c39a' : '#a8452e'; x.beginPath(); x.moveTo(x0 + T / 2, y0 + T * .36); x.lineTo(x0 + T * .64, y0 + T / 2); x.lineTo(x0 + T / 2, y0 + T * .64); x.lineTo(x0 + T * .36, y0 + T / 2); x.fill();
+          glaze(x0, y0, T, T);
+        }
+        for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) { x.fillStyle = shadeHex(o.c || '#1c1a18', .9 + rnd() * .2); x.save(); x.translate(i * T, j * T); x.rotate(Math.PI / 4); x.fillRect(-oc * .62, -oc * .62, oc * 1.24, oc * 1.24); x.restore(); }
+      } else if (P === 'glazed') { // 白色釉面方砖（15cm，厨房 / 浴室墙裙），每块颜色微差、釉面高光
+        const n = o.n || 16, T = S / n;
+        x.fillStyle = grout; x.fillRect(0, 0, S, S);
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+          const x0 = i * T + 2, y0 = j * T + 2, w = T - 4;
+          x.fillStyle = shadeHex(o.a || '#ebe8de', .93 + rnd() * .09); x.fillRect(x0, y0, w, w);
+          const g = x.createRadialGradient(x0 + w * .3, y0 + w * .3, 0, x0 + w / 2, y0 + w / 2, w * .75); g.addColorStop(0, 'rgba(255,255,255,.16)'); g.addColorStop(1, 'rgba(0,0,0,.05)'); x.fillStyle = g; x.fillRect(x0, y0, w, w);
+          x.fillStyle = 'rgba(0,0,0,.06)'; x.fillRect(x0, y0 + w - 2, w, 2); x.fillRect(x0 + w - 2, y0, 2, w);
+          if (rnd() < .04) { x.strokeStyle = 'rgba(60,50,40,.25)'; x.lineWidth = 1; x.beginPath(); x.moveTo(x0 + rnd() * w, y0); x.lineTo(x0 + rnd() * w, y0 + w); x.stroke(); } // 细裂
+        }
+      } else if (P === 'terrazzo') { // 人造石研磨（昭和）：灰白底里的大理石碎粒，铜分隔条
+        x.fillStyle = o.a || '#c9c4b8'; x.fillRect(0, 0, S, S);
+        const chips = ['#efebe2', '#8a8478', '#3a3836', '#a85a3a', '#d8cba8', '#6a7a6a'];
+        for (let i = 0; i < 9000; i++) { x.fillStyle = chips[Math.floor(rnd() * chips.length)]; const r = 1 + rnd() * rnd() * 7; x.beginPath(); x.ellipse(rnd() * S, rnd() * S, r, r * (.5 + rnd() * .5), rnd() * 3, 0, TAU); x.fill(); }
+        x.fillStyle = '#9a7a40'; x.fillRect(0, 0, S, 3); x.fillRect(0, 0, 3, S);
+        x.fillStyle = 'rgba(255,255,255,.04)'; for (let i = 0; i < 30; i++) { x.beginPath(); x.ellipse(rnd() * S, rnd() * S, 60 + rnd() * 160, 20 + rnd() * 60, rnd() * 3, 0, TAU); x.fill(); }
+      }
+      noise(x, S, S, 6);
+      return toTex(c, [1 / (o.size || 2.4), 1 / (o.size || 2.4)]);
+    },
+    herringbone(o) { // 人字拼（法式 point de Hongrie）：每列木条斜切 45°，左右两列方向相反，接成连续的 V 字
+      const S = 1024, c = canvas(S), x = c.getContext('2d'), base = o.color || '#6e4528';
+      x.fillStyle = '#1a0f08'; x.fillRect(0, 0, S, S);
+      const ncol = 8, cw = S / ncol, nrow = 22, h = S / nrow;   // 贴图 2.4m：列宽 0.3m，板宽约 0.077m
+      const grain = canvas(Math.ceil(cw * 1.6), Math.ceil(h)), gx = grain.getContext('2d');
+      for (let ci = 0; ci < ncol; ci++) for (let r = -2; r < nrow + 2; r++) {
+        const sl = ci % 2 ? 1 : -1, x0 = ci * cw, y0 = r * h + (sl < 0 ? cw : 0);
+        gx.clearRect(0, 0, grain.width, grain.height);
+        paintGrain(gx, 0, 0, grain.width, grain.height, shadeHex(base, .78 + rnd() * .42), { spacing: 3 + rnd() * 3, depth: 1.2, dark: .35, pores: grain.width * h / 260 });
+        for (const oy of [0, -S, S]) {
+          x.save();
+          x.beginPath(); x.moveTo(x0, y0 + oy); x.lineTo(x0 + cw, y0 + oy + sl * cw); x.lineTo(x0 + cw, y0 + oy + sl * cw + h); x.lineTo(x0, y0 + oy + h); x.closePath(); x.clip();
+          x.translate(x0, y0 + oy); x.rotate(sl * Math.PI / 4); x.drawImage(grain, -4, 0, grain.width, h / Math.SQRT2 + 2);
+          x.restore();
+          // 板缝
+          x.strokeStyle = 'rgba(10,5,2,.75)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(x0, y0 + oy); x.lineTo(x0 + cw, y0 + oy + sl * cw); x.stroke();
+          x.strokeStyle = 'rgba(255,230,190,.07)'; x.lineWidth = 1; x.beginPath(); x.moveTo(x0, y0 + oy + 1.5); x.lineTo(x0 + cw, y0 + oy + sl * cw + 1.5); x.stroke();
+        }
+      }
+      // 列与列之间的接缝
+      x.fillStyle = 'rgba(10,5,2,.7)'; for (let ci = 0; ci <= ncol; ci++) x.fillRect(ci * cw - 1, 0, 2, S);
+      for (let i = 0; i < 30; i++) { const g = x.createRadialGradient(rnd() * S, rnd() * S, 0, rnd() * S, rnd() * S, 80 + rnd() * 200); g.addColorStop(0, 'rgba(0,0,0,.05)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
+      noise(x, S, S, 6);
+      return toTex(c, [1 / (o.size || 2.4), 1 / (o.size || 2.4)]);
+    },
     marble(o) { // 大理石：云纹与石筋
       const S = 512, c = canvas(S), x = c.getContext('2d');
       x.fillStyle = o.color || '#e8e4dc'; x.fillRect(0, 0, S, S);
@@ -837,7 +956,7 @@ window.MMG = window.MMG || {};
   /* 带参数的贴图按 key 缓存 */
   /* 延迟生成：耗时的程序贴图先给一张纯色占位，真正的贴图在开场镜头期间分批生成后替换进去。
    * 载入画面因此从十几秒缩短到几秒；生成顺序固定（先进先出），同一编号的贴图仍然一致。 */
-  const DEFER = new Set(['planks', 'wood', 'wallpaper', 'fabric', 'painting', 'plaster', 'rug', 'stone', 'logs', 'marble', 'carpet', 'leather', 'brick', 'parquet', 'fusuma', 'books', 'globe', 'ceiling', 'clapboard', 'roofTile', 'slate', 'lace', 'tile']);
+  const DEFER = new Set(['planks', 'wood', 'wallpaper', 'fabric', 'painting', 'plaster', 'rug', 'runner', 'floorTile', 'herringbone', 'stone', 'logs', 'marble', 'carpet', 'leather', 'brick', 'parquet', 'fusuma', 'books', 'globe', 'ceiling', 'clapboard', 'roofTile', 'slate', 'lace', 'tile']);
   const PENDING = [];
   MMG.texDefer = false;
   MMG.tex = function (kind, opts) {
@@ -864,7 +983,8 @@ window.MMG = window.MMG || {};
         const real = GEN[job.kind](job.opts), t = job.t;
         t.image = real.image; t.repeat.copy(real.repeat); t.offset.copy(real.offset);
         t.wrapS = real.wrapS; t.wrapT = real.wrapT; t.colorSpace = real.colorSpace; t.anisotropy = real.anisotropy;
-        t.needsUpdate = true;
+        // 占位图可能已经以 4×4 的尺寸上传到显卡（不可变存储）：先释放，下次使用时按新尺寸重新分配
+        t.dispose(); t.needsUpdate = true;
       } catch (e) { console.warn('[tex] deferred', job.kind, e); }
     } while (PENDING.length && performance.now() - t0 < (budget || 8));
     return PENDING.length;
@@ -890,7 +1010,13 @@ window.MMG = window.MMG || {};
     stoneFloor: () => ({ map: MMG.tex('stone', { color: '#7d776c', rows: 6, size: 3 }), roughness: .9 }),
     flagstone: () => ({ map: MMG.tex('stone', { color: '#8b8579', rows: 5, size: 4 }), roughness: .95 }),
     doma: () => ({ map: MMG.tex('ground', { color: '#5a4d3f', size: 3, blob: 8, noise: 24 }), roughness: 1 }),
-    tile: () => ({ map: MMG.tex('stone', { color: '#d9d4c6', rows: 10, size: 2 }), roughness: .3 }),
+    tile: () => ({ map: MMG.tex('floorTile', { pattern: 'glazed', n: 16, size: 2.4, grout: '#b8b2a4' }), roughness: .18, envMap: ENV(), envMapIntensity: .35 }),
+    tileChecker: () => ({ map: MMG.tex('floorTile', { pattern: 'checker', n: 8, size: 2.4 }), roughness: .25, envMap: ENV(), envMapIntensity: .3 }),
+    tileHex: () => ({ map: MMG.tex('floorTile', { pattern: 'hex', size: 1.2 }), roughness: .22, envMap: ENV(), envMapIntensity: .3 }),
+    tileEncaustic: () => ({ map: MMG.tex('floorTile', { pattern: 'encaustic', size: 1.6 }), roughness: .35, envMap: ENV(), envMapIntensity: .2 }),
+    terrazzo: () => ({ map: MMG.tex('floorTile', { pattern: 'terrazzo', size: 1 }), roughness: .2, envMap: ENV(), envMapIntensity: .35 }),
+    marbleChecker: () => ({ map: MMG.tex('floorTile', { pattern: 'marble', n: 4, size: 2.4, grout: '#6a645a' }), roughness: .12, envMap: ENV(), envMapIntensity: .5 }),
+    herringbone: () => ({ map: MMG.tex('herringbone', { color: '#6e4528' }), roughness: .38, envMap: ENV(), envMapIntensity: .22 }),
     hearthTile: () => ({ map: MMG.tex('hearth'), roughness: .35 }),
     // 墙
     stucco: () => ({ map: MMG.tex('plaster', { color: '#e7e0cf' }), roughness: .95 }),

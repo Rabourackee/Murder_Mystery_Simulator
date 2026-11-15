@@ -32,7 +32,7 @@
       <button id="btnMap" class="hbtn"><span data-t="map"></span><kbd>M</kbd></button>
       <button id="btnInsight" class="hbtn"><span id="insightName"></span> <b id="insightUses"></b><kbd>Q</kbd></button>
       <button id="btnAccuse" class="hbtn accuse hidden"><span data-t="accuseBtn"></span></button>
-      <div class="hud-mini"><button id="btnView" class="hbtn sm" data-t-title="viewBtn"><span id="viewName"></span><kbd>V</kbd></button><button id="btnMusic" class="hbtn sm"><span id="musicName"></span><kbd>N</kbd></button></div>
+      <div class="hud-mini"><button id="btnView" class="hbtn sm" data-t-title="viewBtn"><span id="viewName"></span><kbd>V</kbd></button><button id="btnMusic" class="hbtn sm"><span id="musicName"></span><kbd>N</kbd></button><button id="btnMenu" class="hbtn sm"><span data-t="pause.btn"></span><kbd>Esc</kbd></button></div>
     </div>
   </div>
   <div id="crosshair"><i></i></div>
@@ -79,6 +79,7 @@
       <h1 id="gameTitle"></h1>
       <p class="tagline" id="gameTag"></p>
       <nav class="front-menu">
+        <button class="fm main hidden" id="btnContinue"><b data-t="home.continue"></b><small id="continueSub"></small></button>
         <button class="fm main" data-go="scrSetup"><b data-t="home.newCase"></b><small data-t="home.newCaseSub"></small></button>
         <button class="fm" data-go="scrArchive"><b data-t="home.archive"></b><small id="archiveCount"></small></button>
         <button class="fm" data-go="scrHowto"><b data-t="home.howto"></b><small data-t="home.howtoSub"></small></button>
@@ -163,6 +164,7 @@
 <script src="game/js/characters.js"></script>
 <script src="game/js/locations/common.js"></script>
 <script src="game/js/nature.js"></script>
+  <script src="game/js/paintings.js"></script>
 <script src="game/js/locations/island.js"></script>
 <script src="game/js/locations/snow.js"></script>
 <script src="game/js/locations/yakata.js"></script>
@@ -175,6 +177,10 @@
 <script src="game/js/ui.js"></script>
 <script src="game/js/home.js"></script>
 <script src="game/js/main.js"></script>
+<script src="game/js/text/zh-cast.js"></script>
+<script src="game/js/text/zh-world.js"></script>
+<script src="game/js/text/zh-plot.js"></script>
+<script src="game/js/dialogue.js"></script>
 
 <!-- three.js 以 ES 模块从 CDN 载入；游戏本身是普通脚本，因此从 file:// 打开也能运行 -->
 <script type="importmap">

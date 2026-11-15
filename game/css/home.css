@@ -97,3 +97,14 @@ body.locked #stage canvas { cursor: none; }
 .map-floors button { background: #fbf6ea; border: 1px solid rgba(42, 32, 23, .3); padding: 3px 14px; color: var(--paper-ink); font-weight: 600; }
 .map-floors button.on { background: var(--paper-ink); color: var(--paper); }
 .rm .lvtag { font-style: normal; font-size: 11px; color: #8b7a62; margin-left: 6px; }
+
+/* 暂停菜单 */
+.pause-menu { margin-top: 18px; }
+.pause-menu .fm { width: 100%; color: #2a1d12; background: linear-gradient(90deg, rgba(90, 60, 30, .10), rgba(90, 60, 30, 0)); border-left-color: rgba(120, 80, 40, .45); }
+.pause-menu .fm small { color: #7a6650; }
+.pause-menu .fm:hover { background: linear-gradient(90deg, rgba(150, 40, 25, .14), rgba(150, 40, 25, 0)); }
+.pause-menu .fm.main { border-left-color: #a8321e; }
+.pause-menu .fm.ghost b { color: #8a5a20; }
+.pause-confirm { margin-top: 26px; padding: 18px 20px; border-left: 3px solid var(--red-hi); background: rgba(40, 14, 10, .45); }
+.pause-confirm p { margin: 0 0 14px; font-size: 15px; line-height: 1.7; }
+.pm-row { display: flex; gap: 10px; }
