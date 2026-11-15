@@ -119,8 +119,11 @@ window.MMG = window.MMG || {};
   D.gramophone = f => {
     wb(f, .36, .16, .36, 'mahogany', 0, 0, 0); mould(f, .32, .12, .012, .005, 'mahogany', 0, .02, .18, 1);
     f.cyl(.15, .15, .012, 'baize', 0, .16, 0, { seg: 20 }); f.cyl(.14, .14, .004, 'black', 0, .172, 0, { seg: 20 }); f.cyl(.035, .035, .005, 'redCloth', 0, .176, 0, { seg: 10 });
-    sw(f, [[.14, .17, .14, .012], [.14, .25, .14, .012], [.06, .28, .06, .008], [.02, .2, .03, .006]], 'brass', { seg: 5 });
-    turned(f, [[.012, 0], [.02, .15], [.05, .3], [.12, .42], [.24, .5], [.23, .5], [.115, .42], [.045, .3], [.015, .15], [.006, 0]], 1, 1, 'brass', .14, .28, .14, { rx: -1.15, ry: -.6, seg: 14 });
+    // 喇叭装在机箱后角的支架上，向上、向前张开，越过唱片朝着房间（以前朝后指进墙里）；唱臂从喇叭根部伸到唱片上
+    wb(f, .05, .03, .05, 'brass', .12, .16, -.14); f.cyl(.012, .014, .05, 'brass', .12, .19, -.14, { seg: 8 });
+    sw(f, [[.12, .235, -.14, .014], [.11, .25, -.08, .011], [.06, .24, .02, .009], [.035, .215, .06, .007]], 'brass', { seg: 6 });
+    f.cyl(.022, .022, .014, 'chrome', .035, .19, .065, { rx: PI / 2 - .3, seg: 12 }); f.cyl(.002, .001, .016, 'chrome', .035, .177, .07, { seg: 4 }); // 唱头与唱针
+    turned(f, [[.014, 0], [.02, .15], [.045, .3], [.11, .42], [.23, .5], [.22, .5], [.105, .42], [.038, .3], [.013, .15], [.008, 0]], 1, 1, 'brass', .12, .23, -.14, { rx: .95, ry: -.25, seg: 18 });
     f.cyl(.008, .008, .08, 'brass', .18, .08, .0, { rz: PI / 2, seg: 5 }); wb(f, .02, .05, .015, 'black', .22, .06, 0);
   };
   D.radio = (f, era) => {
@@ -146,11 +149,44 @@ window.MMG = window.MMG || {};
     wb(f, .2, .2, .003, 'paper', 0, .16, -.16, { rx: -.5 }); wb(f, .1, .008, .008, 'chrome', -.2, .18, -.1, { rz: .3 });
     f.cyl(.03, .03, .01, 'black', -.1, .14, -.02, { seg: 10 }); f.cyl(.03, .03, .01, 'black', .1, .14, -.02, { seg: 10 });
   };
+  /* 两点之间的圆杆（frame 局部坐标；r0 在 a 端、r1 在 b 端） */
+  const rodAB = (f, a, b, r0, r1, mat, seg) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz);
+    f.cyl(r1, r0, L, mat, a[0], a[1], a[2], { ry: Math.atan2(dx, dz), rx: Math.atan2(Math.hypot(dx, dz), dy), seg: seg || 8 });
+  };
+  /* 地轴倾角 23.4°：地轴、子午环、球体都在同一个 XY 平面里倾斜，子午环通过两极 */
+  const TILT = .41;
+  const globeHead = (f, R, Y, ring) => {
+    f.sphere(R, 'globeMap', 0, Y, 0, { seg: 24, seg2: 16, rz: TILT });
+    K.tor(f, R + .016, ring, 'brass', 0, Y, 0, { rz: TILT, seg: 32 }); // 子午环（整圈，过两极）
+    const ux = -Math.sin(TILT), uy = Math.cos(TILT), h = R + .03;
+    rodAB(f, [-ux * h, Y - uy * h, 0], [ux * h, Y + uy * h, 0], .005, .005, 'brass', 5); // 地轴
+    f.sphere(.009, 'brass', ux * h, Y + uy * h, 0, { seg: 8, seg2: 6 }); f.sphere(.009, 'brass', -ux * h, Y - uy * h, 0, { seg: 8, seg2: 6 });
+  };
+  /* 桌上地球仪 */
   D.globe = f => {
     turned(f, [[0, 0], [1, 0], [.9, .1], [.3, .2], [.25, .7], [.4, .8], [0, .85]], .1, .22, 'walnut', 0, 0, 0, { seg: 12 });
-    f.sphere(.16, 'globeMap', 0, .4, 0, { seg: 18, seg2: 12, rz: .4 });
-    K.tor(f, .172, .007, 'brass', 0, .4, 0, { ry: PI / 2, rz: .4, arc: PI * 1.3, seg: 18 });
-    f.cyl(.006, .006, .38, 'brass', 0, .22, 0, { rz: .4, seg: 5 });
+    const R = .16, Y = .4;
+    f.cyl(.012, .014, Y - R - .02 - .18, 'brass', 0, .18, 0, { seg: 8 }); // 立柱顶到子午环底
+    globeHead(f, R, Y, .007);
+  };
+  /* 落地地球仪（书房 / 图书室 / 塔楼）：三条弯腿从黄铜脚球升到宽木地平环，十字横撑连到车削立柱，立柱托着子午环 */
+  D.floorGlobe = f => {
+    f.block(.7, .7);
+    const R = .24, Y = .92, HR = R + .055;
+    for (let k = 0; k < 3; k++) {
+      const g = f.sub(0, 0, 0, k * PI * 2 / 3 + PI / 6);
+      const foot = [0, .03, .36], knee = [0, .38, .4], top = [0, Y - .004, HR];
+      rodAB(g, foot, knee, .02, .026, 'walnut'); rodAB(g, knee, top, .026, .018, 'walnut');
+      g.sphere(.027, 'walnut', knee[0], knee[1], knee[2], { seg: 8, seg2: 6 });
+      g.sphere(.026, 'brass', 0, .026, .36, { seg: 10, seg2: 8 }); // 黄铜脚球
+      rodAB(g, [0, .22, .05], [0, .22, .38], .013, .013, 'walnut', 6); // 横撑
+    }
+    turned(f, [[0, 0], [.9, 0], [1, .06], [.55, .14], [.6, .4], [.4, .55], [.75, .75], [.5, .9], [.8, 1], [0, 1]], .06, Y - R - .02 - .14, 'walnut', 0, .14, 0, { seg: 12 });
+    // 地平环：宽木环 + 一圈刻度纸带（浮起 3 mm）
+    K.tor(f, HR, .026, 'walnut', 0, Y, 0, { rx: PI / 2, seg: 36, sz: .4 });
+    K.tor(f, HR, .016, 'paperOld', 0, Y + .0135, 0, { rx: PI / 2, seg: 36, sz: .2 });
+    globeHead(f, R, Y, .008);
   };
   D.calendar = (f, era, y) => { const g = new THREE.PlaneGeometry(.3, .42); g.translate(0, y || 1.55, .02); f.geom(g, MMG.localMat('cal' + era.id, MMG.calendarTex(era), { roughness: .9 }), 0, 0, 0, { local: true, cast: false }); for (let k = 0; k < 3; k++) wb(f, .3, .003, .004, 'paper', 0, (y || 1.55) - .21 - k * .003, .018 + k * .002); f.cyl(.006, .006, .02, 'iron', 0, (y || 1.55) + .23, .01 - .01, { rx: PI / 2 }); };
   D.newspaper = (f, era) => { const g = new THREE.BoxGeometry(.34, .008, .24); g.translate(0, .004, 0); f.geom(g, MMG.localMat('news' + era.id, MMG.newsTex(era), { roughness: .95 }), 0, 0, 0, { local: true, ry: .3 }); wb(f, .33, .003, .23, 'paperOld', .01, .008, .005, { ry: .34 }); };
@@ -323,7 +359,19 @@ window.MMG = window.MMG || {};
       const doors = [], wins = [];
       // 门两侧留出贴脸 / 壁柱的宽度，家具才不会嵌进门框
       w.openings.forEach(o => { const isWin = /win|glass/.test(o.kind) && o.kind !== 'glassdoor', m = isWin ? .3 : .45; const iv = [o.at - o.w / 2 - m, o.at + o.w / 2 + m]; (/win|glass/.test(o.kind) && o.kind !== 'glassdoor' ? wins : doors).push(iv); });
-      out.push({ w, ax: w.ax, az: w.az, dx, dz, nx, nz, L, t: w.B ? .08 : .13, floor: sub([[.05, L - .05]], doors), tall: sub([[.05, L - .05]], doors.concat(wins)), decor: sub([[.1, L - .1]], doors.concat(wins)) });
+      out.push({ w, ax: w.ax, az: w.az, dx, dz, nx, nz, L, t: w.t ? w.t / 2 : (w.B ? .08 : .13), floor: sub([[.05, L - .05]], doors), tall: sub([[.05, L - .05]], doors.concat(wins)), decor: sub([[.1, L - .1]], doors.concat(wins)) });
+    });
+    // 墙角：槽位从中心线端点算起，而垂直的那面墙有半个墙厚凸进来。两端各让出相邻墙的半厚 + 3cm，靠角的家具不再插进侧墙
+    out.forEach(s => {
+      [0, 1].forEach(e => {
+        const px = s.ax + s.dx * s.L * e, pz = s.az + s.dz * s.L * e;
+        let m = 0;
+        out.forEach(o => {
+          if (o === s || Math.abs(o.dx * s.dx + o.dz * s.dz) > .5) return;
+          if ([[o.ax, o.az], [o.ax + o.dx * o.L, o.az + o.dz * o.L]].some(([x, z]) => Math.hypot(x - px, z - pz) < .02)) m = Math.max(m, o.t + .03);
+        });
+        if (m > .05) ['floor', 'tall', 'decor'].forEach(k => take(s[k], e ? s.L - m : -1, e ? s.L + 1 : m));
+      });
     });
     return (room._slots = out);
   };
@@ -344,25 +392,44 @@ window.MMG = window.MMG || {};
     if (w.range) { const y = room.y || 0; if (w.range[0] > y + .6 || w.range[1] < y + 1.5) return false; }
     return true;
   };
+  /* 两个凸四边形是否重叠（分离轴）；m = 允许的贴边量 */
+  function quadsOverlap(A, B, m) {
+    for (const P of [A, B]) for (let i = 0; i < P.length; i++) {
+      const a = P[i], b = P[(i + 1) % P.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / L, nz = (b[0] - a[0]) / L;
+      let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
+      A.forEach(p => { const d = p[0] * nx + p[1] * nz; a0 = Math.min(a0, d); a1 = Math.max(a1, d); });
+      B.forEach(p => { const d = p[0] * nx + p[1] * nz; b0 = Math.min(b0, d); b1 = Math.max(b1, d); });
+      if (a1 - m <= b0 || b1 - m <= a0) return false;
+    }
+    return true;
+  }
+  F.quadsOverlap = quadsOverlap;
   /* 在房间墙边找一段宽度 width 的空位，返回朝向室内的 Frame。kind: 'floor' | 'tall' | 'decor' */
   F.against = function (kit, room, width, o = {}) {
     const slots = F.slots(kit, room);
     const kind = o.kind || 'floor';
     const cands = [];
+    // 占用墙面上方（blockDecor：上面挂镜子、或本身很高）的家具也不能摆在窗下——否则镜子挂到窗户上
+    const list = kind === 'floor' && o.blockDecor ? 'tall' : kind;
     slots.forEach(s => {
       if (o.side && !o.side(s)) return;
-      s[kind].forEach(([a, b]) => { if (b - a >= width) cands.push({ s, a, b }); });
+      s[list].forEach(([a, b]) => { if (b - a >= width) cands.push({ s, a, b }); });
     });
     if (!cands.length) return null;
     const depth0 = o.depth || .5;
     // 不挡路：家具的占地不能压在房间的出入口（门、拱口、楼梯的上下口）前方 1m 以内
     const links = (room.links || []).filter(l => l.x != null);
+    // 已经摆下的家具（Frame.block 记录的占地矩形，同一楼层）：靠墙家具的占地不能压上去
+    const foot = kind === 'decor' ? [] : (kit.foot || []).filter(q => Math.abs(q.y - (room.y || 0)) < .6 && q.pts.some(p => p[0] > room.bb[0] - .5 && p[0] < room.bb[2] + .5 && p[1] > room.bb[1] - .5 && p[1] < room.bb[3] + .5));
     const blocked = (s, at) => {
       const off = s.t + depth0 / 2 + (o.gap || 0), cx = s.ax + s.dx * at + s.nx * off, cz = s.az + s.dz * at + s.nz * off;
-      return links.some(l => {
+      if (links.some(l => {
         const rx = l.x - cx, rz = l.z - cz, u = Math.abs(rx * s.dx + rz * s.dz) - width / 2, v = Math.abs(rx * s.nx + rz * s.nz) - depth0 / 2;
         return Math.hypot(Math.max(0, u), Math.max(0, v)) < 1.0;
-      });
+      })) return true;
+      if (!foot.length) return false;
+      const hw = width / 2, hd = depth0 / 2, q = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [cx + s.dx * u + s.nx * v, cz + s.dz * u + s.nz * v]);
+      return foot.some(f => quadsOverlap(q, f.pts, .03));
     };
     const R = () => (o.rng ? o.rng() : Math.random());
     let order;
@@ -387,9 +454,19 @@ window.MMG = window.MMG || {};
     const x = s.ax + s.dx * at + s.nx * (s.t + depth / 2 + (o.gap || 0)), z = s.az + s.dz * at + s.nz * (s.t + depth / 2 + (o.gap || 0));
     const ry = Math.atan2(s.nx, s.nz);
     const fr = kit.f.sub(x, room.y, z, ry);
-    fr.slot = s; fr.at = at;
+    fr.slot = s; fr.at = at; fr.room = room;
     return fr;
   };
+  /* 某个 Frame 处 w×d 的占地是否空着：在房间里、离出入口 ≥ 1m、不压已摆好的家具 */
+  F.free = (kit, room, fr, w, d) => {
+    const q = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => { const p = fr.world(x, 0, z); return [p.x, p.z]; });
+    if (!q.every(p => MMG.pip(p[0], p[1], room.poly))) return false;
+    const c = fr.world(0, 0, 0);
+    if ((room.links || []).some(l => l.x != null && Math.hypot(l.x - c.x, l.z - c.z) < 1.0 + Math.max(w, d) / 2)) return false;
+    return !(kit.foot || []).some(f => Math.abs(f.y - (room.y || 0)) < .6 && quadsOverlap(q, f.pts, .03));
+  };
+  /* 从若干候选位置里挑第一个空着的 */
+  F.pick = (kit, room, frames, w, d) => frames.find(fr => fr && F.free(kit, room, fr, w, d)) || null;
   /* 房间中心（可偏移），朝向 ang */
   F.center = (kit, room, dx, dz, ry) => kit.f.sub(room.c[0] + (dx || 0), room.y, room.c[1] + (dz || 0), ry || 0);
   F.size = room => [room.bb[2] - room.bb[0], room.bb[3] - room.bb[1]];
@@ -407,7 +484,7 @@ window.MMG = window.MMG || {};
       const L = w.len; let dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L, ax = w.ax, az = w.az, flip = false;
       const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
       if (!MMG.pip(mx - dz * .25, mz + dx * .25, room.poly)) { flip = true; ax = w.bx; az = w.bz; dx = -dx; dz = -dz; }
-      const th = (w.B ? (w.A.t || .16) : (w.A.te || .26)) / 2;
+      const th = (w.t || (w.B ? (w.A.t || .16) : (w.A.te || .26))) / 2;
       const ops = w.openings.map(o => {
         const win = /win|glass/.test(o.kind) && o.kind !== 'glassdoor';
         const s = win ? (o.sill != null ? o.sill : .9) : 0, b = (o.base != null ? o.base : room.y) - room.y;
@@ -772,10 +849,10 @@ window.MMG = window.MMG || {};
   R.study = (kit, room, ctx) => {
     for (let k = 0; k < 3; k++) { const b = F.against(kit, room, 1.6, { kind: 'tall', depth: .4, rng: ctx.rng }); if (b) P.bookshelf(b, { w: 1.6, h: Math.min(2.6, room.h - .5) }); }
     const c = F.center(kit, room, 0, 0, ctx.rng() < .5 ? 0 : PI / 2);
-    P.desk(c, { w: 1.6, era: ctx.era }); P.chair(c.sub(0, 0, -.55, 0), { seat: 'leather' }); D.typewriter(c.sub(.35, .79, .05));
+    P.desk(c, { w: 1.6, era: ctx.era }); P.chair(c.sub(0, 0, .6, PI), { seat: 'leather' }); D.typewriter(c.sub(.35, .79, .05));
     if (ctx.era.phone !== 'wall') D.phone(c.sub(.65, .79, -.2), ctx.era);
     D.books(c.sub(-.1, .79, -.2), 3);
-    D.globe(F.center(kit, room, 1.4, 1.2));
+    { const g = F.pick(kit, room, [[1.4, 1.2], [-1.4, 1.2], [1.4, -1.2], [-1.4, -1.2], [1.9, 0], [-1.9, 0]].map(([x, z]) => F.center(kit, room, x, z)), .72, .72); if (g) D.floorGlobe(g); }
     P.rug(F.center(kit, room), { w: 3, d: 2.2, mat: 'carpetRed' });
     const a = F.against(kit, room, .9, { depth: .8, rng: ctx.rng }); if (a) { P.armchair(a, { mat: 'leather' }); D.ashtray(a.sub(.6, .55, 0)); }
     const fp = F.against(kit, room, 1.8, { kind: 'tall', depth: .5, rng: ctx.rng }); if (fp && ctx.rng() < .5) P.fireplace(fp, { w: 1.5, mat: 'brick', marble: true, ch: room.h - 1.27 });
@@ -794,7 +871,7 @@ window.MMG = window.MMG || {};
     P.sofa(s1, { w: 2 }); P.sofa(s2, { w: 2 }); const t = F.center(kit, room, 0, .3); P.table(t, { w: 1.1, d: .6, h: .45, wood: 'mahogany' }); D.ashtray(t.sub(.2, .45, 0)); D.cards(t.sub(-.2, .45, .05));
     const ub = F.against(kit, room, .4, { depth: .3, rng: ctx.rng }); if (ub) D.umbrellaStand(ub);
     const cr = F.against(kit, room, .5, { blockDecor: true, depth: .5, rng: ctx.rng }); if (cr) D.coatRack(cr);
-    const ct = F.against(kit, room, .9, { depth: .45, rng: ctx.rng }); if (ct) { P.table(ct, { w: .9, d: .42, h: .82, wood: 'mahogany' }); D.vase(ct.sub(.25, .82, 0)); D.salver(ct.sub(-.2, .82, 0)); P.mirror(ct.sub(0, 0, -.2), { w: .7, h: 1.0, y: 1.25 }); }
+    const ct = F.against(kit, room, .9, { blockDecor: true, depth: .45, rng: ctx.rng }); if (ct) { P.table(ct, { w: .9, d: .42, h: .82, wood: 'mahogany' }); D.vase(ct.sub(.25, .82, 0)); D.salver(ct.sub(-.2, .82, 0)); P.mirror(ct.sub(0, 0, -.2), { w: .7, h: 1.0, y: 1.25 }); }
     for (let k = 0; k < 2; k++) { const p = F.against(kit, room, .5, { depth: .45, rng: ctx.rng }); if (p) P.palm(p); }
     wallDecor(kit, room, ctx, 3);
     const pt = F.onWall(kit, room, 1.4, { prefer: 'long' }); if (pt) P.painting(pt, { w: 1.1, h: 1.4, y: Math.min(2.4, room.h - 1.4), portrait: true, railY: F.railY(room) });
@@ -806,7 +883,7 @@ window.MMG = window.MMG || {};
     ctx.seats = P.diningSet(F.center(kit, room, 0, 0, ang), { n: Math.max(6, ctx.seatsNeeded || 8) });
     const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); D.teaSet(sb.sub(-.3, .94, 0)); }
     const sb2 = F.against(kit, room, 1.2, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb2) { P.cabinet(sb2, { w: 1.2, h: 1.6 }); }
-    const g = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (g && ctx.era.id !== 'taisho') D.radio(g.sub(0, 0, 0), ctx.era); else if (g) D.gramophone(g);
+    const g = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (g && ctx.era.id !== 'taisho') D.radio(g.sub(0, 0, 0), ctx.era); else if (g) D.gramophone(g);
     wallDecor(kit, room, ctx, 3);
     lightRoom(kit, room, ctx, { chandelier: true, r: .7, i: 13 });
   };
@@ -822,7 +899,7 @@ window.MMG = window.MMG || {};
     P.table(c.sub(0, 0, -.5), { w: 1.2, d: .6, h: .45, wood: 'walnut' }); D.sakeSet(c.sub(.3, .45, -.5)); D.cards(c.sub(-.2, .45, -.5));
     P.rug(c.sub(0, 0, -.3), { w: 3.6, d: 2.6, mat: 'carpetRed' });
     const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi && ctx.rng() < .7) ctx.piano = P.piano(pi.sub(0, 0, 0, 0));
-    const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
+    const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; }
     const sk = F.against(kit, room, 1.1, { depth: .2, rng: ctx.rng }); if (sk) P.skis(sk);
@@ -982,11 +1059,14 @@ window.MMG = window.MMG || {};
   };
   R.chapel = (kit, room, ctx) => {
     const a = F.against(kit, room, 1.8, { kind: 'tall', depth: .8, prefer: 'long', center: true });
-    if (a) { P.altar(a); a.box(.12, 1.4, .08, 'gold', 0, 1.3, -.32); a.box(.7, .12, .08, 'gold', 0, 1.6, -.32); /* 倒置的十字 */ }
+    // 馆里的“倒置的礼拜堂”（生成器给的房名）与逆十字馆的礼拜堂整个是倒置的（长椅倒挂在天花板上、烛台吊灯立在地上，见 yakata.js variantDecor），十字架也倒置；
+    // 其余礼拜堂是正常的：正十字、地上的长椅、吊灯
+    const inv = !!(ctx.yk && (ctx.yk.variant === 'invcross' || /倒置/.test(room.name || '')));
+    if (a) { P.altar(a); a.box(.12, 1.4, .08, 'gold', 0, 1.3, -.32); a.box(.7, .12, .08, 'gold', 0, inv ? 1.6 : 2.3, -.32); }
     const c = a ? a.sub(0, 0, 2.2) : F.center(kit, room);
-    for (let r = 0; r < 3; r++) [-1, 1].forEach(s => P.bench(c.sub(s * .9, 0, r * 1.1), { w: 1.3, wood: 'darkTimber' }));
+    if (!inv) for (let r = 0; r < 3; r++) [-1, 1].forEach(s => P.bench(c.sub(s * .9, 0, r * 1.1), { w: 1.3, wood: 'darkTimber' }));
     for (let k = 0; k < 4; k++) { const fr = F.against(kit, room, .3, { depth: .3, rng: ctx.rng }); if (fr) { fr.cyl(.08, .1, 1.2, 'brass', 0, 0, 0); D.candle(fr.sub(0, 1.2, 0)); } }
-    lightRoom(kit, room, ctx, { chandelier: true, i: 7, r: .5 });
+    lightRoom(kit, room, ctx, { chandelier: !inv, i: 7, r: .5 });
   };
   R.towerHall = (kit, room, ctx) => {
     const c = F.center(kit, room);
@@ -996,8 +1076,8 @@ window.MMG = window.MMG || {};
   };
   R.tower = (kit, room, ctx) => { // 塔顶观景室
     const c = F.center(kit, room); P.telescope(c.sub(.8, 0, -.6));
-    P.armchair(c.sub(-.6, 0, .5, PI * .8), { mat: 'leather' }); P.roundTable(c.sub(-.1, 0, .2), { r: .35 }); D.decanter(c.sub(-.1, .74, .2));
-    D.globe(c.sub(1, 0, .9)); D.books(c.sub(-.2, .74, .1), 2);
+    P.armchair(c.sub(-.6, 0, .5, PI * .8), { mat: 'leather' }); P.roundTable(c.sub(.05, 0, -.2), { r: .35 }); D.decanter(c.sub(.05, .74, -.2));
+    D.floorGlobe(c.sub(1, 0, .9)); D.books(c.sub(-.08, .74, -.3), 2);
     const s = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng: ctx.rng }); if (s) P.bookshelf(s, { w: 1.4, h: 2 });
     lightRoom(kit, room, ctx, { i: 5 });
   };

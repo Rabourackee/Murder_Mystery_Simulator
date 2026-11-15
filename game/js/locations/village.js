@@ -802,7 +802,7 @@ MMG.LOC = MMG.LOC || {};
     }
     for (let t = 0; t < tiers; t++) {
       const y = .95 + t * .38;
-      f.cyl(.03, .03, len + .3, 'bamboo', 0, y, 0, { rz: PI / 2, seg: 5 });
+      f.cyl(.03, .03, len + .3, 'bamboo', (len + .3) / 2, y, 0, { rz: PI / 2, seg: 5 }); // 居中（圆柱从底端长出）
       for (let x = -len / 2 + .12; x < len / 2 - .1; x += .21 + rng() * .04) {
         [-1, 1].forEach(s => f.box(.13, .42, .07, 'hay', x, y - .38, s * .05, { rx: s * .22, rz: (rng() - .5) * .1 }));
         f.box(.13, .06, .14, '#b39b5c', x, y + .02, 0);
@@ -1418,7 +1418,8 @@ MMG.LOC = MMG.LOC || {};
 
       /* —— 地形 —— */
       const cxC = (wx + ex1) / 2, czC = (zN + zS) / 2;
-      const gateX = rng.pick([(Xd + Xm) / 2, W * .3, W * .5]);
+      // 表门正对式台玄关（只错开一点，免得从门口一眼望穿玄关）；以前会随机落到宅子另一头，走到玄关要斜穿整个前庭
+      const gateX = (Xd + Xm) / 2 + rng.pick([0, 0, .9, -.9]);
       const zG = zS + 34; // 吊桥所在的峡谷
       const inC = (x, z) => x > wx - 1.5 && x < ex1 + 1.5 && z > zN - 1.5 && z < zS + 1.5;
       kit.groundFn = (x, z) => {
@@ -1573,8 +1574,12 @@ MMG.LOC = MMG.LOC || {};
       });
 
       /* —— 庭院：池、石灯笼、黑松、枯山水、踏石 —— */
-      const pcx = W * (rng.chance(.5) ? .35 : .65), pcz = ZF + GD * .55;
+      const pLeft = rng.chance(.5), pcz = ZF + GD * .55;
       const prx = rng.pick([2.6, 3.2, 3.8]), prz = rng.pick([1.6, 2]);
+      // 池子放在门—玄关这条通路的一侧，不挡在进门的正前方
+      const pAx = (Xd + Xm) / 2, pc = [];
+      for (let t = .12; t <= .88; t += .04) { const x = W * t; if (x - prx > wx0 + 1 && x + prx < ex1 - 1 && Math.abs(x - gateX) > prx + 2.6 && Math.abs(x - pAx) > prx + 1.8) pc.push(x); }
+      const pcx = pc.length ? (pLeft ? pc[Math.floor(pc.length * .3)] : pc[Math.floor(pc.length * .7)]) : (gateX > W / 2 ? W * .2 : W * .8);
       const pond = new THREE.Mesh(new THREE.CircleGeometry(1, 28), MMG.mat('water')); pond.rotation.x = -PI / 2; pond.scale.set(prx, prz, 1); pond.position.set(pcx, .03, pcz); pond.receiveShadow = true; kit.dyn(pond, 'fx');
       for (let a = 0; a < PI * 2; a += .45) P.rock(kit.f.sub(pcx + Math.cos(a) * (prx + .2), 0, pcz + Math.sin(a) * (prz + .2), a), .25 + rng() * .25, 'mossStone');
       for (let j = -1; j <= 1; j++) kit.circle(pcx + j * prx * .55, pcz, prz * .9);
@@ -1670,6 +1675,7 @@ MMG.LOC = MMG.LOC || {};
       const isWin = o => /win|glass/.test(o.kind) && o.kind !== 'glassdoor';
       const minus = (ivs, cuts) => { let r = ivs; cuts.forEach(([c0, c1]) => { const n = []; r.forEach(([a, b]) => { if (c1 <= a || c0 >= b) n.push([a, b]); else { if (c0 > a) n.push([a, c0]); if (c1 < b) n.push([c1, b]); } }); r = n; }); return r.filter(([a, b]) => b - a > .12); };
       const exterior = (kit.walls || []).filter(w => !w.B && !w.open && houseIds.has(w.A.id));
+      const cornerPosts = new Set();
       exterior.forEach(w => {
         const A = w.A, L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L;
         let nx = -dz, nz = dx, flip = 1;
@@ -1721,11 +1727,22 @@ MMG.LOC = MMG.LOC || {};
           });
           return;
         }
-        // 柱（避开门窗）
+        // 柱（避开门窗）。外转角处的柱移到两面墙外皮的交点上（墙只建到中心线，外角会露出一条墙端的白缝）；
+        // 两面墙算出的是同一根隅柱，只建一次
         const n = Math.max(1, Math.round(L / 1.82)), postAt = [];
+        const inHouse = p => rooms.some(r => !r.outdoor && r.y < topw - .3 && r.y + r.h > y0w + .3 && MMG.pip(p.x, p.z, r.poly));
         for (let i = 0; i <= n; i++) {
-          const at = i * L / n;
+          let at = i * L / n;
           if (w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + .1)) continue;
+          if (i === 0 || i === n) {
+            const sg = i === 0 ? -1 : 1, s = at + sg * .3;
+            if (!inHouse(wf.world(lx(s), 0, -.3)) && !inHouse(wf.world(lx(s), 0, fz + .3))) {
+              at += sg * off;
+              const p = wf.world(lx(at), 0, off), key = Math.round(p.x * 20) + ',' + Math.round(p.z * 20) + ',' + y0w.toFixed(1) + ',' + topw.toFixed(1);
+              if (cornerPosts.has(key)) { postAt.push(at); continue; }
+              cornerPosts.add(key);
+            }
+          }
           wf.box(.15, topw - y0w, .15, 'darkTimber', lx(at), y0w, off);
           postAt.push(at);
         }
@@ -1754,6 +1771,16 @@ MMG.LOC = MMG.LOC || {};
             else for (let s = s0 + .225; s < s1 - .05; s += .45) wf.box(.035, kh, .025, '#17110c', lx(s), y0, fz + .03);
             wf.box(s1 - s0 + .02, .035, .07, 'darkTimber', m, y0 + kh, fz + .035);
           });
+          // 窗下也是腰板：只是止于窗台下（以前窗洞一律从地面切开，窗下露出一块白墙）
+          w.openings.forEach(o => {
+            if (!isWin(o)) return;
+            const sillY = (o.base != null ? o.base : A.y) + (o.sill != null ? o.sill : .9), hk = Math.min(kh, sillY - y0 - .015);
+            if (hk < .12 || sillY >= y0 + kh - .05) return;
+            const s0 = o.at - o.w / 2 - .05, s1 = o.at + o.w / 2 + .05, m = lx(o.at);
+            wf.box(s1 - s0, hk, .025, 'darkTimber', m, y0, fz + .013);
+            if (doma) for (let y = y0 + .15; y < y0 + hk; y += .15) wf.box(s1 - s0, .02, .02, '#17110c', m, y, fz + .03);
+            else for (let s = s0 + .225; s < s1 - .05; s += .45) wf.box(.035, hk, .025, '#17110c', lx(s), y0, fz + .03);
+          });
         }
         // 门窗外侧
         w.openings.forEach(o => {
@@ -1772,9 +1799,7 @@ MMG.LOC = MMG.LOC || {};
             if (A.y > .2 && A.level === 0) { wf.box(1.15, A.y - .16, .55, 'stoneGrey', x, 0, fz + .42); wf.box(.7, .1, .45, 'mossStone', x + .1, 0, fz + 1.05); } // 沓脱石
             if (A.id === 'genkan') { // 大户：门槛石、上方的大庇格子与家号的暖帘
               wf.box(o.w + .5, .1, .5, 'stoneGrey', x, 0, fz + .3);
-              const nm = MMG.localMat('norenHonke', MMG.tex('noren', { char: '本', color: '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
-              const g = new THREE.PlaneGeometry(o.w + .2, .7); g.translate(0, base + (o.hh || 2.4) - .35, 0);
-              wf.geom(g, nm, x, 0, fz + .1, { local: true, cast: false });
+              MMG.norenPanels(kit, wf.sub(x, base + (o.hh || 2.4), fz + .1, 0), o.w + .2, .7, { char: '本', color: '#1f2a44' }, { n: 2 }); // 家号暖帘：两片，有人进出时掀起
               wf.box(o.w + .4, .06, .06, 'bamboo', x, base + (o.hh || 2.4) + .02, fz + .1);
             }
           }

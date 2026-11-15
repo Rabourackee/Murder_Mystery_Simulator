@@ -547,15 +547,18 @@ window.MMG = window.MMG || {};
       for (let i = 0; i < 400; i++) { x.fillStyle = 'rgba(0,0,0,.08)'; x.fillRect(rnd() * W, rnd() * H, 1, 1); }
       return clampT(toTex(c));
     },
-    noren(o) { // 暖帘：一张贴图跨全部分片
-      const c = canvas(512), x = c.getContext('2d');
-      x.fillStyle = o.color || '#1f2a44'; x.fillRect(0, 0, 512, 512);
-      for (let i = 0; i < 6000; i++) { x.fillStyle = 'rgba(255,255,255,.03)'; x.fillRect(rnd() * 512, rnd() * 512, 1, 3); }
-      x.fillStyle = '#f2ead8'; x.font = 'bold 240px "Shippori Mincho", serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(o.char || '湯', 256, 250);
-      x.fillStyle = 'rgba(242,234,216,.85)'; x.fillRect(0, 470, 512, 6); x.fillRect(0, 484, 512, 3);
-      // 染色的不匀
-      for (let i = 0; i < 20; i++) { const g = x.createRadialGradient(rnd() * 512, rnd() * 512, 0, rnd() * 512, rnd() * 512, 100); g.addColorStop(0, 'rgba(0,0,0,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, 512, 512); }
+    noren(o) { // 暖帘：一张贴图跨全部分片。画布按暖帘的宽高比（o.aspect = 宽/高），不再把正方形贴图横向拉长；
+      // 每个字占一栏（o.cols 栏 = 分片数，字居中在各自的分片上），字号按栏宽与高度取小，多字的屋号不会被裁掉
+      const chars = [...(o.char || '湯')], A = Math.max(.6, Math.min(4, o.aspect || 1));
+      const W = 1024, H = Math.round(W / A), c = canvas(W, H), x = c.getContext('2d');
+      x.fillStyle = o.color || '#1f2a44'; x.fillRect(0, 0, W, H);
+      for (let i = 0; i < W * H / 45; i++) { x.fillStyle = 'rgba(255,255,255,.03)'; x.fillRect(rnd() * W, rnd() * H, 1, 3); }
+      const cols = Math.max(chars.length, o.cols || chars.length), cw = W / cols;
+      const fs = Math.min(H * .5, cw * .78);
+      x.fillStyle = '#f2ead8'; x.font = `bold ${Math.round(fs)}px "Shippori Mincho", serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      chars.forEach((ch, i) => x.fillText(ch, W / 2 + (i - (chars.length - 1) / 2) * cw, H * .44)); // 字数少于分片时整组居中（单字跨在两片的接缝上）
+      x.fillStyle = 'rgba(242,234,216,.85)'; x.fillRect(0, H * .9, W, H * .012); x.fillRect(0, H * .93, W, H * .006);
+      for (let i = 0; i < 20; i++) { const g = x.createRadialGradient(rnd() * W, rnd() * H, 0, rnd() * W, rnd() * H, H * .25); g.addColorStop(0, 'rgba(0,0,0,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
       return clampT(toTex(c));
     },
     sign(o) { // 木牌 / 门牌

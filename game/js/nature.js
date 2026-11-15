@@ -1100,15 +1100,16 @@ float wR = mix(.06, .75, foam);
     if (hi) for (let k = 0; k < 6; k++) { const y = h * (.1 + r() * .17), a = r() * TAU, l = .3 + r() * .6; tube(B, [[0, y, 0, .035], [Math.cos(a) * l, y - .12, Math.sin(a) * l, .008]], 3, {}); } // 枯枝残桩
   }
 
+  const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   function bMomi(pt, r, h, o) { // 冷杉：层层平展的枝盘（雪中可积雪）
-    const hi = o.hi, B = pt('bark:fir'), L = pt('leaf:fir'), Sn = o.snow ? pt('snowcard') : null;
+    const hi = o.hi, B = pt('bark:fir'), L = pt('leaf:sugi'), Sn = o.snow ? pt('snowcard') : null; // 针叶团用杉的簇状叶片（鱼骨状的冷杉叶片在雪里像羽毛）
     const r0 = .08 + h * .016, pts = [];
     for (let k = 0; k <= (hi ? 6 : 3); k++) { const t = k / (hi ? 6 : 3), y = -.3 + t * (h + .3); pts.push([0, y, 0, Math.max(.025, r0 * (1 - t * .92) * (1 + .4 * Math.exp(-Math.max(0, y) * 2.5)))]); }
     tube(B, pts, hi ? 8 : 5, { uRep: 2, vS: 1.2, wind: p => sw(p[1] / h) * .6 });
     const nT = hi ? clamp(Math.round(h / 1.05), 7, 11) : 5;
     { // 暗色内芯：挡住树冠里的空隙，让整棵树有体量
       const C = pt('core'), ring = [], NS = hi ? 8 : 6, ys = [h * .16, h * .4, h * .65, h * .86, h * .99];
-      ys.forEach((y, k) => { const R = k === ys.length - 1 ? .02 : (h * .27 * (1 - (y / h - .2) / .76) + .3) * .42; ring.push(C.cnt); for (let j = 0; j <= NS; j++) { const a = j / NS * TAU; C.v(Math.cos(a) * R, y, Math.sin(a) * R, Math.cos(a), .35, Math.sin(a), j / NS, y, sw(y / h) * .6); } });
+      ys.forEach((y, k) => { const R = k === ys.length - 1 ? .02 : (h * .27 * (1 - (y / h - .2) / .76) + .3) * .28; /* 内芯缩小：只填缝，不再露出一个深色的大圆锥 */ ring.push(C.cnt); for (let j = 0; j <= NS; j++) { const a = j / NS * TAU; C.v(Math.cos(a) * R, y, Math.sin(a) * R, Math.cos(a), .35, Math.sin(a), j / NS, y, sw(y / h) * .6); } });
       for (let k = 0; k < ring.length - 1; k++) for (let j = 0; j < NS; j++) { const a = ring[k] + j, b = ring[k + 1] + j; C.q(a, b, b + 1, a + 1); }
     }
     for (let k = 0; k < nT; k++) {
@@ -1120,14 +1121,23 @@ float wR = mix(.06, .75, foam);
         const p0 = [dx * .1, y, dz * .1], pm = [dx * Lb * .5, y - droop * .3, dz * Lb * .5], p1 = [dx * Lb, y - droop, dz * Lb];
         const wf = p => sw(p[1] / h) * .7 + Math.hypot(p[0], p[2]) / (R + 1) * .25;
         if (hi && t < .35) tube(B, [[...p0, .045 + .03 * (1 - t)], [...pm, .022], [...p1, .007]], 3, { vS: 1, wind: wf });
-        const side = [-dz, 0, dx], nf = p => norm([p[0] / (R + .5) * .5, .85, p[2] / (R + .5) * .5]);
-        const segs = [[p0, pm, 1], [pm, add(p1, [dx, 0, dz], .1), .78]];
-        segs.forEach(([q0, q1, wk]) => {
+        const side = [-dz, 0, dx];
+        // 枝上的针叶团：沿枝条放几簇交叉的叶片（与杉相同的做法），越往枝梢越小——外形饱满，不再是两片扁平的长叶片
+        const nc = hi ? 3 : 2;
+        for (let j = 0; j < nc; j++) {
+          const u = (j + 1) / nc, q = u < .5 ? lerp3(p0, pm, u * 2) : lerp3(pm, p1, (u - .5) * 2);
+          const sz = (.75 + R * .3) * (1.15 - u * .45) * (hi ? 1 : 1.35) * (.85 + .3 * r());
+          const nf = p => norm([(p[0] - q[0]) * .6 + dx * .5, .7 + (p[1] - q[1]) / sz * .4 + t * .25, (p[2] - q[2]) * .6 + dz * .5]);
+          const ncard = hi ? 3 : 2;
+          for (let c = 0; c < ncard; c++) {
+            const ca = a + PI / 2 + c * PI / ncard + (r() - .5) * .4, tl = .25 + r() * .3;
+            card(L, [q[0], q[1] + sz * .06, q[2]], [Math.cos(ca), 0, Math.sin(ca)], norm([dx * tl, 1, dz * tl]), sz * 1.3, sz * .85, nf, wf);
+          }
+        }
+        if (Sn) [[p0, pm, 1], [pm, add(p1, [dx, 0, dz], .1), .78]].forEach(([q0, q1, wk]) => { // 枝盘上的积雪
           const ay = norm([q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]]), ln = Math.hypot(q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]) * 1.15;
-          const c = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2, (q0[2] + q1[2]) / 2];
-          // 枝叶片绕枝轴倾斜（平视时不再是一条线）；低模交叉两片
-          (hi ? [(b + k) % 2 ? .38 : -.38, (b + k) % 2 ? -1.25 : 1.25] : [.7, -.7]).forEach(th => card(L, c, ay, rot(side, ay, th), ln, (Lb * 1.05 + .45) * wk * (Math.abs(th) > 1 ? .7 : 1), nf, wf));
-          if (Sn) card(Sn, [c[0], c[1] + .07 + .03 * wk, c[2]], ay, side, ln * .92, (Lb * .62 + .2) * wk, () => [0, 1, 0], wf);
+          const c = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2 + .12 + .03 * wk, (q0[2] + q1[2]) / 2];
+          card(Sn, c, ay, side, ln * .92, (Lb * .62 + .3) * wk, () => [0, 1, 0], wf);
         });
       }
     }
@@ -1927,7 +1937,7 @@ float wR = mix(.06, .75, foam);
   };
   /* 林：沿用调用方的 o.rng（消耗次数与旧实现相同），另以私有种子补植以加密林相 */
   const MIX = {
-    snow: [['sugi', .38], ['momi', .47], ['keyaki', .15]],
+    snow: [['sugi', .5], ['momi', .35], ['keyaki', .15]],
     broad: [['keyaki', .22], ['kusunoki', .18], ['momiji', .14], ['sugi', .26], ['akamatsu', .14], ['kaki', .06]],
     village: [['sugi', .46], ['akamatsu', .18], ['momiji', .12], ['keyaki', .12], ['kusunoki', .06], ['kaki', .06]]
   };

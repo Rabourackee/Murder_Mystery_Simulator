@@ -1144,7 +1144,7 @@ MMG.LOC = MMG.LOC || {};
   function variantDecor(kit, plan, ctx, res) {
     const v = ctx.variant;
     // 倒置的礼拜堂：长椅倒挂在天花板上，吊灯朝上“立”在地上
-    const ch = plan.byKind.chapel && kit.roomById[plan.byKind.chapel.id];
+    const ch0 = plan.byKind.chapel && kit.roomById[plan.byKind.chapel.id], ch = ch0 && (v === 'invcross' || /倒置/.test(ch0.name || '')) ? ch0 : null; // 倒置的礼拜堂（同 R.chapel 的判断）
     if (ch) {
       const cc = F.center(kit, ch), [w, d] = F.size(ch), ry = w > d ? PI / 2 : 0, cf = F.center(kit, ch, 0, 0, ry);
       for (let r = 0; r < 4; r++) [-1, 1].forEach(s => {
@@ -1216,7 +1216,7 @@ MMG.LOC = MMG.LOC || {};
     const cl = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (cl) { ctx.clock = P.grandClock(cl, { hh: 3, mm: 10 }); }
     const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
-    const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
+    const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     const bp = F.onWall(kit, room, 1.4, { prefer: 'long' }); if (bp) { bp.box(1.3, .9, .03, 'walnut', 0, 1.5, 0); bp.box(1.2, .8, .01, 'clothBlue', 0, 1.55, .02); for (let k = 0; k < 5; k++) bp.box(1.0, .005, .012, 'white', 0, 1.65 + k * .12, .03); }
     F.wallDecor(kit, room, ctx, 3);
     if (room.h > 6) { const c = F.center(kit, room); MMG.L.fac.rod(c, [0, room.h, 0], [0, 5.6, 0], .012, 'brass'); P.chandelier(c, 5.6, { r: 1.0, i: 16, range: 16 }); }
@@ -1237,7 +1237,7 @@ MMG.LOC = MMG.LOC || {};
     ctx.seats = seats;
     const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng, side: notN }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
-    const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng, side: notN }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
+    const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng, side: notN }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     F.wallDecor(kit, room, ctx, 2);
     if (ctx.yk && ctx.yk.noWin) for (let k = 0; k < 4; k++) { const fr = F.onWall(kit, room, .4, {}); if (fr) P.sconce(fr, 2.6); }
   };
@@ -1297,7 +1297,7 @@ MMG.LOC = MMG.LOC || {};
       const a = k / 8 * PI * 2 + PI / 8, rr = v === 'spiral' ? 4.2 : v === 'birdcage' ? 3.5 : 3.9;
       if (inStair(a) || Math.abs(Math.sin(a) - 1) < .08) continue;
       if (v === 'spiral' && (k % 2)) continue;
-      P.bench(c.sub(Math.cos(a) * rr, 0, Math.sin(a) * rr, -a + PI / 2), { w: 1.5, wood: 'walnut' });
+      const bf = c.sub(Math.cos(a) * rr, 0, Math.sin(a) * rr, -a + PI / 2); if (F.free(kit, room, bf, 1.5, .5)) P.bench(bf, { w: 1.5, wood: 'walnut' }); // 不压柱子 / 雕像、不挡门
     }
     // 壁灯、人偶、肖像
     for (let k = 0; k < 6; k++) { const fr = F.onWall(kit, room, .5, { rng: ctx.rng }); if (fr) P.sconce(fr, 2.7); }
@@ -1330,7 +1330,7 @@ MMG.LOC = MMG.LOC || {};
       if (sx === cs && sz === 1) return;
       const f = kit.f.sub(sx * 4.2, 0, sz * 4.2, Math.atan2(-sx, -sz));
       if (i % 2) { P.sofa(f, { mat: 'velvetRed' }); P.roundTable(f.sub(0, 0, 1.0), { r: .35 }); D.decanter(f.sub(0, .74, 1.0)); }
-      else { P.armchair(f.sub(-.6, 0, 0), { mat: 'leather' }); P.armchair(f.sub(.6, 0, 0), { mat: 'leather' }); D.globe(f.sub(0, 0, .9)); }
+      else { P.armchair(f.sub(-.6, 0, 0), { mat: 'leather' }); P.armchair(f.sub(.6, 0, 0), { mat: 'leather' }); D.floorGlobe(f.sub(0, 0, .9)); }
     });
     for (let k = 0; k < 3; k++) { const fr = F.against(kit, room, .7, { depth: .5, rng: ctx.rng }); if (fr) (k % 2 ? D.bust : D.armor)(fr); }
     for (let k = 0; k < 6; k++) { const fr = F.onWall(kit, room, .5, { rng: ctx.rng }); if (fr) P.sconce(fr, 2.7); }

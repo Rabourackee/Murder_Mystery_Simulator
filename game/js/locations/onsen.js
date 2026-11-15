@@ -257,7 +257,7 @@ MMG.L = MMG.L || {};
     }
     const g2 = F.against(kit, room, .8, { depth: .6, rng: ctx.rng }); if (g2) D.goBoard(g2);
     const tb = F.against(kit, room, 1, { depth: .5, rng: ctx.rng }); if (tb) { P.lowTable(tb, { w: .9, d: .5, tea: false }); D.hanafuda(tb.sub(0, .36, 0)); D.ashtray(tb.sub(.3, .36, .1)); }
-    const rd = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (rd) { if (ctx.era.id === 'taisho') D.gramophone(rd); else D.radio(rd, ctx.era); }
+    const rd = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (rd) { if (ctx.era.id === 'taisho') D.gramophone(rd); else D.radio(rd, ctx.era); }
     F.wallDecor(kit, room, ctx, 2);
     F.light(kit, room, ctx, { paper: true, i: 5 });
   };
@@ -296,7 +296,7 @@ MMG.L = MMG.L || {};
     D.teaSet(c.sub(0, .36, 0), true); D.newspaper(c.sub(.4, .36, .1), ctx.era);
     const sh = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng: ctx.rng }); if (sh) { P.bookshelf(sh, { w: 1.4, h: 1.7, wood: 'hinoki' }); D.kokeshi(sh.sub(-.4, 1.7, 0)); }
     const gb = F.against(kit, room, .8, { depth: .6, rng: ctx.rng }); if (gb) D.goBoard(gb);
-    const rd = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (rd) { P.cabinet(rd, { w: .5, h: .7, wood: 'keyaki' }); if (ctx.era.id === 'taisho') D.gramophone(rd.sub(0, .7, 0)); else D.radio(rd.sub(0, .7, 0), ctx.era); }
+    const rd = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (rd) { P.cabinet(rd, { w: .5, h: .7, wood: 'keyaki' }); if (ctx.era.id === 'taisho') D.gramophone(rd.sub(0, .7, 0)); else D.radio(rd.sub(0, .7, 0), ctx.era); }
     const hb = F.against(kit, room, .6, { depth: .6, rng: ctx.rng }); if (hb) { P.hibachi(hb); D.tetsubin(hb.sub(0, .38, 0)); }
     const ik = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (ik) { P.cabinet(ik, { w: .5, h: .6, wood: 'darkTimber' }); D.ikebana(ik.sub(0, .6, 0)); }
     const cl = F.onWall(kit, room, .5, { rng: ctx.rng }); if (cl) D.wallClock(cl, 2.1);
@@ -322,7 +322,7 @@ MMG.L = MMG.L || {};
     const sp = t.sub(-tw / 2 - .1, 0, -td / 2 + .4);
     P.rock(sp.sub(0, .3, 0, .5), .4, 'mossStone'); sp.cyl(.04, .04, .6, 'bamboo', .2, .75, 0, { rz: 1.2, seg: 8 }); sp.cyl(.03, .03, .32, 'glass', .45, .45, 0, { seg: 6, cast: false });
     // 洗身处：沿着一面墙的木桶、凳子；战后是黄铜水龙头
-    const wa = F.against(kit, room, 2.6, { depth: .5, prefer: 'long', rng });
+    const wa = F.against(kit, room, 2.6, { blockDecor: true, depth: .5, prefer: 'long', rng });
     if (wa) {
       wa.box(2.6, .08, .5, 'hinoki', 0, 0, 0);
       for (let k = 0; k < 3; k++) {
@@ -602,7 +602,9 @@ MMG.L = MMG.L || {};
         // 二楼楼梯井边的高栏与上口的差鸭居
         koran(kit, [X(-SW), .06], [X(0), .06], Y2, { mat: 'keyaki', h: .85, giboshi: true });
         kit.f.box(SW, .6, .14, 'darkTimber', X(-SW / 2), T1 - .3, 0);
-        kit.f.box(SW, .3, .14, 'darkTimber', X(SW / 2), Y2 + DH + .05, .07);
+        kit.f.box(2 * SW - .02, .3, .14, 'darkTimber', 0, Y2 + DH + .05, .07); // 楼梯井上口的差鸭居：横跨两段楼梯（以前只盖住一半，梁停在半空）
+        // 平台顶棚边上的差鸭居与其上的束：楼梯井比平台高，两者之间是一段过梁墙（buildRooms 自动补上）
+        { const yT = yL + 3.0; kit.f.box(2 * SW - .02, .16, .2, 'darkTimber', 0, yT - .15, -FL); kit.f.box(.12, T2 - yT - .01, .19, 'darkTimber', 0, yT + .01, -FL); }
         if (stA) plan.stairs = { a: [X(-SW / 2), .3], top: [X(SW / 2), .5] };
         const bs = R('backStair');
         if (bs) { // 暗梯：窄而陡的一段直梯，上下两端各留平台
@@ -690,8 +692,18 @@ MMG.L = MMG.L || {};
         w.openings.forEach(o => {
           const isWin = /win/.test(o.kind), base = o.base != null ? o.base : A.y, oh = o.hh || o.h || 1.4, sill = isWin ? (o.sill != null ? o.sill : .9) : 0;
           const [cx, cz] = P(o.at), of = kit.f.sub(cx, base, cz, Math.atan2(f.nx, f.nz)), fz = t / 2, lxs = Math.sign(f.nz * f.dx - f.nx * f.dz) || 1;
-          if (o.kind === 'arch' && A.gallery) { // 二楼回廊：高栏
+          if (o.kind === 'arch' && A.gallery) { // 二楼回廊：外侧高栏 + 内侧的硝子戸（两扇错轨的玻璃拉门），回廊才算室内
             koran(kit, [cx - f.dx * o.w / 2, cz - f.dz * o.w / 2], [cx + f.dx * o.w / 2, cz + f.dz * o.w / 2], base, { h: .8, snow: true });
+            const gw = o.w, gh = oh - .02, zi = -(t / 2 - .06), sw = gw / 2 + .03;
+            of.box(gw, .035, .1, 'darkTimber', 0, 0, zi); of.box(gw, .05, .1, 'darkTimber', 0, gh - .04, zi); // 敷居、鸭居
+            [-1, 1].forEach(k => {
+              const g = of.sub(k * (gw / 4 - .015), 0, zi + k * .022), H = gh - .07;
+              [-1, 1].forEach(e => g.box(.04, H, .03, 'hinoki', e * (sw / 2 - .02), .035, 0)); // 框
+              [.035, .5, H * .62 + .035, H - .01].forEach(y => g.box(sw, .035, .03, 'hinoki', 0, y, 0)); // 上下框与横栈
+              g.box(.018, H - .07, .02, 'hinoki', 0, .07, 0); // 竖栈
+              g.box(sw - .08, .46, .006, 'frostedGlass', 0, .07, 0); g.box(sw - .08, H - .58, .006, 'glass', 0, .535, 0); // 下段磨砂、上段透明
+            });
+            const pa = of.world(-gw / 2, 0, zi), pb = of.world(gw / 2, 0, zi); kit.seg(pa.x, pa.z, pb.x, pb.z, .05, null, base - .2, base + gh);
             return;
           }
           if (!isWin) return;
@@ -854,10 +866,8 @@ MMG.L = MMG.L || {};
         kit.f.box(2.06, .74, .06, 'darkTimber', 0, T1 - .27, PZ + .15);
         [-1, 1].forEach(s => kit.f.cyl(.006, .006, .3, 'iron', s * .7, T1 + .41, PZ + .16, { seg: 3 }));
         // 暖帘（挂在门外的横杆上）
-        const nm = MMG.localMat('norenFront' + innName, MMG.tex('noren', { char: innName.replace(/\s/g, '').slice(0, 4), color: '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
-        const ng = new THREE.PlaneGeometry(2.3, .95); ng.translate(0, -.475, 0);
-        kit.f.geom(ng, nm, 0, 2.38, FZ + .3, { local: true, cast: false });
-        kit.f.cyl(.025, .025, 2.6, 'bamboo', 0, 2.4, FZ + .3, { rz: PI / 2, seg: 6 });
+        { const nc = [...innName.replace(/\s/g, '').slice(0, 4)]; MMG.norenPanels(kit, kit.f.sub(0, 2.38, FZ + .3, 0), 2.3, .95, { char: nc.join(''), color: '#1f2a44' }, { n: Math.max(2, Math.min(4, nc.length)) }); } // 每个字一片，有人进出时掀起
+        kit.f.cyl(.025, .025, 2.6, 'bamboo', 1.3, 2.4, FZ + .3, { rz: PI / 2, seg: 6 }); // 圆柱从底端长出，底端放在 +1.3 才居中
         [-1, 1].forEach(s => kit.f.box(.04, .06, .3, 'iron', s * 1.2, 2.38, FZ + .16));
         // 门柱上的竖看板
         const vg = new THREE.PlaneGeometry(.3, 1.5); vg.translate(0, .75, 0);
@@ -997,7 +1007,7 @@ MMG.L = MMG.L || {};
       // 公路、巴士站、巴士、邮筒
       kit.f.box(B[2] - B[0] + 40, .02, 5, 'dirt', cxB, -.005, zRoad, { cast: false });
       for (let k = -1; k <= 1; k += 2) kit.f.box(B[2] - B[0] + 40, .025, .5, 'snow', cxB, -.002, zRoad + k * 1.1, { cast: false });
-      const busX = 7 + rng() * 3;
+      const busX = 12 + rng() * 3; // 巴士站、邮筒都在参道（x≈0）的一侧，不挡路
       buildBus(kit, kit.f.sub(busX, 0, zRoad + .6, -PI / 2), era, plan);
       busStop(kit, kit.f.sub(busX - 7.5, 0, zRoad - 3.1, 0), plan);
       const pb = kit.f.sub(busX - 9.6, 0, zRoad - 3.2);
@@ -1122,7 +1132,7 @@ MMG.L = MMG.L || {};
         if (l) { // 晾衣竿
           const f = kit.f.sub(l[0], 0, l[1], PI / 2);
           [-1.6, 1.6].forEach(x => { f.box(.05, 1.95, .05, 'lightWood', x, 0, -.25, { rx: .14 }); f.box(.05, 1.95, .05, 'lightWood', x, 0, .25, { rx: -.14 }); });
-          f.cyl(.025, .025, 3.6, 'bamboo', 0, 1.82, 0, { rz: PI / 2, seg: 6 });
+          f.cyl(.025, .025, 3.6, 'bamboo', 1.8, 1.82, 0, { rz: PI / 2, seg: 6 }); // 居中（圆柱从底端长出）
           let x = -1.4;
           while (x < 1.4) {
             const r = rng();

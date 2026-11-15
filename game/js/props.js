@@ -516,26 +516,40 @@ window.MMG = window.MMG || {};
     faces.forEach(sg => { B.box(trim, w + .06, .03, .05, 0, s - .04, sg * (t / 2 + .02)); });
   }
 
-  /* —— 暖帘：几块分片，带布褶，挂在竹竿上 —— */
-  function noren(B, w, h, t, side, op) {
-    const tex = MMG.localMat('noren' + (op.char || '') + (op.color || ''), MMG.tex('noren', { char: op.char || '湯', color: op.color || '#1f2a44' }), { side: THREE.DoubleSide, roughness: 1 });
-    const n = w > 1.5 ? 4 : 3, L = Math.min(1.05, h * .5), z = side * (t / 2 + .06), pw = (w - .02) / n;
+  /* —— 暖帘：几块分片，带布褶，挂在竹竿上 ——
+   * 分片是独立的网格，铰轴在竿下：有人从中穿过时，附近的分片向另一侧掀起（MMG.updateDoors 里与门一起更新）。
+   * fr：暖帘中心、竿下沿处的 Frame（+z 为暖帘正面）；kit 用来登记动画。返回分片数 */
+  function norenPanels(kit, fr, w, L, op, o = {}) {
+    const n = o.n || (w > 2.1 ? 4 : w > 1.4 ? 3 : 2), pw = (w - .02) / n, chars = [...(op.char || '湯')];
+    const tex = MMG.localMat('noren' + (op.char || '') + (op.color || '') + n + '_' + Math.round(w / L * 10), MMG.tex('noren', { char: op.char || '湯', color: op.color || '#1f2a44', aspect: w / L, cols: Math.max(n, chars.length) }), { side: THREE.DoubleSide, roughness: 1 });
+    const rec = { panels: [], y: fr.world(0, 0, 0).y - L };
+    const nW = fr.world(0, 0, 1), o0 = fr.world(0, 0, 0), nx = nW.x - o0.x, nz = nW.z - o0.z;
     for (let i = 0; i < n; i++) {
-      const g = new THREE.PlaneGeometry(pw - .012, L, 4, 6);
+      const g = new THREE.PlaneGeometry(pw - .014, L, 5, 7);
       const p = g.attributes.position, uv = g.attributes.uv;
       for (let k = 0; k < p.count; k++) {
-        const u = (p.getX(k) / (pw - .012) + .5), v = (p.getY(k) / L + .5);
-        p.setZ(k, Math.sin(u * TAU * 1.5 + i * 1.7) * .012 * (1.4 - v) + (1 - v) * (1 - v) * .03 * side);
-        uv.setX(k, (i + u) / n);
+        const u = (p.getX(k) / (pw - .014) + .5), v = (p.getY(k) / L + .5);
+        p.setZ(k, Math.sin(u * TAU * 1.5 + i * 1.7) * .012 * (1.4 - v) + (1 - v) * (1 - v) * .02);
+        uv.setX(k, (i + u * (pw - .014) / pw + .007 / pw) / n);
       }
-      g.computeVertexNormals();
-      g.translate(-w / 2 + .01 + pw * (i + .5), h - .04 - L / 2, 0);
-      B.put(tex, g, 0, 0, z, {});
-      B.box('rope', .012, .05, .012, -w / 2 + .01 + pw * (i + .5) - pw * .3, h - .06, z); B.box('rope', .012, .05, .012, -w / 2 + .01 + pw * (i + .5) + pw * .3, h - .06, z);
+      g.translate(0, -L / 2, 0); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, tex); m.castShadow = false; m.receiveShadow = true;
+      const px = -w / 2 + .01 + pw * (i + .5), pv = new THREE.Group(), wp = fr.world(px, 0, 0);
+      pv.position.copy(wp); pv.rotation.order = 'YXZ'; pv.rotation.y = fr.angle(); pv.add(m);
+      kit.dyn(pv, 'fx');
+      rec.panels.push({ pv, x: wp.x, z: wp.z, nx, nz, a: 0, w: pw });
+      [-.3, .3].forEach(s => fr.box(.012, .05, .012, 'rope', px + s * pw, -.03, 0)); // 吊环
     }
-    B.cyl('bamboo', .016, .016, w + .22, w / 2 + .11, h - .03, z, { rz: PI / 2, seg: 8 });
-    [-1, 1].forEach(k => B.box('darkTimber', .04, .08, .07, k * (w / 2 + .08), h - .06, side * (t / 2 + .035)));
+    (kit.norens = kit.norens || []).push(rec);
+    return n;
   }
+  function noren(kit, fr, B, w, h, t, side, op) {
+    const L = Math.min(1.05, h * .5), z = side * (t / 2 + .06);
+    norenPanels(kit, fr.sub(0, h - .045, z, side > 0 ? 0 : PI), w, L, op);
+    B.cyl('bamboo', .016, .016, w + .16, w / 2 + .08, h - .03, z, { rz: PI / 2, seg: 8 });
+    [-1, 1].forEach(k => B.box('darkTimber', .04, .08, .07, k * (w / 2 + .05), h - .06, side * (t / 2 + .035)));
+  }
+  MMG.norenPanels = norenPanels;
 
   /* ================= openingDress ================= */
   MMG.openingDress = function (kit, fr, kind, w, h, sill, t, op, wo) {
@@ -577,7 +591,7 @@ window.MMG = window.MMG || {};
       const [ra, rb] = connRooms(kit, op);
       let side = si ? -si : 1;
       if (info.rp && info.rm) side = info.rp.corridor || /corridor/.test(info.rp.kind) ? 1 : -1;
-      noren(B, w, h, t, side, op);
+      noren(kit, fr, B, w, h, t, side, op);
       B.box(trim, w, .08, t + .02, 0, h - .04, 0); jpPosts(h + .5);
       B.box('hinoki', w, .02, t + .02, 0, 0, 0);
       B.into(fr, L); return;
@@ -761,6 +775,22 @@ window.MMG = window.MMG || {};
   /* 门：有人靠近就打开。玩家（第一人称的镜头）要在走到门口之前就让门完全打开——
      否则半开的门扇会扫过镜头，在画面正中闪过一块黑色的方块 */
   MMG.updateDoors = function (kit, dt, people, player) {
+    // 暖帘：离分片最近的人（1m 以内）把它向另一侧掀起，人走过后慢慢垂回
+    if (kit.norens) for (const nr of kit.norens) {
+      const cand = [];
+      if (player && Math.abs(player.y - nr.y) < 2.5) cand.push(player);
+      for (const p of people) if (p.y == null || Math.abs(p.y - nr.y) < 2.5) cand.push(p);
+      for (const pn of nr.panels) {
+        let tgt = 0;
+        for (const p of cand) {
+          const dx = p.x - pn.x, dz = p.z - pn.z, along = Math.abs(dx * pn.nz - dz * pn.nx), across = dx * pn.nx + dz * pn.nz;
+          const d = Math.hypot(Math.max(0, along - pn.w * .45), across);
+          if (d < .95) { const a = (1 - d / .95) * 1.15 * (across >= 0 ? 1 : -1); if (Math.abs(a) > Math.abs(tgt)) tgt = a; }
+        }
+        pn.a += (tgt - pn.a) * Math.min(1, dt * (tgt ? 9 : 3));
+        pn.pv.rotation.x = pn.a + Math.sin(performance.now() * .0011 + pn.x * 3) * .015;
+      }
+    }
     for (const d of kit.doors) {
       if (!d._init) initDoor(kit, d);
       let near = false, pn = false;
@@ -853,23 +883,36 @@ window.MMG = window.MMG || {};
     f.kit.addSurf(f, w, d, .79);
     if (o.items !== false) {
       const era = o.era || ERA();
+      const TY = .794, X0 = -w / 2 + .25; // 桌面（皮革镶面之上）——以前桌上的东西都放在 0.77，陷进桌面 2cm
       if (era.id === 'taisho') { // 黄铜台灯（燃气年代的样式）
-        turned(f, TURN.urnLamp, .08, .32, 'brass', -w / 2 + .25, .77, -.15, { seg: 12 });
-        f.cyl(.05, .13, .14, 'lampShade', -w / 2 + .25, 1.04, -.15, { open: true, cast: false, seg: 14 });
-        f.sphere(.03, 'lampWarm', -w / 2 + .25, 1.06, -.15, { cast: false, seg: 8, seg2: 6 });
-      } else { // 绿罩银行家台灯
-        f.box(.22, .025, .12, 'brass', -w / 2 + .25, .77, -.15); f.cyl(.008, .008, .3, 'brass', -w / 2 + .25, .79, -.18, { seg: 6 });
-        f.cyl(.07, .07, .26, 'greenShade', -w / 2 + .25 + (.26) / 2, 1.04, -.12, { rz: PI / 2, seg: 14, open: true, sz: .55 });
-        f.cyl(.012, .012, .2, 'lampWarm', -w / 2 + .25 + (.2) / 2, 1.03, -.12, { rz: PI / 2, cast: false });
-        f.cyl(.003, .003, .1, 'brass', -w / 2 + .3, .97, -.08, { seg: 4 });
+        turned(f, TURN.urnLamp, .08, .32, 'brass', X0, TY, -.15, { seg: 12 });
+        f.cyl(.05, .13, .14, 'lampShade', X0, TY + .27, -.15, { open: true, cast: false, seg: 14 });
+        f.sphere(.03, 'lampWarm', X0, TY + .29, -.15, { cast: false, seg: 8, seg2: 6 });
+      } else { // 绿罩银行家台灯：半圆筒的绿玻璃罩（下方敞开、略向前倾），乳白内衬，黄铜端箍与边条，管形灯泡，拉链
+        const R = .072, L = .28, TL = .35, Yc = 1.06, Zc = -.13, zU = -.24;
+        const sh = { rz: -PI / 2, phi: PI - TL, arc: PI, seg: 28 }; // 车削轴 y → 桌面 x；罩体覆盖朝上偏后的半圈
+        lt(f, [[0, 0], [R, 0], [R, L], [0, L], [0, L - .004], [R - .004, L - .004], [R - .004, .004], [0, .004]], 'greenShade', X0 - L / 2, Yc, Zc, Object.assign({ cast: false }, sh));
+        lt(f, [[R - .0065, .006], [R - .0052, .006], [R - .0052, L - .006], [R - .0065, L - .006]], 'lampShade', X0 - L / 2, Yc, Zc, Object.assign({ cast: false }, sh));
+        [-.003, L - .007].forEach(t => lt(f, [[R - .003, 0], [R + .004, 0], [R + .004, .01], [R - .003, .01]], 'brass', X0 - L / 2 + t, Yc, Zc, Object.assign({}, sh)));
+        [PI - TL, 2 * PI - TL].forEach(ph => f.cyl(.004, .004, L + .004, 'brass', X0 - L / 2 - .002, Yc - R * Math.sin(ph), Zc + R * Math.cos(ph), { rz: -PI / 2, seg: 6 }));
+        f.cyl(.014, .014, .2, 'lampWarm', X0 - .1, Yc - .01, Zc, { rz: -PI / 2, cast: false, seg: 10 });
+        [-1, 1].forEach(s => f.cyl(.016, .016, .015, 'brassAged', X0 + s * .1 - (s > 0 ? 0 : .015), Yc - .01, Zc, { rz: -PI / 2, seg: 10 })); // 灯座
+        // 底座、立柱、球形关节与托臂（托在罩背后）
+        wb(f, .24, .028, .14, 'brass', X0, TY, -.2); wb(f, .2, .012, .1, 'brassAged', X0, TY + .028, -.2);
+        f.cyl(.016, .02, .02, 'brass', X0, TY + .04, zU, { seg: 10 });
+        f.cyl(.007, .009, Yc - TY - .05, 'brass', X0, TY + .05, zU, { seg: 8 });
+        f.sphere(.014, 'brass', X0, Yc, zU, { seg: 10, seg2: 8 });
+        f.cyl(.006, .006, zU < Zc - R ? (Zc - R + .004) - zU : .01, 'brass', X0, Yc, zU, { rx: PI / 2, seg: 6 });
+        // 拉链：从罩的前缘垂下
+        { const fy = Yc + R * Math.sin(TL), fz = Zc + R * Math.cos(TL); f.cyl(.0025, .0025, .1, 'brass', X0 + .07, fy - .1, fz, { seg: 4 }); f.sphere(.007, 'brass', X0 + .07, fy - .105, fz, { seg: 6, seg2: 4 }); }
       }
       // 吸墨台、笔盘与墨水台
-      wb(f, .46, .012, .32, 'leatherRed', .1, .77, .05, { ry: .05 }); wb(f, .42, .002, .28, 'paperOld', .1, .782, .05, { ry: .05 });
-      wb(f, .2, .03, .12, 'brass', .42, .77, -.2); [-.05, .05].forEach(x => { turned(f, TURN.cup, .025, .045, 'glass', .42 + x, .8, -.2, { seg: 8 }); f.cyl(.018, .018, .02, 'black', .42 + x, .8, -.2, { seg: 8 }); });
-      f.cyl(.003, .002, .17, 'black', .48, .82, -.14, { rz: -1.2, seg: 4 });
-      wb(f, .3, .004, .22, 'paper', .05, .785, -.18, { ry: .15 }); wb(f, .26, .004, .2, 'paperOld', .3, .79, .12, { ry: -.3 });
+      wb(f, .46, .012, .32, 'leatherRed', .1, TY, .05, { ry: .05 }); wb(f, .42, .002, .28, 'paperOld', .1, TY + .012, .05, { ry: .05 });
+      wb(f, .2, .03, .12, 'brass', .42, TY, -.2); [-.05, .05].forEach(x => { turned(f, TURN.cup, .025, .045, 'glass', .42 + x, TY + .03, -.2, { seg: 8 }); f.cyl(.018, .018, .02, 'black', .42 + x, TY + .03, -.2, { seg: 8 }); });
+      f.cyl(.003, .002, .17, 'black', .48, TY + .05, -.14, { rz: -1.2, seg: 4 });
+      wb(f, .3, .004, .22, 'paper', .05, TY + .001, -.18, { ry: .15 }); wb(f, .26, .004, .2, 'paperOld', .3, TY + .014, .12, { ry: -.3 });
     }
-    if (o.items !== false) { const lp = f.world(-w / 2 + .25, 1.1, -.1); f.kit.lamp(lp.x, lp.y, lp.z, { intensity: 2.5, range: 5, color: 0xd8ffc8 }); }
+    if (o.items !== false) { const lp = f.world(-w / 2 + .25, 1.0, -.1); f.kit.lamp(lp.x, lp.y, lp.z, { intensity: 2.5, range: 5, color: 0xd8ffc8 }); }
   };
   /* 椅子：弯腿 + 后腿兼靠背立柱、花瓶形背板、弧形顶冠、软垫座面、H 形撑档 */
   P.chair = (f, o = {}) => {
@@ -1049,7 +1092,14 @@ window.MMG = window.MMG || {};
     const rustic = /stone|brick/.test(mat) && !o.marble;
     const ow = w * .5, oh = .78;
     if (rustic) {
-      wb(f, w, 1.25, .5, mat, 0, 0, 0, { local: false });
+      // 炉身留出真正的炉口：两侧炉颊 + 炉口上方的石墙 + 炉膛底 + 熏黑的后壁（以前是一整块实心石头，火被包在里面看不见）
+      const jw = (w - ow) / 2;
+      [-1, 1].forEach(s => wb(f, jw, 1.25, .5, mat, s * (ow / 2 + jw / 2), 0, 0, { local: false }));
+      wb(f, ow, 1.25 - oh, .5, mat, 0, oh, 0, { local: false });
+      wb(f, ow, .05, .46, 'stoneGrey', 0, 0, .02);
+      wb(f, ow, oh, .04, 'black', 0, 0, -.21);
+      [-1, 1].forEach(s => wb(f, .006, oh - .01, .42, 'black', s * (ow / 2 - .004), .05, .0)); // 炉膛两壁的烟熏
+      wb(f, ow - .008, .006, .42, 'black', 0, oh - .007, 0);
       wb(f, w + .3, .22, .34, 'darkTimber', 0, 1.25, .1); // 木梁炉台
       [-1, 1].forEach(s => wb(f, .18, .14, .22, 'darkTimber', s * (w / 2 - .12), 1.12, .2));
       wb(f, w + .5, .08, .9, 'flagstone', 0, 0, .45, { local: false });
@@ -1081,21 +1131,21 @@ window.MMG = window.MMG || {};
       // 炉架上方的镜子
       if (o.mirror !== false) { wb(f, w * .7 + .12, .9, .04, 'gold', 0, 1.33, -.07); pl(f, w * .7, .78, 'mirror', 0, 1.39, -.048); mould(f, w * .7 + .12, .9, .03, .02, 'gold', 0, 1.33, -.05, 1); const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-w * .25 + t * w * .5, Math.sin(t * PI) * .14]); } cr.push([w * .25, -.02], [-w * .25, -.02]); ex(f, cr, .04, 'gold', 0, 2.23, -.06); }
     }
-    // 炉膛与火：铁篮炉栅、柴与煤
-    wb(f, ow - .04, oh * .72, .3, 'black', 0, 0, -.02);
-    wb(f, ow * .7, .025, .2, 'castIron', 0, .1, .04); for (let k = 0; k < 6; k++) wb(f, .012, .12, .012, 'castIron', -ow * .32 + k * ow * .13, .1, .14);
-    [-1, 1].forEach(s => { wb(f, .02, .2, .02, 'castIron', s * ow * .36, 0, .14); f.sphere(.025, 'brass', s * ow * .36, .22, .14, { seg: 8 }); });
-    for (let k = 0; k < 7; k++) f.sphere(.04, k % 2 ? 'coal' : 'ember', -ow * .25 + (k % 4) * ow * .16, .14, .01 + Math.floor(k / 4) * .07, { seg: 6, seg2: 4, sy: .7 });
-    wb(f, ow * .5, .03, .2, 'ember', 0, .06, .03);
+    // 炉膛与火：铁篮炉栅、柴与煤。石砌壁炉的火在炉口里；铸铁嵌板的壁炉（大理石框）是篮形炉栅，伸出在炉背板之前
+    const fz = rustic ? 0 : .28;
+    wb(f, ow * .7, .025, .2, 'castIron', 0, .1, fz + .04); for (let k = 0; k < 6; k++) wb(f, .012, .12, .012, 'castIron', -ow * .32 + k * ow * .13, .1, fz + .14);
+    [-1, 1].forEach(s => { wb(f, .02, .2, .02, 'castIron', s * ow * .36, 0, fz + .14); f.sphere(.025, 'brass', s * ow * .36, .22, fz + .14, { seg: 8 }); });
+    for (let k = 0; k < 7; k++) f.sphere(.04, k % 2 ? 'coal' : 'ember', -ow * .25 + (k % 4) * ow * .16, .14, fz + .01 + Math.floor(k / 4) * .07, { seg: 6, seg2: 4, sy: .7 });
+    wb(f, ow * .5, .03, .2, 'ember', 0, rustic ? .06 : .1, fz + .03);
     if (o.chimney !== false) wb(f, w * .75, o.ch || 1.9, .42, rustic ? mat : 'plasterWhite', 0, 1.27, -.08, { local: false });
     const fire = new THREE.Group();
     for (let k = 0; k < 7; k++) {
       const m = new THREE.Mesh(new THREE.ConeGeometry(.06 + Math.random() * .05, .22 + Math.random() * .22, 6), MMG.mat('fire'));
-      m.position.set((k - 3) * .07, .28, .02 + (k % 2) * .05); fire.add(m);
+      m.position.set((k - 3) * .07, .28, fz + .02 + (k % 2) * .05); fire.add(m);
     }
     const wp = f.world(0, 0, 0); fire.position.copy(wp); fire.rotation.y = f.angle();
     f.kit.dyn(fire, 'fx'); f.kit.fires.push(fire);
-    [-.12, .12].forEach((x, i) => f.cyl(.035, .03, .38, 'bark', x + .19, .15, .04, { rz: PI / 2, ry: .35 * (i ? -1 : 1), seg: 7 }));
+    [-.12, .12].forEach((x, i) => f.cyl(.035, .03, .38, 'bark', x + .19, .15, fz + .04, { rz: PI / 2, ry: .35 * (i ? -1 : 1), seg: 7 }));
     // 火具架：拨火棍、火钳、铲
     const ts = f.sub(w / 2 + .25, 0, .35);
     ts.cyl(.08, .09, .02, 'brass', 0, 0, 0, { seg: 12 }); ts.cyl(.008, .008, .72, 'brass', 0, 0, 0, { seg: 6 }); turned(ts, TURN.finial, .02, .07, 'brass', 0, .72, 0, { seg: 8 });
@@ -1347,9 +1397,8 @@ window.MMG = window.MMG || {};
       if (!portrait && r() < .65) { const k = list.findIndex(p => p.id === 'isle_dead'); if (k > 0) list.unshift(list.splice(k, 1)[0]); }
       kit._art[K] = { list, i: 0 };
     }
-    const A = kit._art[K]; if (!A.list.length) return null;
-    // 真迹用完后，重复的与程序生成的油画交替出现，同一栋楼里不至于到处是同一幅画
-    if (A.i >= A.list.length && (A.i++ - A.list.length) % 2 === 0) return null;
+    const A = kit._art[K]; if (!A.list.length) return portrait ? artFor(f, false) : null;
+    // 只用真迹（程序生成的画布太粗糙）；用完一轮后从头再来，一轮之内不重复
     const p = A.list[A.i++ % A.list.length];
     if (!artTex[p.id]) {
       const img = new Image(), t = new THREE.Texture(img);
@@ -1369,7 +1418,14 @@ window.MMG = window.MMG || {};
       if (nw > w * 1.3) { nw = w * 1.3; nh = nw * ar; }
       w = nw; h = nh;
     }
-    const y = o.y || 1.5, b = Math.min(.09, w * .1);
+    // 挂镜线（picture rail）之下：画框顶边离挂镜线至少 7cm，底边不低于护墙板腰线；放不下就先往下挪、再按比例缩小
+    const railY = o.railY != null ? o.railY : (f.room && MMG.F && MMG.F.railY ? MMG.F.railY(f.room) : null);
+    let y = o.y || 1.5, b = Math.min(.09, w * .1);
+    if (railY != null) {
+      const top = railY - .07, bot = 1.08;
+      if (y + h / 2 + b > top) y = Math.max(bot + h / 2 + b, top - h / 2 - b);
+      if (y + h / 2 + b > top) { const s = Math.max(.4, (top - bot) / (h + 2 * b)); w *= s; h *= s; b = Math.min(.09, w * .1); y = (top + bot) / 2; }
+    }
     const y0 = y - h / 2;
     mould(f, w + 2 * b, h + 2 * b, b, .03, 'gold', 0, y0 - b, 0, 1);
     mould(f, w + .02, h + .02, .015, .035, 'brassAged', 0, y0 - .01, 0, 1);
@@ -1378,7 +1434,7 @@ window.MMG = window.MMG || {};
     const g = new THREE.PlaneGeometry(w, h); g.translate(0, y, .022); // 画布面离衬布 7mm，避免共面闪烁
     f.geom(g, m, 0, 0, 0, { local: true, cast: false });
     if (o.portrait) wb(f, .12, .03, .006, 'brass', 0, y0 - b - .045, .03);
-    const hy = o.railY != null ? Math.max(o.railY, y + h / 2 + b + .15) : y + h / 2 + b + (o.hang || .5);
+    const hy = railY != null ? Math.max(railY, y + h / 2 + b + .15) : y + h / 2 + b + (o.hang || .5);
     [-1, 1].forEach(k => sw(f, [[k * w * .3, y + h / 2 + b * .2, .01, .0015], [0, hy, .01, .0015]], 'brass', { seg: 3 }));
     f.cyl(.012, .012, .02, 'brass', 0, hy - .012, 0, { rx: PI / 2, seg: 8 });
   };
@@ -1446,13 +1502,37 @@ window.MMG = window.MMG || {};
       f.cyl(.038, .038, .22, col, x, y, -.05, { rx: PI / 2, seg: 6 }); f.cyl(.013, .02, .08, (r + c) % 4 ? col : 'gold', x, y, .17, { rx: PI / 2, seg: 5 });
     }
   };
+  /* 黄铜折射望远镜（三脚架）：所有部件都沿同一条光轴，绕叉架上的耳轴仰起 EL；镜筒朝本地 +z */
   P.telescope = (f) => {
-    [0, 2.1, 4.2].forEach(a => sw(f, [[Math.cos(a) * .32, 0, Math.sin(a) * .32, .018], [Math.cos(a) * .05, 1.0, Math.sin(a) * .05, .014]], 'mahogany', { seg: 6 }));
-    f.cyl(.05, .05, .05, 'brass', 0, 1.0, 0, { seg: 10 });
-    const t = f.sub(0, 1.08, 0);
-    t.cyl(.06, .05, 1.2, 'brass', 0, -.6, 0, { rx: -1.15, seg: 14 }); t.cyl(.065, .065, .1, 'brass', 0, -.6 + 0, 0, { rx: -1.15, seg: 14 });
-    t.cyl(.07, .07, .04, 'black', 0, .55 * Math.sin(1.15) - .1, -.55 * Math.cos(1.15) + .0, { rx: -1.15, seg: 14 });
-    t.cyl(.02, .02, .2, 'brass', 0, -.05, .1, { rx: -1.15, seg: 8 });
+    f.block(.62, .62);
+    const EL = .36, PY = 1.12, ce = Math.cos(EL), se = Math.sin(EL);
+    const at = (t, up) => [0, PY + se * t + ce * (up || 0), ce * t - se * (up || 0)]; // 光轴上 t 处，up = 垂直于光轴向上偏移
+    const tube = (t0, t1, r0, r1, mat, up, seg) => { const p = at(t0, up); f.cyl(r1, r0, t1 - t0, mat, p[0], p[1], p[2], { rx: PI / 2 - EL, seg: seg || 16 }); };
+    // 三脚架：桃花心木腿、黄铜脚套、腿间的连杆、顶部的黄铜头
+    [0, 2.094, 4.189].forEach(a => {
+      const c = Math.cos(a), s = Math.sin(a);
+      sw(f, [[c * .34, 0, s * .34, .017], [c * .2, .55, s * .2, .02], [c * .055, .98, s * .055, .022]], 'mahogany', { seg: 7 });
+      f.cyl(.02, .022, .05, 'brass', c * .34, 0, s * .34, { seg: 8 });
+      sw(f, [[c * .2, .5, s * .2, .007], [0, .42, 0, .007]], 'brass', { seg: 5 });
+    });
+    f.cyl(.035, .035, .03, 'brass', 0, .405, 0, { seg: 10 });
+    f.cyl(.07, .075, .06, 'brass', 0, .97, 0, { seg: 14 });
+    f.cyl(.03, .04, .04, 'brass', 0, 1.03, 0, { seg: 12 });
+    // 叉架与耳轴
+    [-1, 1].forEach(s => { f.box(.014, .1, .05, 'brass', s * .066, 1.05, 0); f.cyl(.018, .018, .016, 'brass', s * .08 + .008, PY, 0, { rz: PI / 2, seg: 10 }); });
+    f.box(.15, .015, .05, 'brass', 0, 1.045, 0);
+    // 镜筒：主筒、物镜端的遮光罩与镜片、筒箍、调焦座、抽筒与目镜
+    tube(-.42, .5, .046, .046, 'brass');
+    tube(.5, .64, .056, .056, 'brass'); tube(.495, .51, .062, .062, 'brassAged');
+    tube(.6, .605, .051, .051, 'glass', 0, 20); tube(.585, .6, .05, .05, 'black', 0, 20); // 物镜（深色玻璃）
+    [-.2, .2, -.4, .46].forEach(t => tube(t - .012, t + .012, .052, .052, 'brassAged'));
+    tube(-.47, -.42, .05, .042, 'brass');
+    tube(-.6, -.47, .024, .024, 'brass'); tube(-.66, -.6, .02, .026, 'brass');
+    tube(-.7, -.66, .022, .022, 'black'); // 目镜罩
+    { const p = at(-.5, .055); f.cyl(.012, .012, .1, 'brassAged', p[0] + .05, p[1], p[2], { rz: PI / 2, seg: 8 }); } // 调焦旋钮
+    // 寻星镜：主筒上方平行的小镜筒，两个支架
+    tube(-.18, .2, .016, .016, 'brass', .085, 10); tube(.2, .24, .019, .019, 'brass', .085, 10);
+    [-.1, .12].forEach(t => tube(t - .008, t + .008, .03, .03, 'brassAged', .055, 8));
   };
   P.chessTable = (f) => {
     P.table(f, { w: .7, d: .7, h: .72, wood: 'mahogany' });

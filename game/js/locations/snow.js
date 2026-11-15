@@ -161,13 +161,13 @@ MMG.LOC = MMG.LOC || {};
       P.armchair(c.sub(-1.8, 0, -.5, PI / 2 + .5), { mat: 'velvetRed' }); P.armchair(c.sub(1.8, 0, -.5, -PI / 2 - .5), { mat: 'velvetGreen' });
       P.table(c.sub(0, 0, -.6), { w: 1.3, d: .7, h: .45, wood: 'walnut' }); D.sakeSet(c.sub(.35, .45, -.6)); D.cards(c.sub(-.25, .45, -.55)); D.ashtray(c.sub(.05, .45, -.4));
       const bear = c.sub(0, 0, -1.9); bear.box(1.4, .02, 2.0, '#4a3326', 0, 0, 0, { cast: false }); bear.sphere(.2, '#4a3326', 0, .05, -1.05, { sy: .6 }); [-1, 1].forEach(s => [-.7, .7].forEach(z => bear.box(.35, .02, .18, '#4a3326', s * .82, 0, z, { ry: s * .4, cast: false })));
-      const fl = c.sub(2.6, 0, .6); P.floorLamp(fl);
+      { const fl = F.pick(kit, room, [[2.6, .6], [-2.6, .6], [2.4, -1.4], [-2.4, -1.4], [1.6, 1.3], [-1.6, 1.3]].map(([x, z]) => c.sub(x, 0, z)), .5, .5); if (fl) P.floorLamp(fl); } // 避开门口与家具
     }
     // 长桌（写信、下棋、读报）
     const lt = F.against(kit, room, 2.4, { depth: 1.0, rng, gap: .6 });
     if (lt) { P.table(lt, { w: 2.4, d: 1.0, h: .78, wood: 'walnut' }); [-.7, .1, .8].forEach(x => P.chair(lt.sub(x, 0, .75, PI))); D.newspaper(lt.sub(-.6, .78, 0), ctx.era); D.books(lt.sub(.5, .78, -.1), 3); D.inkwell(lt.sub(.1, .78, .2)); D.oilLamp(lt.sub(.9, .78, -.2)); }
     const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.0, rng }); if (pi && rng() < .75) ctx.piano = P.piano(pi);
-    const gr = F.against(kit, room, .6, { depth: .45, rng }); if (gr) { P.cabinet(gr, { w: .6, h: .75 }); if (ctx.era.id !== 'taisho') D.radio(gr.sub(0, .75, 0), ctx.era); else D.gramophone(gr.sub(0, .75, 0)); }
+    const gr = F.against(kit, room, .6, { blockDecor: true, depth: .45, rng }); if (gr) { P.cabinet(gr, { w: .6, h: .75 }); if (ctx.era.id !== 'taisho') D.radio(gr.sub(0, .75, 0), ctx.era); else D.gramophone(gr.sub(0, .75, 0)); }
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .45, rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; } // 停在三点十分的古董座钟
     for (let k = 0; k < 2; k++) { const bs = F.against(kit, room, 1.6, { kind: 'tall', depth: .4, rng }); if (bs) P.bookshelf(bs, { w: 1.6, h: 2.4, wood: 'walnut' }); }
     const cs = F.against(kit, room, .9, { depth: .9, rng, gap: .4 }); if (cs) P.chessTable(cs);
@@ -269,7 +269,7 @@ MMG.LOC = MMG.LOC || {};
     P.rug(c, { w: 3, d: 2.4, mat: 'carpetRed' });
     const hm = F.against(kit, room, .8, { depth: .45, rng }); if (hm) { P.cabinet(hm, { w: .8, h: .9, wood: 'mahogany' }); hm.box(.4, .14, .26, 'walnut', -.15, .9, 0); for (let k = 0; k < 4; k++) hm.cyl(.006, .006, .14, 'darkTimber', .2 + k * .04, .9, 0, { rz: .4, seg: 4 }); }
     const bs = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng }); if (bs) P.bookshelf(bs, { w: 1.4 });
-    const g = F.against(kit, room, .5, { depth: .45, rng }); if (g) { P.cabinet(g, { w: .5, h: .75 }); D.gramophone(g.sub(0, .75, 0)); }
+    const g = F.against(kit, room, .5, { blockDecor: true, depth: .45, rng }); if (g) { P.cabinet(g, { w: .5, h: .75 }); D.gramophone(g.sub(0, .75, 0)); }
     const cs = F.against(kit, room, .9, { depth: .9, rng, gap: .3 }); if (cs) P.chessTable(cs);
     F.wallDecor(kit, room, ctx, 3); F.light(kit, room, ctx, { i: 5 });
   };
@@ -284,7 +284,8 @@ MMG.LOC = MMG.LOC || {};
   /* 储藏室 */
   R.lodgeStore = (kit, room, ctx) => {
     const F = Fn(), P = Pn(), D = Dn(), rng = ctx.rng;
-    for (let k = 0; k < 5; k++) { const fr = F.against(kit, room, .7, { depth: .6, rng }); if (!fr) break; [P.crate, P.trunk, P.barrel, P.crate, D.storageShelf][k](fr); if (k === 0) P.crate(fr.sub(0, .6, 0), .45); }
+    const sh = F.against(kit, room, 1.6, { kind: 'tall', depth: .5, rng }); if (sh) D.storageShelf(sh); // 架子宽 1.6m，要单独找够宽的墙段
+    for (let k = 0; k < 4; k++) { const fr = F.against(kit, room, .7, { depth: .6, rng }); if (!fr) break; [P.crate, P.trunk, P.barrel, P.crate][k](fr); if (k === 0) P.crate(fr.sub(0, .6, 0), .45); }
     const sk = F.onWall(kit, room, .6, { rng }); if (sk) [-.15, .15].forEach(x => sk.torus(.13, .015, 'bark', x, 1.6, .03, { sy: 1.6 }));
     const c = F.center(kit, room); for (let k = 0; k < 3; k++) c.sphere(.22, '#a89068', -.5 + k * .4, .18, .3, { sy: .8, seg: 8 }); // 米袋
     Pn().pendant(c, room.h - .05, { i: 2.5 });
@@ -300,7 +301,7 @@ MMG.LOC = MMG.LOC || {};
       tb.cyl(.02, .02, .3, 'brass', -.72, .62, 0, { seg: 6 }); tb.box(.16, .03, .03, 'brass', -.66, .9, 0);
       tb.box(.5, .02, .4, 'pine', .3, .02, .7, { cast: false });
     }
-    const ws = F.against(kit, room, .8, { depth: .5, rng });
+    const ws = F.against(kit, room, .8, { blockDecor: true, depth: .5, rng });
     if (ws) { ws.box(.8, .8, .5, 'white', 0, 0, 0); ws.box(.84, .05, .54, 'stoneFloor', 0, .8, 0); ws.cyl(.18, .12, .1, 'porcelain', 0, .85, 0, { seg: 14 }); ws.cyl(.06, .08, .28, 'porcelain', .28, .85, -.1, { seg: 10 }); P.mirror(ws.sub(0, 0, -.24), { w: .55, h: .7, y: 1.25 }); }
     const tw = F.onWall(kit, room, .8, { rng }); if (tw) { tw.cyl(.015, .015, .7, 'brass', 0, 1.2, .08, { rz: PI / 2, seg: 6 }); tw.box(.35, .6, .03, 'linen', -.12, .62, .1); tw.box(.3, .5, .03, '#c9b48e', .2, .72, .1); }
     const st = F.against(kit, room, .4, { depth: .4, rng }); if (st) { st.cyl(.18, .18, .4, 'pine', 0, 0, 0, { seg: 10 }); st.box(.3, .04, .2, 'white', 0, .4, 0); }

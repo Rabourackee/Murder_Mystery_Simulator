@@ -77,6 +77,8 @@ window.MMG = window.MMG || {};
       const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => this.world(x + (cx || 0), 0, z + (cz || 0)));
       const y0 = pts[0].y; // 只在家具所在楼层阻挡
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn', y0 - .3, y0 + 2.2); }
+      // 占地记录：陈设（F.against）据此避开已经摆好的家具，免得家具互相穿插
+      (this.kit.foot = this.kit.foot || []).push({ pts: pts.map(p => [p.x, p.z]), y: y0 });
     }
     /* 可动部件（抽屉、柜门、箱盖、枕头……）：几何体不并入静态批次，单独成组，搜查时真的会动。
        (x, y, z, ry) 是部件枢轴在本 Frame 里的位置（铰链、抽屉的后缘）；返回以枢轴为原点的 Frame */
@@ -277,7 +279,9 @@ window.MMG = window.MMG || {};
         const oh = op.h || (isWin ? 1.4 : 2.2);
         const sill = isWin ? (op.sill != null ? op.sill : .9) : 0;
         if (kind !== 'gap') piece(a0, a1, base + sill + oh, top);
-        if (base + sill > y0) piece(a0, a1, y0, base + sill);
+        // 楼梯口（gap）下方的墙只砌到楼板面以下 12mm：上面一半由最上一级踏板盖住、另一半由上层地板盖住。
+        // 以前墙顶正好在楼板面，与踏板顶面、地板顶面共面，楼梯与楼面的接缝处一直闪烁
+        if (base + sill > y0) piece(a0, a1, y0, base + sill - (kind === 'gap' ? .012 : 0));
         if (isWin && o.collide !== false) this.seg(ax + dx * a0, az + dz * a0, ax + dx * a1, az + dz * a1, t / 2 + .02, null, y0, top);
         else if (base > y0 + .5 && o.collide !== false) this.seg(ax + dx * a0, az + dz * a0, ax + dx * a1, az + dz * a1, t / 2 + .02, null, y0, base - .5); // 洞口下方的实墙
         const mid = (a0 + a1) / 2;
@@ -470,7 +474,8 @@ window.MMG = window.MMG || {};
         const g = new THREE.ExtrudeGeometry(shape, { depth: .06, bevelEnabled: false });
         g.translate(0, 0, -.03);
         // 形状的 x 轴 → 楼梯方向 (dx,dz)，z 轴 → 侧向 (nx,nz)
-        const m = new THREE.Matrix4().set(dx, 0, nx, ax + nx * sg * W / 2, 0, 1, 0, 0, dz, 0, nz, az + nz * sg * W / 2, 0, 0, 0, 1);
+        // 侧板中心在半宽外 2.5cm：靠墙时侧板内面藏进墙里，不再与墙面共面闪烁；敞开一侧仍压住踏板端头 5mm
+        const so = W / 2 + .025, m = new THREE.Matrix4().set(dx, 0, nx, ax + nx * sg * so, 0, 1, 0, 0, dz, 0, nz, az + nz * sg * so, 0, 0, 0, 1);
         g.applyMatrix4(m);
         this.add(g, side, {});
       };
@@ -657,7 +662,20 @@ window.MMG = window.MMG || {};
     });
     /* 5. 生成 */
     walls.forEach(w => {
-      if (w.open) return;
+      if (w.open) {
+        // 敞开的连接只开到较矮那间的顶棚为止；再往上是较高房间（楼梯间、挑空）的墙，要补一段过梁墙，
+        // 否则从高的一侧能透过矮房间顶棚之上的空当直接看到屋顶背面
+        const A = w.A, B = w.B;
+        if (!B || !w.range) return;
+        const lo = Math.min(A.y + A.h, B.y + B.h), hi = w.range[1];
+        if (hi - lo < .12) return;
+        const s = sideOf(w, A);
+        kit.wall(w.ax, w.az, w.bx, w.bz, {
+          matA: s > 0 ? A.wall : B.wall, matB: s > 0 ? B.wall : A.wall, y0: lo, h: hi - lo, t: A.t || opts.t || .16,
+          openings: [], vOff: lo, layer: A.wallLayer || 'main', trim: null, style: opts.style, collide: false
+        });
+        return;
+      }
       const A = w.A, B = w.B;
       const s = sideOf(w, A);
       let matA, matB, y0, H;
@@ -677,6 +695,7 @@ window.MMG = window.MMG || {};
         y0 = A.level > 0 ? A.y - (A.slab != null ? A.slab : .45) : Math.min(0, A.y) - (opts.found || 0); H = A.y + A.h - y0;
       }
       const t = (B ? (A.t || opts.t || .16) : (A.te || opts.te || .26));
+      w.t = t; // 实际墙厚：陈设（F.slots / F.wallFrames）据此找到墙面，挂画与线脚才不会陷进墙里
       kit.wall(w.ax, w.az, w.bx, w.bz, {
         matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), layer: A.wallLayer || 'main',
         trim: A.trim || opts.trim, style: opts.style, floorY: B ? Math.max(A.y, B.y) : A.y, ext: !B
@@ -684,9 +703,10 @@ window.MMG = window.MMG || {};
     });
     /* 6. 地板与天花板 */
     rooms.forEach(r => {
+      // noFloor 只省掉地板（楼梯间的地面就是楼梯本身）；天花板照样要有，否则会从室内直接看到屋顶瓦的背面
+      if (r.ceil) kit.ceiling(r.poly, r.y + r.h - .01, r.ceil);
       if (r.noFloor) return;
       if (r.floor) kit.floor(r.poly, r.y, r.floor, { skirt: r.skirt, layer: r.floorLayer, thick: (r.level > 0 || r.y > 1.2) && !r.ramp ? (r.slab != null ? r.slab : .3) : null });
-      if (r.ceil) kit.ceiling(r.poly, r.y + r.h - .01, r.ceil);
     });
     kit.walls = walls;
     return walls;

@@ -166,7 +166,27 @@ window.MMG = window.MMG || {};
       w.controlsOn = false;
       const p = w.player.pos;
       const kitCenter = w.kit.roomById[C.plan.spawn.gather].c;
-      w.cineCam({ from: new THREE.Vector3(kitCenter[0] + 30, 22, kitCenter[1] + 34), to: new THREE.Vector3(p.x + 6, p.y + 5, p.z + 8), look: new THREE.Vector3(kitCenter[0], 2, kitCenter[1]), lookFrom: new THREE.Vector3(kitCenter[0], 0, kitCenter[1]), dur: 14, free: true });
+      // 飞越镜头：从高处的一个方向降到玩家身后。按顺序试几组起点 / 终点，挑一条不穿山坡、树冠和屋顶的直线
+      let from = new THREE.Vector3(kitCenter[0] + 30, 22, kitCenter[1] + 34), to = new THREE.Vector3(p.x + 6, p.y + 5, p.z + 8);
+      if (!w.flyClear(from, to)) {
+        const a0 = Math.atan2(8, 6), aF = Math.atan2(34, 30); let done = false;
+        for (const h of [5, 7, 9, 12, 16]) {
+          for (const da of [0, .5, -.5, 1, -1, 1.6, -1.6, 2.4, -2.4, PI]) {
+            const t2 = new THREE.Vector3(p.x + Math.cos(a0 + da) * 10, p.y + h, p.z + Math.sin(a0 + da) * 10);
+            for (const db of [0, .4, -.4, .8, -.8]) {
+              for (const fh of [22, 30]) {
+                const f2 = new THREE.Vector3(kitCenter[0] + Math.cos(aF + da + db) * 45, fh, kitCenter[1] + Math.sin(aF + da + db) * 45);
+                f2.y = Math.max(f2.y, (w.kit.groundFn ? w.kit.groundFn(f2.x, f2.z) : 0) + 12);
+                if (w.flyClear(f2, t2)) { from = f2; to = t2; done = true; break; }
+              }
+              if (done) break;
+            }
+            if (done) break;
+          }
+          if (done) break;
+        }
+      }
+      w.cineCam({ from, to, look: new THREE.Vector3(kitCenter[0], 2, kitCenter[1]), lookFrom: new THREE.Vector3(kitCenter[0], 0, kitCenter[1]), dur: 14, free: true });
       w.forceRoof = true;
       this.music('arrival');
       this.log(C.gen.chapters[0].title, C.gen.chapters[0].sub);

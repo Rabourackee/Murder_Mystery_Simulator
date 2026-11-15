@@ -1230,7 +1230,7 @@ MMG.L = MMG.L || {};
     P.rug(c.sub(0, 0, -.3), { w: 3.8, d: 2.8, mat: pk(['carpetRed', 'carpetBlue', 'carpetGreen']) });
     F.regLounge(ctx, c, { sofa: [.55, 2.2], arms: [[-1.6, -.3, PI / 2 + .3], [1.6, -.3, -PI / 2 - .3]], tz: -.45 });
     const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi) ctx.piano = P.piano(pi);
-    const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); if (ctx.era.id === 'taisho') D.gramophone(gr.sub(0, .7, 0)); else D.radio(gr.sub(0, .7, 0), ctx.era); }
+    const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); if (ctx.era.id === 'taisho') D.gramophone(gr.sub(0, .7, 0)); else D.radio(gr.sub(0, .7, 0), ctx.era); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const fl = F.against(kit, room, .5, { depth: .5, rng: ctx.rng }); if (fl) P.floorLamp(fl);
     for (let k = 0; k < 2; k++) { const p = F.against(kit, room, .5, { depth: .45, rng: ctx.rng }); if (p) P.plant(p); }
@@ -1277,7 +1277,7 @@ MMG.L = MMG.L || {};
     [-1, 1].forEach(k => P.chair(c.sub(k * .5, 0, .75, PI), { seat: 'leather' }));
     const a = F.against(kit, room, .9, { depth: .8, rng: ctx.rng }); if (a) { P.armchair(a, { mat: 'leatherGreen' }); }
     const fl = F.against(kit, room, .5, { depth: .5, rng: ctx.rng }); if (fl) P.floorLamp(fl);
-    D.globe(F.center(kit, room, 1.6, 1.2));
+    { const g = F.pick(kit, room, [[1.6, 1.2], [-1.6, 1.2], [1.6, -1.2], [-1.6, -1.2], [2.1, 0], [-2.1, 0]].map(([x, z]) => F.center(kit, room, x, z)), .72, .72); if (g) D.floorGlobe(g); }
     P.rug(c, { w: 3.4, d: 2.4, mat: 'carpetRed' });
     F.light(kit, room, ctx, { i: 5 });
   });
@@ -1296,7 +1296,7 @@ MMG.L = MMG.L || {};
     const en = M('enamelWhite', 'porcelain');
     const tb = F.against(kit, room, 1.8, { depth: .8, rng: ctx.rng, prefer: 'long' });
     if (tb) { tb.block(1.75, .8); tb.cyl(.4, .36, .55, en, 0, .14, 0, { seg: 18, sx: 2.1 }); tb.cyl(.35, .35, .02, 'water', 0, .58, 0, { seg: 18, sx: 2.2, cast: false }); tb.torus(.4, .03, en, 0, .69, 0, { rx: PI / 2, seg: 24, sx: 2.1 }); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => tb.sphere(.06, 'brass', a * .62, .07, b * .22, { seg: 8 })); tb.cyl(.012, .012, .3, 'brass', -.72, .55, -.25); tb.sphere(.03, 'brass', -.72, .86, -.25); }
-    const ws = F.against(kit, room, .7, { depth: .5, rng: ctx.rng });
+    const ws = F.against(kit, room, .7, { blockDecor: true, depth: .5, rng: ctx.rng });
     if (ws) { lathe(ws, [[0, 0], [.14, 0], [.09, .1], [.07, .7], [.3, .8], [.3, .88], [0, .88]], en, 0, 0, 0, { seg: 14 }); P.mirror(ws.sub(0, 0, -.2), { w: .55, h: .75, y: 1.25 }); ws.cyl(.01, .01, .12, 'brass', 0, .88, -.18); }
     const tr = F.against(kit, room, .7, { depth: .2, rng: ctx.rng });
     if (tr) { [-1, 1].forEach(k => tr.box(.03, .9, .03, 'brass', k * .3, 0, 0)); [.5, .8].forEach(y => tr.cyl(.012, .012, .6, 'brass', 0, y, 0, { rz: PI / 2 })); tr.box(.5, .5, .02, 'linen', 0, .35, .03); }

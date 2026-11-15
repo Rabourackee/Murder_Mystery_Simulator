@@ -634,6 +634,8 @@ window.MMG = window.MMG || {};
         k.t = Math.min(1, (k.t || 0) + dt / (k.dur || 6));
         const e = k.t < .5 ? 2 * k.t * k.t : 1 - Math.pow(-2 * k.t + 2, 2) / 2;
         cam.position.lerpVectors(k.from, k.to, e);
+        // 室外的飞越镜头：永远不低于地面 1.2m（山坡、雪堆）
+        if (k.free && this.kit.groundFn) { const g = this.kit.groundFn(cam.position.x, cam.position.z); if (cam.position.y < g + 1.2) cam.position.y = g + 1.2; }
         // 室内过场：镜头始终留在所看房间之内（不穿墙、不出天花板、不钻进家具）
         if (k.room) {
           clampToRoom(k.room, cam.position, .32);
@@ -673,6 +675,22 @@ window.MMG = window.MMG || {};
       if (room && !room.outdoor) { const minY = room.y + 2.3; if (c.target.y + dir.y * d < minY) d = Math.max(d, (minY - c.target.y) / Math.max(.08, dir.y)); }
       cam.position.copy(c.target).addScaledVector(dir, d);
       cam.lookAt(c.target);
+    }
+    /* 室外飞越镜头的直线 a→b 是否畅通：离地 ≥ 2m、不穿过树冠（树干碰撞圆外 2.6m）、不穿过房屋（含屋顶） */
+    flyClear(a, b) {
+      const kit = this.kit, n = 40;
+      for (let i = 1; i < n; i++) {
+        const t = i / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t, z = a.z + (b.z - a.z) * t;
+        const gf = kit.groundFn || (() => 0), g = gf(x, z);
+        if (y < g + 2) return false;
+        // 旁边的坡（路堑、雪墙）也不能贴得太近：周围 3.5m（终点附近 6m）内的地面都要低于镜头 1m
+        const rr = i > n - 6 ? 6 : 3.5;
+        for (let q = 0; q < 8; q++) { const aa = q / 8 * Math.PI * 2; if (gf(x + Math.cos(aa) * rr, z + Math.sin(aa) * rr) > y - 1) return false; }
+        let top = -Infinity; for (const r of kit.rooms) if (!r.outdoor && r.bb && x > r.bb[0] - 1.5 && x < r.bb[2] + 1.5 && z > r.bb[1] - 1.5 && z < r.bb[3] + 1.5) top = Math.max(top, r.y + r.h);
+        if (y < top + 7.5) return false; // 屋顶（含陡坡屋面、烟囱）之上留足余量
+        if (y < g + 20) for (const s of kit.nearby(x, z)) if (s.ax === undefined && s.r >= .28 && Math.hypot(x - s.x, z - s.z) < s.r + 2.6) return false;
+      }
+      return true;
     }
     cineCam(opts) { // {from, to, look, dur, focus, free}
       const k = this.cam.cine = Object.assign({ t: 0 }, opts);
