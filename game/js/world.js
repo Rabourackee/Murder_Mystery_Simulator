@@ -4,19 +4,149 @@ window.MMG = window.MMG || {};
 (function () {
   const PI = Math.PI;
   const LIGHT_POOL = 10;
+  // 像素风：每个渲染像素占 PIXEL×PIXEL 个 CSS 像素（最近邻放大）。1 = 原来的全分辨率（含高 DPI）。
+  // 帧缓冲、GTAO、泛光都随之缩小，填充率约降为 1/PIXEL²。运行时可用 world.setPixel(n) 调整。
+  const PIXEL = 4;
+  // 超采样：场景先按像素格 SS 倍的分辨率渲染，最后由 BoxDown 把每格 SS×SS 个样本取平均（色调映射之后，sRGB 空间）。
+  // 不超采样时每格只取一个点：灯泡、细线脚、墙角的缝会随走动忽隐忽现（灯在闪、墙上出现黑点）。1–4；1 = 关闭。
+  // 运行时可用 world.setPixel(n, ss) 调整。
+  const SS = 3;
+  // 防“像素爬行”：渲染时把镜头的转向对齐到整像素角度（转头时画面整格移动、不重新采样），
+  // 画布四周多渲染 SNAP_MARGIN 格，再按余下的不足一格的角度平移画布，转动依旧平滑。
+  // 走路的上下晃动在像素风下改成视线的轻微点头（同样整格移动）。false = 关闭；运行时 world.snap = false。
+  const SNAP = true, SNAP_MARGIN = 1;
+  // 有限调色板：整个画面（3D 场景与人物肖像）只用调色板里的颜色。原来的颜色保持不变：
+  // 每个像素用 Knoll 式图案抖动（pattern dithering）从调色板里挑出最多 DITHER_COLORS 种颜色，
+  // 它们的平均值逼近原色（误差逐次累积补偿），再按 Bayer 阈值决定这个像素显示其中哪一种。
+  //   PALETTE：MMG.PALETTES 里的名字，null = 关闭（恢复全彩）
+  //   DITHER：误差补偿强度 0–1（0 = 只取最近色，色带明显、偏色；1 = 平均色最接近原色）
+  //   DITHER_SIZE：Bayer 矩阵 2 / 4 / 8（越大层次越细）
+  //   DITHER_COLORS：每个像素可混合的候选色数（≤ 16，且不超过 DITHER_SIZE²；越多颜色越准）
+  // 运行时：world.setPalette(name|null, {dither, size, colors})。肖像在生成时取当时的设置。
+  // （实测：0.5 与 1 的平均色几乎一样准，0.5 的杂点略少）
+  const PALETTE = 'endesga32', DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
+  const PORTRAIT_PIXEL = 2; // 肖像套用调色板前先缩小的倍数（像素颗粒）
+  const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, 1.75);
+
+  /* ---------- 调色板 ---------- */
+  MMG.PALETTES = {
+    endesga32: ['be4a2f', 'd77643', 'ead4aa', 'e4a672', 'b86f50', '733e39', '3e2731', 'a22633', 'e43b44', 'f77622', 'feae34', 'fee761', '63c74d', '3e8948', '265c42', '193c3e',
+      '124e89', '0099db', '2ce8f5', 'ffffff', 'c0cbdc', '8b9bb4', '5a6988', '3a4466', '262b44', '181425', 'ff0044', '68386c', 'b55088', 'f6757a', 'e8b796', 'c28569']
+  };
+  const PAL_MAX = 32;
+  MMG.PAL = { name: PALETTE, dither: DITHER, size: DITHER_SIZE, colors: DITHER_COLORS };
+  const CAND_MAX = 16;
+  const candCount = o => Math.max(1, Math.min(CAND_MAX, o.colors || CAND_MAX, (o.size || 4) * (o.size || 4)));
+  // sRGB (0–1) → OKLab：选色与混合比例都在感知均匀的空间里算
+  const srgbToLin = c => c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4);
+  function oklab(r, g, b) {
+    r = srgbToLin(r); g = srgbToLin(g); b = srgbToLin(b);
+    const l = Math.cbrt(.4122214708 * r + .5363325363 * g + .0514459929 * b), m = Math.cbrt(.2119034982 * r + .6806995451 * g + .1073969566 * b), s = Math.cbrt(.0883024619 * r + .2817188376 * g + .6299787005 * b);
+    return [.2104542553 * l + .7936177850 * m - .0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + .4505937099 * s, .0259040371 * l + .7827717662 * m - .8086757660 * s];
+  }
+  const palCache = {};
+  function palData(name) {
+    const hex = name && MMG.PALETTES[name]; if (!hex) return null;
+    if (palCache[name]) return palCache[name];
+    const rgb = hex.slice(0, PAL_MAX).map(h => [parseInt(h.slice(0, 2), 16) / 255, parseInt(h.slice(2, 4), 16) / 255, parseInt(h.slice(4, 6), 16) / 255]);
+    return (palCache[name] = { rgb, lab: rgb.map(c => oklab(c[0], c[1], c[2])) });
+  }
+  // Bayer 阈值（0–1），与着色器里的 bayer() 相同。最低位决定最高的权重（标准 Bayer 矩阵）
+  function bayerAt(x, y, n) {
+    let v = 0, w = 1;
+    for (let k = n; k >= 2; k >>= 1) { const a = x & 1, b = y & 1; v += w * ((a ^ b) * 2 + b) / 4; x >>= 1; y >>= 1; w /= 4; }
+    return v + w / 2;
+  }
+  // Knoll 图案抖动：为颜色 L（OKLab）挑 N 个候选色，使其平均逼近 L；按亮度排序后返回
+  function palCands(P, L, N, m) {
+    const out = [], e = [0, 0, 0];
+    for (let k = 0; k < N; k++) {
+      const a0 = L[0] + e[0] * m, a1 = L[1] + e[1] * m, a2 = L[2] + e[2] * m;
+      let bi = 0, bd = 1e9;
+      for (let i = 0; i < P.lab.length; i++) { const q = P.lab[i], d = (a0 - q[0]) ** 2 + (a1 - q[1]) ** 2 + (a2 - q[2]) ** 2; if (d < bd) { bd = d; bi = i; } }
+      out.push(bi); const q = P.lab[bi]; e[0] += L[0] - q[0]; e[1] += L[1] - q[1]; e[2] += L[2] - q[2];
+    }
+    return out.map((i, k) => [P.lab[i][0], k, i]).sort((u, v) => u[0] - v[0] || u[1] - v[1]).map(u => u[2]);
+  }
+  // 把 2D 画布上的图像就地换成调色板颜色（肖像用）。半透明像素按 50% 二值化，保持像素风的硬边。
+  MMG.palettize = function (ctx, w, h, opt) {
+    opt = opt || MMG.PAL; const P = palData(opt.name); if (!P) return false;
+    const img = ctx.getImageData(0, 0, w, h), d = img.data, n = opt.size || 4, m = opt.dither != null ? opt.dither : 1, N = candCount(opt);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const k = (y * w + x) * 4; if (d[k + 3] < 128) { d[k + 3] = 0; continue; }
+      const c = palCands(P, oklab(d[k] / 255, d[k + 1] / 255, d[k + 2] / 255), N, m);
+      const rgb = P.rgb[c[Math.min(N - 1, Math.floor(bayerAt(x, y, n) * N))]];
+      d[k] = rgb[0] * 255; d[k + 1] = rgb[1] * 255; d[k + 2] = rgb[2] * 255; d[k + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0); return true;
+  };
+
+  // 最后一步：SS×SS 盒式降采样到画布（像素格），再按调色板 + 有序抖动量化。EffectComposer 只要求 render / setSize 等接口。
+  // 抖动图案按像素格计；uOff 让它跟着对齐后的镜头一起整格移动（转头时图案贴在景物上，不会闪）。
+  class BoxDown {
+    constructor() {
+      this.enabled = true; this.needsSwap = true; this.clear = false; this.renderToScreen = false;
+      const pal = [], lab = []; for (let i = 0; i < PAL_MAX; i++) { pal.push(new THREE.Vector3()); lab.push(new THREE.Vector3()); }
+      this.mat = new THREE.ShaderMaterial({
+        uniforms: {
+          tDiffuse: { value: null }, uSrc: { value: new THREE.Vector2(1, 1) }, uN: { value: 2 },
+          uPalN: { value: 0 }, uPal: { value: pal }, uLab: { value: lab }, uDither: { value: 1 }, uBayer: { value: 4 }, uCnt: { value: 16 }, uOff: { value: new THREE.Vector2() }
+        },
+        vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+        fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uSrc; uniform int uN; varying vec2 vUv;
+          uniform int uPalN; uniform vec3 uPal[${PAL_MAX}]; uniform vec3 uLab[${PAL_MAX}]; uniform float uDither, uBayer; uniform int uCnt; uniform vec2 uOff;
+          vec3 toLin(vec3 c){ return mix(c / 12.92, pow((c + .055) / 1.055, vec3(2.4)), step(.04045, c)); }
+          vec3 oklab(vec3 c){ c = toLin(clamp(c, 0., 1.));
+            vec3 lms = vec3(dot(c, vec3(.4122214708, .5363325363, .0514459929)), dot(c, vec3(.2119034982, .6806995451, .1073969566)), dot(c, vec3(.0883024619, .2817188376, .6299787005)));
+            lms = pow(max(lms, vec3(0.)), vec3(1. / 3.));
+            return vec3(dot(lms, vec3(.2104542553, .7936177850, -.0040720468)), dot(lms, vec3(1.9779984951, -2.4285922050, .4505937099)), dot(lms, vec3(.0259040371, .7827717662, -.8086757660))); }
+          // 2^k 阶 Bayer 阈值（与 JS 的 bayerAt 相同）
+          float bayer(vec2 p){ float v = 0., w = 1.; for (int k = 0; k < 3; k++) { if (w * uBayer * uBayer < 1.5) break;
+              vec2 q = mod(floor(p), 2.); float a = q.x, b = q.y; v += w * (abs(a - b) * 2. + b) / 4.; p = floor(p / 2.); w /= 4.; } return v + w / 2.; }
+          void main(){ vec3 s = vec3(0.); float h = float(uN) * .5;
+            for (int j = 0; j < 4; j++) { if (j >= uN) break; for (int i = 0; i < 4; i++) { if (i >= uN) break;
+              s += texture2D(tDiffuse, vUv + (vec2(float(i), float(j)) + .5 - h) / uSrc).rgb; } }
+            vec3 col = s / float(uN * uN);
+            if (uPalN > 0) {
+              // Knoll 图案抖动：逐次挑候选色，误差累积补偿，使候选色的平均值逼近原色
+              vec3 goal = oklab(col), err = vec3(0.); int idx[${16}]; float lum[${16}];
+              for (int k = 0; k < ${16}; k++) { if (k >= uCnt) break;
+                vec3 att = goal + err * uDither; int bi = 0; float bd = 1e9;
+                for (int i = 0; i < ${PAL_MAX}; i++) { if (i >= uPalN) break; vec3 d = att - uLab[i]; float e = dot(d, d); if (e < bd) { bd = e; bi = i; } }
+                idx[k] = bi; lum[k] = uLab[bi].x; err += goal - uLab[bi]; }
+              // 候选按亮度排序，取第 floor(Bayer × N) 个（求名次代替排序）
+              int r = int(floor(bayer(gl_FragCoord.xy + uOff) * float(uCnt))); if (r > uCnt - 1) r = uCnt - 1;
+              int pick = idx[0];
+              for (int a = 0; a < ${16}; a++) { if (a >= uCnt) break; int rk = 0;
+                for (int b = 0; b < ${16}; b++) { if (b >= uCnt) break; if (lum[b] < lum[a] || (lum[b] == lum[a] && b < a)) rk++; }
+                if (rk == r) pick = idx[a]; }
+              col = uPal[pick];
+            }
+            gl_FragColor = vec4(col, 1.); }`,
+        depthTest: false, depthWrite: false
+      });
+      this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat); this.quad.frustumCulled = false;
+      this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    }
+    setSize(w, h) { this.mat.uniforms.uSrc.value.set(w, h); }
+    render(r, wb, rb) { this.mat.uniforms.tDiffuse.value = rb.texture; r.setRenderTarget(this.renderToScreen ? null : wb); r.render(this.quad, this.cam); }
+    dispose() { this.mat.dispose(); this.quad.geometry.dispose(); }
+  }
 
   class World {
     constructor(el) {
       this.el = el;
       const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-      r.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
-      r.setSize(innerWidth, innerHeight);
+      this.pixel = MMG.PIXEL != null ? MMG.PIXEL : PIXEL;
+      this.ss = SS; this.snap = SNAP;
+      el.style.overflow = 'hidden';
       r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
       r.localClippingEnabled = true; // 海面等材质可以用裁剪面避开地下室
       r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
       r.outputColorSpace = THREE.SRGBColorSpace;
       el.appendChild(r.domElement);
       this.camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, .04, 900);
+      this.resize();
       this.cam = { yaw: PI, pitch: .78, dist: 8.5, tYaw: PI, tPitch: .78, tDist: 8.5, target: new THREE.Vector3(), cine: null, fpPitch: -.08, bob: 0 };
       // 视角：fp 第一人称（默认）/ tp 第三人称俯瞰
       let v = 'fp'; try { v = localStorage.getItem('mmg.view') || 'fp'; } catch (e) { }
@@ -29,10 +159,70 @@ window.MMG = window.MMG || {};
       this.bindInput();
       this.portraitR = null;
     }
+    // 像素风时：画布的绘图缓冲 = 像素格（四周各多 SNAP_MARGIN 格），CSS 尺寸 = 格数 × n，居中放置；
+    // 合成器按 SS 倍渲染。否则画布铺满窗口，按设备像素比渲染。
     resize() {
-      this.renderer.setSize(innerWidth, innerHeight);
+      const r = this.renderer, n = this.pixel, s = r.domElement.style;
+      if (n > 1) {
+        const M = SNAP_MARGIN, Wg = Math.ceil(innerWidth / n) + 2 * M, Hg = Math.ceil(innerHeight / n) + 2 * M;
+        this.grid = { n, M, Wg, Hg };
+        r.setPixelRatio(1); r.setSize(Wg, Hg, false);
+        s.position = 'absolute'; s.width = Wg * n + 'px'; s.height = Hg * n + 'px';
+        s.left = Math.round((innerWidth - Wg * n) / 2) + 'px'; s.top = Math.round((innerHeight - Hg * n) / 2) + 'px';
+        s.imageRendering = 'pixelated'; s.transform = '';
+        if (this.composer) { this.composer.setPixelRatio(Math.min(this.ss, n)); this.composer.setSize(Wg, Hg); }
+      } else {
+        this.grid = null;
+        r.setPixelRatio(pixelRatioFor(1)); r.setSize(innerWidth, innerHeight);
+        s.position = s.left = s.top = s.transform = s.imageRendering = '';
+        if (this.composer) { this.composer.setPixelRatio(pixelRatioFor(1)); this.composer.setSize(innerWidth, innerHeight); }
+      }
       this.camera.aspect = innerWidth / innerHeight; this.camera.updateProjectionMatrix();
-      if (this.composer) this.composer.setSize(innerWidth, innerHeight);
+    }
+    // 改变像素块大小（1 = 关闭像素风）与超采样倍数。合成器的缓冲（含 GTAO 深度、泛光 mip）一并重建尺寸。
+    setPixel(n, ss) {
+      n = Math.max(1, Math.round(n) || 1);
+      if (ss != null) this.ss = Math.max(1, Math.min(4, Math.round(ss) || 1));
+      this.pixel = n;
+      this.fitDown();
+      this.resize();
+    }
+    // 合成缓冲相对 CSS 像素的比例：像素风时 = SS / n（不超过 1），否则 = 设备像素比
+    composeRatio() { const n = this.pixel, ss = n > 1 ? Math.min(this.ss, n) : 1; return n > 1 ? ss / n : pixelRatioFor(n); }
+    // 渲染一帧。像素风 + snap 时：转向对齐到整像素角，画面多渲染一圈，再把画布平移余下的不足一格。
+    // 只在渲染这一刻改相机，渲染完立刻还原——标签、准星射线、小地图用的都是真实相机。
+    renderFrame() {
+      const g = this.grid, el = this.renderer.domElement;
+      if (!g || !this.snap) { if (el.style.transform) el.style.transform = ''; if (this.down) this.down.mat.uniforms.uOff.value.set(0, 0); this.composer.render(); return; }
+      const cam = this.camera, fov = cam.fov, asp = cam.aspect;
+      const q = this._snapQ || (this._snapQ = new THREE.Quaternion()), e = this._snapE || (this._snapE = new THREE.Euler());
+      q.copy(cam.quaternion); e.setFromQuaternion(q, 'YXZ');
+      const perCss = Math.tan(fov * PI / 360) / (innerHeight / 2); // 每 CSS 像素对应的 tan 值（画面中心）
+      const a = Math.atan(perCss * g.n);                             // 一格对应的转角
+      const pS = Math.round(e.x / a) * a, yS = Math.round(e.y / a) * a;
+      const dy = (e.x - pS) / a, dx = (e.y - yS) * Math.cos(e.x) / a; // 以格为单位的剩余偏移
+      e.x = pS; e.y = yS; cam.quaternion.setFromEuler(e);
+      // 抖动图案跟着整格转动：向左转一格，景物右移一格，图案也右移一格
+      if (this.down) this.down.mat.uniforms.uOff.value.set(-Math.round(yS / a), Math.round(pS / a));
+      cam.fov = 2 * Math.atan(perCss * g.Hg * g.n / 2) * 180 / PI; cam.aspect = g.Wg / g.Hg;
+      cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      this.composer.render();
+      cam.quaternion.copy(q); cam.fov = fov; cam.aspect = asp; cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+      el.style.transform = `translate(${(dx * g.n).toFixed(2)}px,${(dy * g.n).toFixed(2)}px)`;
+    }
+    fitDown() {
+      if (!this.down) return; const ss = this.pixel > 1 ? Math.min(this.ss, this.pixel) : 1, U = this.down.mat.uniforms;
+      const P = palData(MMG.PAL.name), on = !!P;
+      U.uN.value = ss; U.uPalN.value = on ? P.rgb.length : 0;
+      if (on) P.rgb.forEach((c, i) => { U.uPal.value[i].set(c[0], c[1], c[2]); U.uLab.value[i].set(P.lab[i][0], P.lab[i][1], P.lab[i][2]); });
+      U.uDither.value = MMG.PAL.dither; U.uBayer.value = MMG.PAL.size; U.uCnt.value = candCount(MMG.PAL);
+      this.down.enabled = ss > 1 || on;
+    }
+    // 调色板：name = MMG.PALETTES 的键或 null（关闭）；opt = {dither, size, colors}。之后生成的肖像也随之改变
+    setPalette(name, opt) {
+      if (name !== undefined) MMG.PAL.name = name && MMG.PALETTES[name] ? name : null;
+      if (opt) { if (opt.dither != null) MMG.PAL.dither = Math.max(0, Math.min(1, +opt.dither)); if (opt.size != null) MMG.PAL.size = [2, 4, 8].indexOf(+opt.size) >= 0 ? +opt.size : 4; if (opt.colors != null) MMG.PAL.colors = Math.max(1, Math.min(CAND_MAX, Math.round(+opt.colors))); }
+      this.fitDown();
     }
     bindInput() {
       const c = this.renderer.domElement;
@@ -84,7 +274,7 @@ window.MMG = window.MMG || {};
       let aoOn = true; try { aoOn = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
       const GT = THREEX.GTAOPass;
       if (GT && aoOn) {
-        const pr = this.renderer.getPixelRatio(), W = Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
+        const pr = this.composeRatio(), W =Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
         const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(W, H) });
         this.composer = new EC(this.renderer, rt);
         this.composer.addPass(new RP(scene, this.camera));
@@ -92,19 +282,33 @@ window.MMG = window.MMG || {};
         ao.setGBuffer(rt.depthTexture);
         ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.6, thickness: 1.4, scale: 1.15, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7, rings: 2, samples: 12 });
+        // 像素风下：AO 与合成缓冲同分辨率（不再减半），降噪半径按屏幕尺寸缩小——
+        // 否则 7 个 AO 像素的模糊会放大成墙上的黑斑、天空里一团团暗影
+        const aoFit = () => {
+          const cpr = this.composeRatio(), half = this.pixel > 1 ? 1 : 2;
+          ao.updatePdMaterial({ radius: this.pixel > 1 ? Math.max(2, Math.round(7 * cpr / .875)) : 7 });
+          return half;
+        };
         ao.blendIntensity = .9;
         // 合成器的两块缓冲交替使用：每帧读当前 readBuffer 的深度
         const r0 = ao.render.bind(ao);
         ao.render = (r, wb, rb, d, m) => { const dt = rb.depthTexture; if (dt && ao.gtaoMaterial.uniforms.tDepth.value !== dt) { ao.gtaoMaterial.uniforms.tDepth.value = dt; ao.pdMaterial.uniforms.tDepth.value = dt; } r0(r, wb, rb, d, m); };
-        const s0 = ao.setSize.bind(ao); ao.setSize = (w, h) => s0(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
+        const s0 = ao.setSize.bind(ao); ao.setSize = (w, h) => { const k = aoFit(); s0(Math.max(1, Math.round(w / k)), Math.max(1, Math.round(h / k))); };
         this.composer.addPass(ao);
       } else {
         this.composer = new EC(this.renderer);
         this.composer.addPass(new RP(scene, this.camera));
       }
       this.bloom = new UB(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82);
+      // 泛光的 mip 链至少按 0.75 倍屏幕分辨率算：缓冲很小时光晕会被放大成一大团，灯一动就整片闪
+      const b0 = this.bloom.setSize.bind(this.bloom);
+      this.bloom.setSize = (w, h) => this.pixel > 1 ? b0(Math.max(w, Math.round(innerWidth * .75)), Math.max(h, Math.round(innerHeight * .75))) : b0(w, h);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OP());
+      // 合成器按 composeRatio 渲染（像素风时为像素格的 SS 倍），BoxDown 把它平均到像素格大小的画布上；
+      // 不超采样时 BoxDown 关闭，OutputPass 直接输出到画布
+      this.down = new BoxDown(); this.composer.addPass(this.down); this.fitDown();
+      this.resize();
       this.setTimeOfDay('dusk');
     }
 
@@ -579,7 +783,7 @@ window.MMG = window.MMG || {};
       this.labels.update();
       this.minimap.draw();
       this.renderer.toneMappingExposure = (this.baseExp || 1) * (this.autoExp || 1);
-      this.composer.render();
+      this.renderFrame();
       this.adaptExposure(dt, inside);
     }
     /* 自动曝光（眼睛适应）：每隔一会儿读取画面中央一小块的平均亮度，
@@ -653,12 +857,15 @@ window.MMG = window.MMG || {};
         const eye = (pl.ch.height || 1.75) * .935;
         if (pl.moving) c.bob += dt * (pl.ch.pose === 'run' ? 13 : 8.5); else c.bob += (Math.round(c.bob / PI) * PI - c.bob) * Math.min(1, dt * 6);
         const by = Math.abs(Math.sin(c.bob)) * (pl.ch.pose === 'run' ? .05 : .028), bx = Math.cos(c.bob) * .018;
+        // 像素风 + 对齐时：晃动不移动眼睛（位移会让近处的像素爬行），改成视线的轻微点头（转向会整格对齐）
+        const nod = this.grid && this.snap;
+        const ly = c.yaw + (nod ? bx * .5 : 0), lp = c.fpPitch + (nod ? by * .5 : 0);
         const sy = Math.sin(c.yaw), cy = Math.cos(c.yaw);
-        c.target.set(p.x + cy * bx, p.y + eye + by, p.z - sy * bx);
+        if (nod) c.target.set(p.x, p.y + eye, p.z); else c.target.set(p.x + cy * bx, p.y + eye + by, p.z - sy * bx);
         cam.position.copy(c.target);
         pl.face = c.yaw + PI;
-        const cp = Math.cos(c.fpPitch);
-        cam.lookAt(c.target.x - sy * cp, c.target.y + Math.sin(c.fpPitch), c.target.z - cy * cp);
+        const cp = Math.cos(lp);
+        cam.lookAt(c.target.x - Math.sin(ly) * cp, c.target.y + Math.sin(lp), c.target.z - Math.cos(ly) * cp);
         if (cam.fov !== 70) { cam.fov = 70; cam.updateProjectionMatrix(); }
         return;
       }
@@ -1033,7 +1240,15 @@ window.MMG = window.MMG || {};
     cam.position.set(hp.x + .32, hp.y + .16, hp.z + 1.85); cam.lookAt(hp.x, hp.y + .02, hp.z);
     renderer.setClearColor(0x000000, 0);
     renderer.render(scene, cam);
-    const url = renderer.domElement.toDataURL('image/png');
+    let url;
+    if (MMG.PAL.name) {
+      // 调色板：先缩小 PORTRAIT_PIXEL 倍、量化抖动，再最近邻放大回原尺寸
+      const src = renderer.domElement, W = src.width, H = src.height, k = PORTRAIT_PIXEL, w = Math.round(W / k), h = Math.round(H / k);
+      const sm = document.createElement('canvas'); sm.width = w; sm.height = h; const sx = sm.getContext('2d', { willReadFrequently: true });
+      sx.drawImage(src, 0, 0, w, h); MMG.palettize(sx, w, h);
+      const big = document.createElement('canvas'); big.width = W; big.height = H; const bx = big.getContext('2d');
+      bx.imageSmoothingEnabled = false; bx.drawImage(sm, 0, 0, W, H); url = big.toDataURL('image/png');
+    } else url = renderer.domElement.toDataURL('image/png');
     scene.remove(ch.root);
     ch.root.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
     return url;
