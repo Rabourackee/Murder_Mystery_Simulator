@@ -1223,12 +1223,14 @@ MMG.L = MMG.L || {};
     const F = MMG.F, P = MMG.P, D = MMG.D, pk = a => a[Math.floor(ctx.rng() * a.length)];
     const fp = F.against(kit, room, 2.2, { kind: 'tall', depth: .55, prefer: 'long', center: true });
     if (fp) { P.fireplace(fp, { w: 2, mat: M('marble', 'stoneWall'), ch: room.h - 1.35 }); D.candle(fp.sub(-.7, 1.35, .05)); D.candle(fp.sub(.7, 1.35, .05)); D.photo(fp.sub(.25, 1.35, .05)); P.mirror(fp.sub(0, 0, -.22), { w: 1.2, h: 1.1, y: 1.75 }); }
-    const c = fp ? fp.sub(0, 0, 2.5) : F.center(kit, room);
+    const AR = [[-1.6, -.3, PI / 2 + .3], [1.6, -.3, -PI / 2 - .3]];
+    const LG = fp ? F.fitLounge(kit, room, fp, { dists: [2.5, 2.3, 2.75, 2.1], sofa: [.55, 2.2], arms: AR }) : { c: F.center(kit, room), arms: AR }; // 四周留出走道
+    const c = LG.c, [a0, a1] = LG.arms;
     P.sofa(c.sub(0, 0, .55, PI), { w: 2.2, mat: pk(['velvetRed', 'velvetGreen', 'damaskGold']) });
-    P.armchair(c.sub(-1.6, 0, -.3, PI / 2 + .3), { mat: 'leather' }); P.armchair(c.sub(1.6, 0, -.3, -PI / 2 - .3), { mat: 'velvetGreen' });
+    P.armchair(c.sub(a0[0], 0, a0[1], a0[2]), { mat: 'leather' }); P.armchair(c.sub(a1[0], 0, a1[1], a1[2]), { mat: 'velvetGreen' });
     P.table(c.sub(0, 0, -.45), { w: 1.2, d: .6, h: .45, wood: 'mahogany' }); D.teaSet(c.sub(.25, .45, -.45)); D.cards(c.sub(-.25, .45, -.45));
     P.rug(c.sub(0, 0, -.3), { w: 3.8, d: 2.8, mat: pk(['carpetRed', 'carpetBlue', 'carpetGreen']) });
-    F.regLounge(ctx, c, { sofa: [.55, 2.2], arms: [[-1.6, -.3, PI / 2 + .3], [1.6, -.3, -PI / 2 - .3]], tz: -.45 });
+    F.regLounge(ctx, c, { sofa: [.55, 2.2], arms: LG.arms, tz: -.45 });
     const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi) ctx.piano = P.piano(pi);
     const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); if (ctx.era.id === 'taisho') D.gramophone(gr.sub(0, .7, 0)); else D.radio(gr.sub(0, .7, 0), ctx.era); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
@@ -1299,7 +1301,7 @@ MMG.L = MMG.L || {};
     const ws = F.against(kit, room, .7, { blockDecor: true, depth: .5, rng: ctx.rng });
     if (ws) { lathe(ws, [[0, 0], [.14, 0], [.09, .1], [.07, .7], [.3, .8], [.3, .88], [0, .88]], en, 0, 0, 0, { seg: 14 }); P.mirror(ws.sub(0, 0, -.2), { w: .55, h: .75, y: 1.25 }); ws.cyl(.01, .01, .12, 'brass', 0, .88, -.18); }
     const tr = F.against(kit, room, .7, { depth: .2, rng: ctx.rng });
-    if (tr) { [-1, 1].forEach(k => tr.box(.03, .9, .03, 'brass', k * .3, 0, 0)); [.5, .8].forEach(y => tr.cyl(.012, .012, .6, 'brass', 0, y, 0, { rz: PI / 2 })); tr.box(.5, .5, .02, 'linen', 0, .35, .03); }
+    if (tr) { [-1, 1].forEach(k => tr.box(.03, .9, .03, 'brass', k * .3, 0, 0)); [.5, .8].forEach(y => tr.cyl(.012, .012, .6, 'brass', .3, y, 0, { rz: PI / 2 })); tr.box(.5, .5, .02, 'linen', 0, .35, .03); }
     P.rug(F.center(kit, room), { w: 1.2, d: .7, mat: 'linen' });
     P.pendant(F.center(kit, room), room.h - .02, { i: 3.5, range: 6 });
   });
@@ -1822,7 +1824,7 @@ MMG.L = MMG.L || {};
       const spm = tryAt([[LX + X(5), LZ + 4], [LX + X(6), LZ - 3], [LX - X(1), LZ + 6]], .6);
       if (spm) {
         const [mx, mz] = spm, mg = FAC.gy(kit, mx, mz), mf = kit.f.sub(mx, mg, mz, rng() * PI);
-        mf.box(.6, .3, .6, 'stoneGrey', 0, -.1, 0); mf.cyl(.07, .11, 9, 'white', 0, 0, 0, { seg: 8 }); mf.cyl(.04, .05, 2.4, 'white', 0, 6.6, 0, { rz: PI / 2, seg: 6 });
+        mf.box(.6, .3, .6, 'stoneGrey', 0, -.1, 0); mf.cyl(.07, .11, 9, 'white', 0, 0, 0, { seg: 8 }); mf.cyl(.04, .05, 2.4, 'white', 1.2, 6.6, 0, { rz: PI / 2, seg: 6 });
         mf.sphere(.1, 'white', 0, 9.05, 0, { seg: 8 });
         rod(mf, [1.1, 6.6, 0], [1.1, 5.7, 0], .006, 'rope'); mf.cone(.32, .5, 'black', 1.1, 5.2, 0, { seg: 10 });
         rod(mf, [1.1, 5.2, 0], [1.1, 4.7, 0], .006, 'rope'); mf.sphere(.26, 'black', 1.1, 4.45, 0, { seg: 10 });

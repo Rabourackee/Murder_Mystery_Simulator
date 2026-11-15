@@ -172,12 +172,12 @@ MMG.LOC = MMG.LOC || {};
     for (let k = 0; k < n; k++) {
       const yt = y0 + (k + 1) * rise, zc = (k + .5) * run;
       fr.box(w, .045, run + .035, tread, 0, yt - .045, zc - .0175);
-      fr.cyl(.024, .024, w, tread, 0, yt - .024, k * run - .02, { rz: PI / 2, seg: 6 });
+      fr.cyl(.024, .024, w, tread, w / 2, yt - .024, k * run - .02, { rz: PI / 2, seg: 6 }); // 踏板圆鼻：横放的圆柱从底端长出，底端放在 +w/2 才居中（以前伸出半个梯宽、穿进墙里）
       fr.box(w - .02, rise - .045, .025, riser, 0, yt - rise, k * run + .0125);
       if (o.carpet) {
         fr.box(w * .64, .012, run + .03, o.carpet, 0, yt, zc - .015, { cast: false });
         fr.box(w * .64, rise - .045, .012, o.carpet, 0, yt - rise, k * run + .032, { cast: false });
-        fr.cyl(.009, .009, w * .7, 'brass', 0, yt - rise + .012, k * run + .05, { rz: PI / 2, seg: 6 });
+        fr.cyl(.009, .009, w * .7, 'brass', w * .35, yt - rise + .012, k * run + .05, { rz: PI / 2, seg: 6 });
       }
     }
     const zS = (.5 - rise) / Math.max(.05, slope);    // 底板与地面的交点

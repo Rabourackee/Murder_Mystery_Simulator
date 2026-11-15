@@ -811,7 +811,7 @@ MMG.LOC = MMG.LOC || {};
   }
   function kakashi(f) { // 案山子
     f.cyl(.03, .03, 1.9, 'bark', 0, 0, 0, { seg: 4 });
-    f.cyl(.025, .025, 1.3, 'bark', 0, 1.35, 0, { rz: PI / 2, seg: 4 });
+    f.cyl(.025, .025, 1.3, 'bark', .65, 1.35, 0, { rz: PI / 2, seg: 4 });
     f.box(.55, .6, .18, 'clothIndigo', 0, .95, 0); f.box(1.2, .12, .12, 'clothIndigo', 0, 1.3, 0);
     f.cone(.25, .5, 'hay', 0, .55, 0, { rx: PI, seg: 7 });
     f.sphere(.15, 'linen', 0, 1.7, 0, { seg: 8 }); f.box(.12, .015, .01, 'black', 0, 1.72, .14);
@@ -848,7 +848,7 @@ MMG.LOC = MMG.LOC || {};
     f.box(1.1, .04, .42, 'lightWood', 0, .76, -.3); // 半边井盖
     [-1, 1].forEach(s => f.box(.12, 2.35, .12, 'darkTimber', s * .78, 0, 0));
     f.box(1.8, .12, .14, 'darkTimber', 0, 2.25, 0);
-    f.cyl(.15, .15, .06, 'lightWood', 0, 2.02, 0, { rz: PI / 2, seg: 12 }); f.cyl(.02, .02, .3, 'iron', 0, 2.05, 0, { rz: PI / 2, seg: 4 });
+    f.cyl(.15, .15, .06, 'lightWood', .03, 2.02, 0, { rz: PI / 2, seg: 12 }); f.cyl(.02, .02, .3, 'iron', .15, 2.05, 0, { rz: PI / 2, seg: 4 });
     f.box(.04, .08, .2, 'iron', 0, 2.1, 0);
     f.cyl(.008, .008, 1.25, 'rope', 0, .85, .15, { seg: 3 }); f.cyl(.008, .008, 1.7, 'rope', 0, .32, -.15, { seg: 3 });
     D.oke(f.sub(.25, .76, .15)); D.oke(f.sub(0, .2, -.15));
@@ -1128,7 +1128,7 @@ MMG.LOC = MMG.LOC || {};
     ts.box(1.3, .08, .3, 'darkTimber', 0, 0, 0); ts.box(1.2, 1.2, .04, 'darkTimber', 0, .08, 0); ts.box(1.08, 1.08, .045, 'washi', 0, .14, 0); ts.block(1.3, .3);
     const g = new THREE.PlaneGeometry(.9, .9); g.translate(0, .68, .026); ts.geom(g, MMG.localMat('scroll', MMG.tex('scroll')), 0, 0, 0, { local: true, cast: false });
     const tk = F.against(kit, room, 1.6, { kind: 'tall', depth: .6, prefer: 'long', center: true }); if (tk) P.tokonoma(tk, { w: 1.6 });
-    const kk = F.against(kit, room, .8, { depth: .35, rng: ctx.rng }); if (kk) { kk.box(.7, .05, .3, 'blackLacquer', 0, 0, 0); [.25, .45].forEach(y => kk.box(.05, y, .05, 'blackLacquer', -.3, 0, 0)); kk.cyl(.02, .02, .8, 'blackLacquer', 0, .3, 0, { rz: PI / 2 }); kk.cyl(.018, .018, .7, 'shuLacquer', 0, .48, 0, { rz: PI / 2 }); }
+    const kk = F.against(kit, room, .8, { depth: .35, rng: ctx.rng }); if (kk) { kk.box(.7, .05, .3, 'blackLacquer', 0, 0, 0); [.25, .45].forEach(y => kk.box(.05, y, .05, 'blackLacquer', -.3, 0, 0)); kk.cyl(.02, .02, .8, 'blackLacquer', .4, .3, 0, { rz: PI / 2 }); kk.cyl(.018, .018, .7, 'shuLacquer', .35, .48, 0, { rz: PI / 2 }); }
     for (let k = 0; k < 2; k++) { const an = F.against(kit, room, .4, { depth: .35, rng: ctx.rng }); if (an) P.andon(an); }
     F.wallDecor(kit, room, ctx, 1);
     F.light(kit, room, ctx, { paper: true, i: 5 });

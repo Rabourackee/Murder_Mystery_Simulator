@@ -653,7 +653,7 @@ window.MMG = window.MMG || {};
         });
       }
       B.into(fr, L);
-      const lh = h - .085, y0 = .03, two = w >= 1.25, n = two ? 2 : 1, lw = two ? w / 2 + .012 : w - .01;
+      const lh = h - .085, y0 = .03, two = w >= .95, n = two ? 2 : 1, lw = two ? w / 2 + .012 : w - .01; // 0.95m 以上是两扇（引违い）；单扇要旁边有一整扇宽的墙才拉得开
       let sub = kind;
       if (kind === 'sliding') sub = /kitchen/.test(kinds) ? 'board' : /dressing|bath|onsen|rotenburo/.test(kinds) ? 'glassF' : /ryokanRoom|guestEnd|hanare/.test(kinds) || (ra && /^gr_/.test(ra.id)) || (rb && /^gr_/.test(rb.id)) ? 'lattice' : 'glass';
       const fv = Math.floor(hash((ra && ra.c[0]) || 0, (rb && rb.c[1]) || 0, 5) * 5);
@@ -669,7 +669,7 @@ window.MMG = window.MMG || {};
         else glassSlider(LB, 0, lw, lh, y0, 0, { frost: sub === 'glassF' ? .75 : .5, vbar: sd > .6 });
         const Lf = mkPivot(LB.meshes());
         const cx = two ? k * w / 4 : 0;
-        place(Lf.pivot, cx, 0);
+        place(Lf.pivot, cx, two ? k * .02 : 0); // 两扇各走一条轨（引违い），才能互相错开
         door.leaves.push({ pivot: Lf.pivot, base: ang, slide: true, w: lw, origin: Lf.pivot.position.clone(), dir: dirx.clone().multiplyScalar(two ? -k : 1), _k: k });
       }
       kit.addDoor(door); return;
@@ -761,12 +761,25 @@ window.MMG = window.MMG || {};
     const wall = (kit.walls || []).find(w => w.openings && w.openings.includes(op)); if (!wall) return;
     let left = op.at - op.w / 2, right = wall.len - (op.at + op.w / 2);
     wall.openings.forEach(o => { if (o === op) return; if (o.at < op.at) left = Math.min(left, op.at - op.w / 2 - (o.at + o.w / 2)); else right = Math.min(right, o.at - o.w / 2 - (op.at + op.w / 2)); });
+    const two = d.leaves.filter(l => l.slide).length > 1;
+    const side = l => (l._k < 0 ? left : right) - .04;
+    // 两扇门：自己那一侧墙不够长的门扇，改为横越门口、藏到另一扇的后面（两条轨，引违い）。两侧都不够时只让更挤的那扇横越，
+    // 门口仍能空出一扇的宽度。以前门扇只能往墙里收，靠墙角或挨着别的门窗时只开 0.2m
+    let cross = null, crossT = 0;
+    if (two) {
+      const sl = d.leaves.filter(l => l.slide);
+      if (sl.some(l => side(l) < l.w - .03)) {
+        // 墙较宽一侧的那扇照常收进去（能收多少收多少）；另一扇横越门口，叠到它最后停的位置上
+        const A = side(sl[0]) >= side(sl[1]) ? sl[0] : sl[1], B = A === sl[0] ? sl[1] : sl[0];
+        cross = B; crossT = op.w / 2 + Math.max(.2, Math.min(A.w - .015, side(A)));
+      }
+    }
     d.leaves.forEach(l => {
       if (!l.slide) return;
-      const want = l.w - .015, two = d.leaves.length > 1; // 门扇整幅收进墙里
-      let dirS = l._k; // -1 = 收向 -x，+1 = 收向 +x
-      let avail = (dirS < 0 ? left : right) - .04;
-      if (!two && avail < want && right - .04 > avail) { dirS = 1; avail = right - .04; l.dir.multiplyScalar(-1); }
+      const want = l.w - .015; // 门扇整幅收进墙里
+      if (l === cross) { l.dir.multiplyScalar(-1); l.w = crossT / .92; return; }
+      let avail = side(l);
+      if (!two && avail < want && right - .04 > avail) { avail = right - .04; l.dir.multiplyScalar(-1); }
       const travel = Math.max(.2, Math.min(want, avail));
       l.w = travel / .92;
     });

@@ -155,10 +155,11 @@ MMG.LOC = MMG.LOC || {};
       [-1, 1].forEach(s => fp.box(.08, 2.2, .03, 'lightWood', s * .35, 4.6, .27, { rz: s * .5 }));
       fp.cyl(.28, .28, .04, 'walnut', 0, 5.3, .28, { rx: PI / 2, seg: 16 }); fp.cyl(.2, .2, .02, 'brass', 0, 5.3, .31, { rx: PI / 2, seg: 16 });
       // 炉前的沙发组与熊皮地毯
-      const c = fp.sub(0, 0, 3.4);
+      const LG = F.fitLounge(kit, room, fp, { dists: [3.4, 3.15, 3.7, 2.9], sofa: [.5, 2.4], arms: [[-1.8, -.5, PI / 2 + .5], [1.8, -.5, -PI / 2 - .5]] }); // 四周留出走道
+      const c = LG.c, [a0, a1] = LG.arms;
       P.sofa(c.sub(0, 0, .5, PI), { w: 2.4, mat: 'leather' });
-      MMG.F.regLounge(ctx, c, { sofa: [.5, 2.4], arms: [[-1.8, -.5, PI / 2 + .5], [1.8, -.5, -PI / 2 - .5]], tz: -.6 });
-      P.armchair(c.sub(-1.8, 0, -.5, PI / 2 + .5), { mat: 'velvetRed' }); P.armchair(c.sub(1.8, 0, -.5, -PI / 2 - .5), { mat: 'velvetGreen' });
+      MMG.F.regLounge(ctx, c, { sofa: [.5, 2.4], arms: LG.arms, tz: -.6 });
+      P.armchair(c.sub(a0[0], 0, a0[1], a0[2]), { mat: 'velvetRed' }); P.armchair(c.sub(a1[0], 0, a1[1], a1[2]), { mat: 'velvetGreen' });
       P.table(c.sub(0, 0, -.6), { w: 1.3, d: .7, h: .45, wood: 'walnut' }); D.sakeSet(c.sub(.35, .45, -.6)); D.cards(c.sub(-.25, .45, -.55)); D.ashtray(c.sub(.05, .45, -.4));
       const bear = c.sub(0, 0, -1.9); bear.box(1.4, .02, 2.0, '#4a3326', 0, 0, 0, { cast: false }); bear.sphere(.2, '#4a3326', 0, .05, -1.05, { sy: .6 }); [-1, 1].forEach(s => [-.7, .7].forEach(z => bear.box(.35, .02, .18, '#4a3326', s * .82, 0, z, { ry: s * .4, cast: false })));
       { const fl = F.pick(kit, room, [[2.6, .6], [-2.6, .6], [2.4, -1.4], [-2.4, -1.4], [1.6, 1.3], [-1.6, 1.3]].map(([x, z]) => c.sub(x, 0, z)), .5, .5); if (fl) P.floorLamp(fl); } // 避开门口与家具
@@ -303,7 +304,7 @@ MMG.LOC = MMG.LOC || {};
     }
     const ws = F.against(kit, room, .8, { blockDecor: true, depth: .5, rng });
     if (ws) { ws.box(.8, .8, .5, 'white', 0, 0, 0); ws.box(.84, .05, .54, 'stoneFloor', 0, .8, 0); ws.cyl(.18, .12, .1, 'porcelain', 0, .85, 0, { seg: 14 }); ws.cyl(.06, .08, .28, 'porcelain', .28, .85, -.1, { seg: 10 }); P.mirror(ws.sub(0, 0, -.24), { w: .55, h: .7, y: 1.25 }); }
-    const tw = F.onWall(kit, room, .8, { rng }); if (tw) { tw.cyl(.015, .015, .7, 'brass', 0, 1.2, .08, { rz: PI / 2, seg: 6 }); tw.box(.35, .6, .03, 'linen', -.12, .62, .1); tw.box(.3, .5, .03, '#c9b48e', .2, .72, .1); }
+    const tw = F.onWall(kit, room, .8, { rng }); if (tw) { tw.cyl(.015, .015, .7, 'brass', .35, 1.2, .08, { rz: PI / 2, seg: 6 }); tw.box(.35, .6, .03, 'linen', -.12, .62, .1); tw.box(.3, .5, .03, '#c9b48e', .2, .72, .1); }
     const st = F.against(kit, room, .4, { depth: .4, rng }); if (st) { st.cyl(.18, .18, .4, 'pine', 0, 0, 0, { seg: 10 }); st.box(.3, .04, .2, 'white', 0, .4, 0); }
     F.light(kit, room, ctx, { i: 4 });
   };

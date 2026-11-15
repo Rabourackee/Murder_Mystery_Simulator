@@ -429,7 +429,11 @@ window.MMG = window.MMG || {};
       })) return true;
       if (!foot.length) return false;
       const hw = width / 2, hd = depth0 / 2, q = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([u, v]) => [cx + s.dx * u + s.nx * v, cz + s.dz * u + s.nz * v]);
-      return foot.some(f => quadsOverlap(q, f.pts, .03));
+      if (foot.some(f => quadsOverlap(q, f.pts, .03))) return true;
+      // 靠墙家具前面要留 0.6m 的走道：不能被摆在房间中间的沙发组之类挡死（只剩墙边一条走不过去的窄缝）
+      if (kind === 'decor') return false;
+      const fq = [[-hw + .05, hd + .02], [hw - .05, hd + .02], [hw - .05, hd + .6], [-hw + .05, hd + .6]].map(([u, v]) => [cx + s.dx * u + s.nx * v, cz + s.dz * u + s.nz * v]);
+      return foot.some(f => quadsOverlap(fq, f.pts, .02));
     };
     const R = () => (o.rng ? o.rng() : Math.random());
     let order;
@@ -464,6 +468,35 @@ window.MMG = window.MMG || {};
     const c = fr.world(0, 0, 0);
     if ((room.links || []).some(l => l.x != null && Math.hypot(l.x - c.x, l.z - c.z) < 1.0 + Math.max(w, d) / 2)) return false;
     return !(kit.foot || []).some(f => Math.abs(f.y - (room.y || 0)) < .6 && quadsOverlap(q, f.pts, .03));
+  };
+  /* Frame 处 w×d 的占地（世界坐标四边形） */
+  F.quadAt = (fr, w, d) => [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => { const p = fr.world(x, 0, z); return [p.x, p.z]; });
+  const segDist = (px, pz, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, L2 = dx * dx + dz * dz || 1, t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / L2)); return Math.hypot(px - ax - dx * t, pz - az - dz * t); };
+  /* 一个占地四边形四周的空隙：到房间墙（多边形边）与已摆家具的最近距离；出了房间或压到家具返回 -1 */
+  F.gap = (kit, room, q, skip) => {
+    if (!q.every(p => MMG.pip(p[0], p[1], room.poly))) return -1;
+    let g = Infinity; const P = room.poly;
+    q.forEach(p => { for (let i = 0, j = P.length - 1; i < P.length; j = i++) g = Math.min(g, segDist(p[0], p[1], P[j][0], P[j][1], P[i][0], P[i][1])); });
+    for (const f of kit.foot || []) {
+      if (skip && skip.includes(f) || Math.abs(f.y - (room.y || 0)) > .6) continue;
+      if (quadsOverlap(q, f.pts, .01)) return -1;
+      [[q, f.pts], [f.pts, q]].forEach(([A, B]) => A.forEach(p => { for (let i = 0; i < 4; i++) { const a = B[i], b = B[(i + 1) % 4]; g = Math.min(g, segDist(p[0], p[1], a[0], a[1], b[0], b[1])); } }));
+    }
+    return g;
+  };
+  /* 炉前 / 房间中的沙发组：沙发 + 两张扶手椅 + 茶几。按候选的“离基准的距离 × 扶手椅张开度”依次试，
+     取第一个四周都留得出 0.7m 走道的摆法（以前固定尺寸，小房间里扶手椅贴到墙或别的家具，后面走不过去） */
+  F.fitLounge = (kit, room, base, o) => {
+    const d0 = o.dists[0], dists = o.dists.concat([-.6, -.3, .3, .6].map(x => d0 + x)), spreads = o.spreads || [1, .92, .84, .76, .68];
+    let best = null;
+    for (const dz of dists) for (const sp of spreads) {
+      const c = base.sub(0, 0, dz), arms = o.arms.map(([x, z, r]) => [x * sp, z, r]);
+      const qs = [F.quadAt(c.sub(0, 0, o.sofa[0], PI), o.sofa[1] + .1, .95)].concat(arms.map(([x, z, r]) => F.quadAt(c.sub(x, 0, z, r), .9, .85)));
+      const g = Math.min(...qs.map(q => F.gap(kit, room, q)));
+      if (g >= (o.pass || .7)) return { c, arms };
+      if (!best || g > best.g) best = { g, c, arms }; // 都不够宽时取最宽的那种摆法
+    }
+    return best && best.g > 0 ? best : { c: base.sub(0, 0, d0), arms: o.arms };
   };
   /* 从若干候选位置里挑第一个空着的 */
   F.pick = (kit, room, frames, w, d) => frames.find(fr => fr && F.free(kit, room, fr, w, d)) || null;
