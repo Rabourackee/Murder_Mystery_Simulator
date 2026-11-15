@@ -223,8 +223,7 @@ window.MMG = window.MMG || {};
       if (!busy && !this.lock && this.queue.length) { const f = this.queue.shift(); f(); return; }
       // 阶段推进
       if (this.phase === 'arrival' && !busy) {
-        if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); UI().toast(T('obj.dinner', { room: w.kit.roomById[C.plan.spawn.dinner].name })); }
-        if ((this.dinnerCalled && room && room.id === C.plan.spawn.dinner) || this.minutes >= C.dinnerTime + 40) this.dinner();
+        this.tickEvents(room); // 午后的聚会与晚餐（events.js）
       }
       if (this.phase === 'day' && !busy && !this.lock) this.tickDay(room);
       if (this.phase === 'investigate' && !busy && !this.lock) {
@@ -309,8 +308,7 @@ window.MMG = window.MMG || {};
       const ph = this.phase;
       let obj = '';
       if (ph === 'arrival') {
-        const met = C.suspects.filter(p => p.met).length;
-        obj = !C.V.met ? T('obj.greet', { V: C.V.name }) : this.dinnerCalled ? T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name }) : T('obj.meet', { n: met, m: C.suspects.length, time: MMG.fmtClock(C.dinnerTime), room: kit.roomById[C.plan.spawn.dinner].name });
+        obj = this.objArrival();
       } else if (ph === 'day') obj = this.vRetired ? T('obj.dayRetire', { V: C.V.name, room: C.crimeRoom.name }) : T('obj.day', { V: C.V.name, room: C.crimeRoom.name });
       else if (ph === 'investigate') {
         const tw = C.twists.witness;
@@ -483,7 +481,7 @@ window.MMG = window.MMG || {};
       // 房间主人在场时的反应
       const owner = room && room.owner && C.byPid[room.owner];
       if (owner && owner.alive && owner.kind !== 'detective' && owner.kind !== 'watson' && !s.ownerSaid) {
-        const or = owner.npc.room(); if (or === room) { s.ownerSaid = true; UI().toast(T(owner.isCulprit || Math.random() < .5 ? 'search.owner' : 'search.ownerOk', { n: owner.name })); }
+        const or = owner.npc.room(); if (or === room) { s.ownerSaid = true; UI().toast(T(/proud|sharp|nervous/.test(owner.temper || '') || MMG.rng(C.seed + '|own|' + owner.pid + s.kind)() < .35 ? 'search.owner' : 'search.ownerOk', { n: owner.name })); }
       }
       const first = !s.searched;
       s.searched = Math.max(1, s.searched);
@@ -769,7 +767,7 @@ window.MMG = window.MMG || {};
       // 尸体
       const V = C.V; V.alive = false; V.hold = false; V.npc.path = [];
       const bs = this.spotIn(crime.id, []);
-      V.npc.place(bs[0], bs[1], Math.random() * PI * 2, crime.y); V.npc.ch.setPose(Math.random() < .6 ? 'dead' : 'deadFace'); V.npc.ch.update(.1);
+      V.npc.place(bs[0], bs[1], Math.random() * PI * 2, crime.y); V.npc.lookAt = null; V.npc.follow = null; V.npc.path = []; V.npc.ch.setPose(Math.random() < .6 ? 'dead' : 'deadFace'); V.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(bs[0] + .2, crime.y + .013, bs[1]); kit.dyn(blood, 'fx');
       if (C.brokenDoor) kit.doors.forEach(d => { if (d.link && (d.link.a === crime.id || d.link.b === crime.id)) { d.forceOpen = true; d.leaves.forEach(l => { if (!l.slide) { l.pivot.rotation.z = .08; l.base += .25; } }); } });
       w.clueObjs.forEach(o => { o.visible = true; });
@@ -832,7 +830,7 @@ window.MMG = window.MMG || {};
       const kit = this.world.kit, r = kit.roomById[roomId] || kit.roomById[this.C.plan.spawn.gather];
       p.alive = false; p.busy = false; p.hold = false; p.npc.path = []; p.npc.follow = null;
       const s = this.spotIn(r.id, []);
-      p.npc.place(s[0], s[1], Math.random() * 6, r.y); p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
+      p.npc.place(s[0], s[1], Math.random() * 6, r.y); p.npc.lookAt = null; p.npc.follow = null; p.npc.path = []; p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(s[0], r.y + .013, s[1]); kit.dyn(blood, 'fx');
       // 这个人的证词与观察转给别人 / 变成遗体线索
       const C = this.C;
@@ -1049,6 +1047,12 @@ window.MMG = window.MMG || {};
       cards.push({ ch: T('verdict.motive', { m: g.motive.name }), text: g.solution.motive });
       // 凶手的独白（单独犯且仍在场时），然后是终章
       if (realC.length === 1 && g.culpritRule !== 'all') MMG.dlg.confessCards(C, realC[0]).forEach(cd => cards.push(Object.assign(cd, { ch: T('verdict.confess') })));
+      // 全员共犯：讲清楚那一夜到底发生了什么，然后每个人各自说一句
+      if (g.culpritRule === 'all' && realC.length) {
+        const Dg = MMG.dlg, cx = g.ctx;
+        T('verdict.allNight', { V: C.V.name, N: cx.N, PAST: cx.PAST, R: C.crimeRoom.name, T1: cx.T1, T2: cx.T2 }).split('|').forEach(t => cards.push({ ch: T('verdict.confess'), text: t }));
+        realC.forEach(p => cards.push(Object.assign(Dg.sayCard(p, Dg.pick(C, Dg.tp(p, 'confess'), { who: p, vars: Dg.vars(C, p) })), { ch: T('verdict.confess') })));
+      }
       (g.solution.twists || []).forEach(t => cards.push({ ch: T('verdict.twist'), text: t }));
       MMG.dlg.epilogueCards(C).forEach(cd => cards.push(cd));
       await UI().cine(cards);

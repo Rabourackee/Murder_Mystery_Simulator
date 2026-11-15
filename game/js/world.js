@@ -80,8 +80,28 @@ window.MMG = window.MMG || {};
       this.labels = new MMG.Labels(this);
       this.minimap = new MMG.Minimap(this);
       const RP = THREEX.RenderPass, EC = THREEX.EffectComposer, UB = THREEX.UnrealBloomPass, OP = THREEX.OutputPass;
-      this.composer = new EC(this.renderer);
-      this.composer.addPass(new RP(scene, this.camera));
+      // 环境光遮蔽（GTAO）：直接用主渲染的深度图（法线由深度重建），不再额外渲染一遍场景；半分辨率 + 泊松降噪
+      let aoOn = true; try { aoOn = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
+      const GT = THREEX.GTAOPass;
+      if (GT && aoOn) {
+        const pr = this.renderer.getPixelRatio(), W = Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
+        const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(W, H) });
+        this.composer = new EC(this.renderer, rt);
+        this.composer.addPass(new RP(scene, this.camera));
+        const ao = this.ao = new GT(scene, this.camera, Math.round(W / 2), Math.round(H / 2));
+        ao.setGBuffer(rt.depthTexture);
+        ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.6, thickness: 1.4, scale: 1.15, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
+        ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7, rings: 2, samples: 12 });
+        ao.blendIntensity = .9;
+        // 合成器的两块缓冲交替使用：每帧读当前 readBuffer 的深度
+        const r0 = ao.render.bind(ao);
+        ao.render = (r, wb, rb, d, m) => { const dt = rb.depthTexture; if (dt && ao.gtaoMaterial.uniforms.tDepth.value !== dt) { ao.gtaoMaterial.uniforms.tDepth.value = dt; ao.pdMaterial.uniforms.tDepth.value = dt; } r0(r, wb, rb, d, m); };
+        const s0 = ao.setSize.bind(ao); ao.setSize = (w, h) => s0(Math.max(1, Math.round(w / 2)), Math.max(1, Math.round(h / 2)));
+        this.composer.addPass(ao);
+      } else {
+        this.composer = new EC(this.renderer);
+        this.composer.addPass(new RP(scene, this.camera));
+      }
       this.bloom = new UB(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82);
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OP());
@@ -203,6 +223,8 @@ window.MMG = window.MMG || {};
     /* ================= 灯光 ================= */
     setupLights() {
       this.hemi = new THREE.HemisphereLight(0x8090c0, 0x302018, .5); this.scene.add(this.hemi);
+      // 室内的环境补光：屋里不只靠灯，墙角也不会一片漆黑（夜里偏暖，白天偏中性）
+      this.amb = new THREE.AmbientLight(0xffdcb8, 0); this.scene.add(this.amb);
       this.sun = new THREE.DirectionalLight(0xffffff, 1);
       this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
       const sc = this.sun.shadow.camera; sc.left = -28; sc.right = 28; sc.top = 28; sc.bottom = -28; sc.near = 1; sc.far = 220;
@@ -270,7 +292,7 @@ window.MMG = window.MMG || {};
         let out = u.cur;
         // 烛火 / 炉火的摇曳用平滑噪声，不用每帧随机数
         if (a.flicker) out *= .86 + Math.sin(this.t * 7.3 + a.x) * .05 + Math.sin(this.t * 13.1 + a.z * 1.7) * .04 + Math.sin(this.t * 2.1 + a.x * .3) * .03;
-        L.intensity = out;
+        L.intensity = out * (this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗
       }
     }
     snapLights() { this._lampSnap = 2; this.lampTimer = 0; }
@@ -472,7 +494,12 @@ window.MMG = window.MMG || {};
       if (this.controlsOn && !this.cam.cine) pl.drive(dt, this.keys, this.cam.yaw);
       Object.values(this.chars).forEach(ch => ch.person.npc.update(dt));
       const people = Object.values(this.chars).filter(c => c.person.alive || c.person.npc.standing).map(c => c.root.position);
-      MMG.updateDoors(kit, dt, people);
+      MMG.updateDoors(kit, dt, people, pl.pos);
+      // 第一人称：别人从镜头里穿过时暂时隐去（否则衣服、头发会贴着镜头糊成一大块）
+      if (this.view === 'fp' && !this.cam.cine) {
+        const cp = this.camera.position;
+        Object.values(this.chars).forEach(ch => { if (ch === pl.ch || !ch.person || !ch.person.npc) return; const r = ch.root.position, dy = cp.y - r.y; if (/^dead/.test(ch.pose || '')) { ch.root.visible = true; return; } ch.root.visible = !(dy > -.2 && dy < 2.1 && Math.hypot(cp.x - r.x, cp.z - r.z) < .42); });
+      } else Object.values(this.chars).forEach(ch => { if (ch !== pl.ch) ch.root.visible = true; });
       kit.anim.forEach(f => f(this.t));
       kit.fires.forEach((f, i) => f.children.forEach((m, k) => { m.scale.y = .8 + Math.sin(this.t * 14 + k * 2 + i) * .25 + Math.random() * .1; m.rotation.y = this.t * 2 + k; }));
       this.clueObjs.forEach(o => {
@@ -491,8 +518,12 @@ window.MMG = window.MMG || {};
       const inside = room && !room.outdoor;
       const fp = this.view === 'fp';
       // 第一人称时屋顶始终可见（从室内抬头看到的是天花板 / 屋架）；第三人称进屋后隐藏屋顶
-      const camRoom = this.cam.cine ? kit.roomAt(this.camera.position.x, this.camera.position.z) : room;
-      const camInside = camRoom && !camRoom.outdoor && this.camera.position.y < camRoom.y + camRoom.h;
+      // 镜头所在的房间要按高度找（不带高度时会取到最低的一层——例如大厅下面的酒窖——镜头就被当成在屋外）
+      const cpY = this.camera.position.y;
+      const camRoom = this.cam.cine ? (kit.roomAt(this.camera.position.x, this.camera.position.z, cpY - 1.2) || kit.roomAt(this.camera.position.x, this.camera.position.z, cpY - .3)) : room;
+      const camInside = !!(camRoom && !camRoom.outdoor && cpY < camRoom.y + camRoom.h + .3);
+      // 声音：对话与室内过场的镜头即使擦过墙边，也按“室内”处理；只有室外的航拍镜头才放开风雨声
+      const cineIn = this.cam.cine && (this.cam.cine.room ? !this.cam.cine.room.outdoor : (this.cam.cine.free ? camInside : (camInside || inside)));
       const roofVis = fp && !this.cam.cine ? true : (!inside || !!(this.cam.cine && !this.cam.cine.noRoof && !inside));
       if (kit.layers.roof) kit.layers.roof.visible = !!(this.forceRoof != null ? this.forceRoof : roofVis);
       // 第一人称不显示自己的身体；过场镜头离自己很近时（对话）也隐藏，避免镜头钻进自己的头里
@@ -504,7 +535,13 @@ window.MMG = window.MMG || {};
       if (MMG.audio) {
         let fd = 99; const cp = this.camera.position;
         for (const f of kit.fires) { const d = Math.hypot(f.position.x - cp.x, f.position.z - cp.z); if (d < fd) fd = d; }
-        MMG.audio.update(dt, { inside: !!(this.cam.cine ? camInside : inside), fireDist: fd });
+        MMG.audio.update(dt, { inside: !!(this.cam.cine ? cineIn : inside), fireDist: fd });
+      }
+      if (this.amb) {
+        const inn = this.cam.cine ? cineIn : inside, dl = this.daylight || 0;
+        const tgt = (inn ? .36 + dl * .24 : .05) * (this.lampDim != null ? .35 + .65 * this.lampDim : 1);
+        this.amb.intensity += (tgt - this.amb.intensity) * Math.min(1, dt * 2.5);
+        this.amb.color.setRGB(1, .87 + dl * .08, .74 + dl * .16);
       }
       if (this.cutU) {
         const on = (!fp || this.cam.cine) && inside && !(this.cam.cine && this.cam.cine.noCut) && this.camera.position.y > (room ? room.y : 0) + 2.2;
@@ -936,7 +973,7 @@ window.MMG = window.MMG || {};
           this.face = lerpAngle(this.face, Math.atan2(dx, dz), Math.min(1, dt * 8));
           ch.speed = sp; ch.setPose(sp > 3 ? 'run' : 'walk');
         }
-      } else if (this.lookAt && !this.isPlayer && ch.pose !== 'dead' && ch.pose !== 'sit' && ch.pose !== 'kneel') {
+      } else if (this.lookAt && !this.isPlayer && !/^dead|collapse|sit|kneel/.test(ch.pose || '')) { // 遗体（仰面或俯卧）不会转向任何人
         const dx = this.lookAt.x - p.x, dz = this.lookAt.z - p.z;
         if (dx * dx + dz * dz < 30) this.face = lerpAngle(this.face, Math.atan2(dx, dz), Math.min(1, dt * 3));
       }
@@ -1002,7 +1039,9 @@ window.MMG = window.MMG || {};
         if (!show || d > 11 || !ch.root.visible || Math.abs(ch.root.position.y - pp.y) > 2.4) { el.style.opacity = 0; return; }
         v.copy(ch.root.position); v.y += p.alive ? ch.height + .25 : .6;
         v.project(cam);
-        if (v.z > 1) { el.style.opacity = 0; return; }
+        // 投影越界（在镜头背后、或贴在镜头前面比近裁剪面还近）时坐标会翻转放大，标签与气泡会突然跳到画面中央——直接隐去
+        if (v.z > 1 || v.z < -1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3 || d < .9) { el.style.transition = 'none'; el.style.opacity = 0; el._off = true; return; }
+        if (el._off) { el._off = false; el.style.transition = ''; }
         el.style.left = (v.x * .5 + .5) * innerWidth + 'px'; el.style.top = (-v.y * .5 + .5) * innerHeight + 'px';
         el.style.opacity = d < 7 ? 1 : (11 - d) / 4;
         // 自言自语 / 低语（dialogue.js 的屋内闲谈）

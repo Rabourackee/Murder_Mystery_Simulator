@@ -1037,7 +1037,7 @@ MMG.LOC = MMG.LOC || {};
   }
   /* 箱阶梯：kit.stairs 之下填满带抽屉的柜体；open = 开放一侧（相对于楼梯方向的法线 n = (-dz, dx)） */
   function hakoKaidan(kit, room, o) {
-    const st = kit.stairs(room, { a: o.a, b: o.b, y0: o.y0, y1: o.y1, w: o.w, rails: [], wood: 'keyaki', riser: 'keyaki', side: 'darkTimber' });
+    const st = kit.stairs(room, { a: o.a, b: o.b, y0: o.y0, y1: o.y1, w: o.w, rails: [], wood: 'keyaki', riser: 'keyaki', side: 'darkTimber', fullSide: true });
     const ax = o.a[0], az = o.a[1], L = Math.hypot(o.b[0] - ax, o.b[1] - az), dx = (o.b[0] - ax) / L, dz = (o.b[1] - az) / L;
     const f = kit.f.sub(ax, o.y0, az, Math.atan2(dx, dz)); // 局部 +z 沿楼梯，+x = -n
     const sx = -o.open * (o.w / 2), out = -o.open, W = o.w - .06;

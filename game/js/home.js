@@ -126,12 +126,15 @@ window.MMG = window.MMG || {};
     const A = MMG.audio.pref;
     let view = 'fp'; try { view = localStorage.getItem('mmg.view') || 'fp'; } catch (e) { }
     let sens = 1; try { sens = +localStorage.getItem('mmg.sens') || 1; } catch (e) { }
+    let ao = true; try { ao = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
     $('settingsBody').innerHTML = `
       <label class="set-row"><span>${T('home.musicOn')}</span><button class="btn-plain" id="setMusic">${A.musicOn ? T('home.on') : T('home.off')}</button></label>
       <label class="set-row"><span>${T('home.musicVol')}</span><input type="range" id="setMV" min="0" max="1" step=".05" value="${A.music}"></label>
       <label class="set-row"><span>${T('home.sfxVol')}</span><input type="range" id="setSV" min="0" max="1.5" step=".05" value="${A.sfx}"></label>
       <label class="set-row"><span>${T('home.view')}</span><span class="seg"><button data-v="fp" class="${view === 'fp' ? 'on' : ''}">${T('viewName.fp')}</button><button data-v="tp" class="${view === 'tp' ? 'on' : ''}">${T('viewName.tp')}</button></span></label>
-      <label class="set-row"><span>${T('home.sens')}</span><input type="range" id="setSens" min=".4" max="2.2" step=".05" value="${sens}"></label>`;
+      <label class="set-row"><span>${T('home.sens')}</span><input type="range" id="setSens" min=".4" max="2.2" step=".05" value="${sens}"></label>
+      <label class="set-row"><span>${T('home.ao')}</span><button class="btn-plain" id="setAO">${ao ? T('home.on') : T('home.off')}</button></label>`;
+    $('setAO').onclick = e => { e.preventDefault(); try { localStorage.setItem('mmg.ao', ao ? '0' : '1'); } catch (er) { } renderSettings(); };
     $('setMusic').onclick = e => { e.preventDefault(); MMG.audio.start(); const on = MMG.audio.toggleMusic(); if (on && !MMG.audio.mood) MMG.audio.music('title', false, 7); renderSettings(); };
     $('setMV').oninput = e => MMG.audio.setVolume('music', +e.target.value);
     $('setSV').oninput = e => MMG.audio.setVolume('sfx', +e.target.value);

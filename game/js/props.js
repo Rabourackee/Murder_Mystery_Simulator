@@ -24,11 +24,21 @@ window.MMG = window.MMG || {};
   /* 车削体：pts = [[r, y], …]（由下往上），UV：u 沿轮廓（纹理方向），v 绕周 */
   /* 细小的车削件不需要那么多段：按最大半径限制分段数（第一人称 1 米内也看不出棱） */
   const segCap = (R, seg) => Math.min(seg, R < .02 ? 5 : R < .045 ? 6 : R < .1 ? 8 : R < .2 ? 10 : 16);
-  function latheGeo(pts, seg) {
+  /* 车削体。arc < 2π 时只转一部分（例如藤椅的半圆靠背），两个切口用剖面形状封上 */
+  function latheGeo(pts, seg, phi0, arc) {
     let L = 0, R = .01; for (let i = 1; i < pts.length; i++) { L += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]); R = Math.max(R, pts[i][0]); }
-    const g = new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(Math.max(0, p[0]), p[1])), segCap(R, seg || 10));
-    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); uv.setXY(i, v * L, u * TAU * R); }
-    return g;
+    const part = arc != null && arc < TAU - .01;
+    const ns = part ? Math.max(3, Math.round(segCap(R, seg || 10) * arc / TAU)) : segCap(R, seg || 10);
+    const g = new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(Math.max(0, p[0]), p[1])), ns, part ? (phi0 || 0) : 0, part ? arc : TAU);
+    const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const u = uv.getX(i), v = uv.getY(i); uv.setXY(i, v * L, u * (part ? arc : TAU) * R); }
+    if (!part) return g;
+    const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(Math.max(0, p[0]), p[1])));
+    const caps = [phi0 || 0, (phi0 || 0) + arc].map((a, i) => {
+      const c = new THREE.ShapeGeometry(sh); c.rotateY(a - PI / 2);
+      if (i === 1) { const ix = c.index.array; for (let k = 0; k < ix.length; k += 3) { const t = ix[k]; ix[k] = ix[k + 1]; ix[k + 1] = t; } const n = c.attributes.normal; for (let k = 0; k < n.count; k++) n.setXYZ(k, -n.getX(k), -n.getY(k), -n.getZ(k)); }
+      return c;
+    });
+    return THREEX.mergeGeometries([g.toNonIndexed(), caps[0].toNonIndexed(), caps[1].toNonIndexed()]) || g;
   }
   /* 扫掠管：pts = [[x, y, z, r], …]，半径可变；caps 封两端。用于弯腿、灯臂、鹿角、藤条、流苏…… */
   function sweepGeo(pts, seg, caps) {
@@ -93,7 +103,7 @@ window.MMG = window.MMG || {};
   const fseed = (f, x, y, z) => { const e = f.m.elements; return hash(e[12] + x, e[13] + y, e[14] + z); };
   /* —— 直接画进 Frame（静态合批）的工具 —— */
   const wb = (f, w, h, d, mat, x, y, z, o) => { const g = grainBox(w, h, d, fseed(f, x, y, z)); g.translate(0, h / 2, 0); return f.geom(g, mat, x, y, z, Object.assign({ local: true }, o)); };
-  const lt = (f, pts, mat, x, y, z, o) => f.geom(latheGeo(pts, (o && o.seg) || 10), mat, x, y, z, Object.assign({ local: true }, o));
+  const lt = (f, pts, mat, x, y, z, o) => f.geom(latheGeo(pts, (o && o.seg) || 10, o && o.phi, o && o.arc), mat, x, y, z, Object.assign({ local: true }, o));
   const sw = (f, pts, mat, o) => f.geom(sweepGeo(pts, (o && o.seg) || 6, !o || o.caps !== false), mat, 0, 0, 0, Object.assign({ local: true }, o));
   const ex = (f, pts, depth, mat, x, y, z, o) => f.geom(extGeo(pts, depth, o && o.bevel, o && o.curve), mat, x, y, z, Object.assign({ local: true }, o));
   const pl = (f, w, h, mat, x, y, z, o) => { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return f.geom(g, mat, x, y, z, Object.assign({ local: true, cast: false }, o)); };
@@ -157,7 +167,28 @@ window.MMG = window.MMG || {};
     else if (o.glass) pl(f, w - 2 * b, h - 2 * b, 'glass', x, y + b, z + .012, { cast: false });
     else wb(f, w - 2 * b - .04, h - 2 * b - .04, .008, mat, x, y + b + .02, z + .026);
   };
-  MMG.PK = { tor: (...a) => ring4(...a), wb, lt, sw, ex, pl, mould, cushion, turned, cabriole, bail, drawer, panelDoor, escutcheon, TURN, rrect, grainBox, latheGeo, sweepGeo, extGeo, hash, ERA };
+  /* —— 搜查时会动的部件（每件家具自己的抽屉、柜门、箱盖、枕头……），见 kit.part 与 search.js —— */
+  // 把部件挂到这件家具最近登记的搜查点上；a = { t:'slide'|'swing'|'lift'|'raise', d, a, h }
+  const animPart = (f, pf, a) => { const L = f.kit && f.kit.search, s = L && L[L.length - 1]; if (s && pf.group) (s.parts = s.parts || []).push(Object.assign({ g: pf.group }, a)); return pf; };
+  // 拉得出来的抽屉：面板 + 藏在柜体里的抽屉箱（底板、侧板、背板）
+  const drawerM = (f, w, h, mat, x, y, z, o) => {
+    o = o || {};
+    if (!f.part) { drawer(f, w, h, mat, x, y, z, o); return f; }
+    const pf = f.part(x, y, z); drawer(pf, w, h, mat, 0, 0, 0, o);
+    const dd = o.depth || .3, ih = Math.max(.04, h - .05), inner = o.inner || 'pine';
+    wb(pf, w - .05, .012, dd, inner, 0, .015, -dd / 2); [-1, 1].forEach(s => wb(pf, .012, ih, dd, inner, s * (w / 2 - .03), .015, -dd / 2)); wb(pf, w - .05, ih, .012, inner, 0, .015, -dd + .006);
+    if (o.fill) o.fill(pf, w, dd);
+    return animPart(f, pf, { t: 'slide', d: o.pull || Math.min(.3, dd * .8) });
+  };
+  // 打得开的柜门：hs = -1 铰链在左边、+1 在右边
+  const doorM = (f, w, h, mat, x, y, z, hs, o) => {
+    if (!f.part) { panelDoor(f, w, h, mat, x, y, z, o); return f; }
+    const pf = f.part(x + hs * w / 2, y, z); panelDoor(pf, w, h, mat, -hs * w / 2, 0, 0, o);
+    return animPart(f, pf, { t: 'swing', a: hs * ((o && o.open) || 1.45) });
+  };
+  // 绕后缘掀起的盖子 / 垫子（pivot 在后缘）
+  const lidM = (f, x, y, z, build, a) => { if (!f.part) { build(f.sub(x, y, z)); return f; } const pf = f.part(x, y, z); build(pf); return animPart(f, pf, Object.assign({ t: 'lift', a: 1.1 }, a)); };
+  MMG.PK = { animPart, drawerM, doorM, lidM, tor: (...a) => ring4(...a), wb, lt, sw, ex, pl, mould, cushion, turned, cabriole, bail, drawer, panelDoor, escutcheon, TURN, rrect, grainBox, latheGeo, sweepGeo, extGeo, hash, ERA };
 
   /* —— 动态物体（门扇）用的几何体袋子：按材质收集，最后每种材质合成一个网格 —— */
   class Bag {
@@ -727,13 +758,18 @@ window.MMG = window.MMG || {};
     });
   }
 
-  MMG.updateDoors = function (kit, dt, people) {
+  /* 门：有人靠近就打开。玩家（第一人称的镜头）要在走到门口之前就让门完全打开——
+     否则半开的门扇会扫过镜头，在画面正中闪过一块黑色的方块 */
+  MMG.updateDoors = function (kit, dt, people, player) {
     for (const d of kit.doors) {
       if (!d._init) initDoor(kit, d);
-      let near = false;
-      if (!d.locked) for (const p of people) { if ((p.x - d.x) ** 2 + (p.z - d.z) ** 2 < 2.4) { near = true; break; } }
+      let near = false, pn = false;
+      if (!d.locked) {
+        if (player && Math.abs(player.y - (d.y || 0)) < 2.5 && (player.x - d.x) ** 2 + (player.z - d.z) ** 2 < 6.8) near = pn = true;
+        else for (const p of people) { if ((p.x - d.x) ** 2 + (p.z - d.z) ** 2 < 2.4) { near = true; break; } }
+      }
       d.target = near || d.forceOpen ? 1 : 0;
-      d.open += (d.target - d.open) * Math.min(1, dt * 6);
+      d.open += (d.target - d.open) * Math.min(1, dt * (pn ? 11 : 6));
       for (const l of d.leaves) {
         if (l.slide) l.pivot.position.copy(l.origin).addScaledVector(l.dir, -d.open * l.w * .92);
         else l.pivot.rotation.y = l.base + l.swing * d.open * 1.5;
@@ -785,7 +821,7 @@ window.MMG = window.MMG || {};
     wb(f, w + .06, .2, .015, bl, 0, .32, L / 2 - .02);
     cushion(f, w + .04, .32, .055, 'linen', 0, .49, L * .17 - L * .32 + .12, { r: .03 }); // 翻折的床单
     const np = w > 1.2 ? 2 : 1;
-    for (let k = 0; k < np; k++) { const px = np === 1 ? 0 : (k - .5) * w * .48; f.sphere(.2, 'linen', px, .58, -L / 2 + .28, { sx: w * .42 / .2 / np, sy: .3, sz: .85, seg: 10, seg2: 6 }); }
+    for (let k = 0; k < np; k++) { const px = np === 1 ? 0 : (k - .5) * w * .48, o2 = { sx: w * .42 / .2 / np, sy: .3, sz: .85, seg: 10, seg2: 6 }; if (k === np - 1) lidM(f, px, .58, -L / 2 + .11, pf => pf.sphere(.2, 'linen', 0, 0, .17, o2), { t: 'raise', h: .16, a: .5 }); else f.sphere(.2, 'linen', px, .58, -L / 2 + .28, o2); }
   };
   P.futon = (f, o = {}) => {
     MMG.searchSpot(f, 'futon', { y: .2, z: .2 });
@@ -793,7 +829,7 @@ window.MMG = window.MMG || {};
     cushion(f, 1.04, 1.5, .08, o.cover || 'futonRed', 0, .09, .2, { r: .1 });
     cushion(f, 1.06, .12, .05, 'linen', 0, .15, -.53, { r: .03 }); // 襟（被头的白布）
     for (let k = 0; k < 6; k++) f.sphere(.01, 'linen', (k % 3 - 1) * .3, .17, -.1 + Math.floor(k / 3) * .55, { seg: 5, seg2: 4 }); // 缀线
-    f.cyl(.08, .08, .4, 'clothIndigo', 0 + (.4) / 2, .11, -.8, { rz: PI / 2, seg: 10, sz: .75 }); // 荞麦壳枕
+    lidM(f, 0, .11, -.86, pf => pf.cyl(.08, .08, .4, 'clothIndigo', .2, 0, .06, { rz: PI / 2, seg: 10, sz: .75 }), { t: 'raise', h: .14, a: .4 }); // 荞麦壳枕
     wb(f, .3, .005, .15, 'linen', 0, .17, -.8);
   };
   P.desk = (f, o = {}) => {
@@ -807,7 +843,7 @@ window.MMG = window.MMG || {};
       wb(f, .4, .63, d - .06, wood, cx, .09, -.01);
       [-1, 1].forEach(k => wb(f, .03, .63, .03, wood, cx + k * .2, .09, d / 2 - .045));
       const hs = [.2, .2, .18];
-      let y = .1; hs.forEach(hh => { drawer(f, .34, hh - .02, wood, cx, y, d / 2 - .06); y += hh; });
+      let y = .1; hs.forEach((hh, i) => { if (s > 0 && i === hs.length - 1) drawerM(f, .34, hh - .02, wood, cx, y, d / 2 - .06, { depth: .5, fill: (pf, dw, dd) => { wb(pf, dw * .6, .004, .22, 'paperOld', -.02, .03, -dd * .45, { ry: .06 }); wb(pf, .05, .02, .08, 'black', .08, .03, -dd * .25); } }); else drawer(f, .34, hh - .02, wood, cx, y, d / 2 - .06); y += hh; });
     });
     drawer(f, w - .9, .1, wood, 0, .62, d / 2 - .06);
     wb(f, w - .88, .3, .02, wood, 0, .42, -d / 2 + .04);
@@ -878,7 +914,7 @@ window.MMG = window.MMG || {};
             // 翼
       cushion(f, .1, .18, .38, m, s * .36, .6, -.26, { r: .04 });
     });
-    cushion(f, .56, .56, .12, m, 0, .38, .07, { r: .05 }); // 座垫
+    lidM(f, 0, .38, -.21, pf => cushion(pf, .56, .56, .12, m, 0, 0, .28, { r: .05 }), { t: 'raise', h: .1, a: .35 }); // 座垫
     // 拉扣
     for (let r = 0; r < 2; r++) for (let c = 0; c < 4 - (r % 2); c++) f.sphere(.012, m, (c - (3 - (r % 2)) / 2) * .13, .58 + r * .11, -.18, { seg: 5, seg2: 3 });
     legs4(.72, .66, 0).forEach(([a, b, x, z]) => { turned(f, TURN.bun, .035, .08, 'walnut', x, .02, z, { seg: 8 }); f.cyl(.018, .018, .02, 'brass', x, 0, z, { seg: 8 }); });
@@ -892,7 +928,7 @@ window.MMG = window.MMG || {};
     f.cyl(.11, .11, w - .14, m, 0 + (w - .14) / 2, .78, -.31, { rz: PI / 2, seg: 12 });
     [-1, 1].forEach(s => { cushion(f, .2, .82, .44, m, s * (w / 2 - .1), .36, 0, { r: .06 }); f.cyl(.11, .11, .82, m, s * (w / 2 - .1), .76, -.41, { rx: PI / 2, seg: 12 }); f.cyl(.115, .115, .02, m, s * (w / 2 - .1), .76, .4, { rx: PI / 2, seg: 12 }); });
     const nc = Math.max(2, Math.round((w - .4) / .6)), cw = (w - .42) / nc;
-    for (let k = 0; k < nc; k++) cushion(f, cw - .01, .58, .13, m, -w / 2 + .21 + cw * (k + .5), .4, .08, { r: .05 });
+    for (let k = 0; k < nc; k++) { const x = -w / 2 + .21 + cw * (k + .5); if (k === nc - 1) lidM(f, x, .4, -.21, pf => cushion(pf, cw - .01, .58, .13, m, 0, 0, .29, { r: .05 }), { t: 'raise', h: .1, a: .35 }); else cushion(f, cw - .01, .58, .13, m, x, .4, .08, { r: .05 }); }
     const cols = Math.round((w - .4) / .17);
     for (let r = 0; r < 2; r++) for (let c = 0; c <= cols - (r % 2); c++) f.sphere(.012, m, -w / 2 + .2 + (c + (r % 2) * .5) * (w - .4) / cols, .6 + r * .12, -.2, { seg: 5, seg2: 3 });
     legs4(w - .12, .7, 0).forEach(([a, b, x, z]) => { turned(f, TURN.bun, .04, .09, 'walnut', x, .01, z, { seg: 8 }); f.cyl(.018, .018, .012, 'brass', x, 0, z, { seg: 8 }); });
@@ -1113,6 +1149,7 @@ window.MMG = window.MMG || {};
     legs4(.8, .32, .04).forEach(([a, b, x, z]) => cabriole(bf, .42, .02, a * .7, b * .7, 'blackLacquer', x, 0, z));
     wb(bf, .76, .06, .3, 'blackLacquer', 0, .42, 0); cushion(bf, .8, .34, .07, 'leather', 0, .47, 0, { r: .04 });
     for (let k = 0; k < 5; k++) bf.sphere(.008, 'leather', -.3 + k * .15, .54, 0, { seg: 5, seg2: 4 });
+    return { p: f.world(0, 0, 1.45), face: f.angle() + PI, piano: f.world(0, 0, .2) }; // 琴凳上的座位（音乐会用）
   };
   /* 落地大钟：带托脚的底座、钟身门（玻璃窗可见钟摆）、带车削柱的钟罩、断开式山花与尖饰；钟摆与指针是动态的 */
   P.grandClock = (f, o = {}) => {
@@ -1161,11 +1198,16 @@ window.MMG = window.MMG || {};
     MMG.searchSpot(f, 'wardrobe', { y: 1.05, z: .34, w: 1 });
     [-1, 1].forEach(a => [-1, 1].forEach(b => turned(f, TURN.bun, .045, .08, wood, a * .5, 0, b * .24, { seg: 8 })));
     wb(f, 1.1, .1, .58, wood, 0, .08, 0); wb(f, 1.14, .025, .6, wood, 0, .18, 0);
-    wb(f, 1.1, 1.85, .56, wood, 0, .2, -.01);
+    // 柜身前面留出 6cm 深的柜膛：门打开时看得见挂衣杆和衣服
+    wb(f, 1.1, 1.85, .5, wood, 0, .2, -.04); wb(f, 1.1, .24, .06, wood, 0, .2, .24); wb(f, 1.1, .12, .06, wood, 0, 1.93, .24);
+    [-1, 1].forEach(s => wb(f, .03, 1.5, .06, wood, s * .535, .44, .24));
+    if (f.part) {
+      wb(f, 1.0, .015, .015, 'brass', 0, 1.8, .236);
+      [[-.3, '#5b4a39', .95], [-.02, 'clothIndigo', 1.1], [.3, '#56585c', .85]].forEach(([x, m, hh]) => { wb(f, .012, .05, .012, 'brass', x, 1.75, .236); wb(f, .3, .025, .012, 'walnut', x, 1.74, .236); wb(f, .34, hh, .028, m, x, 1.74 - hh, .238); });
+    }
     drawer(f, 1.0, .18, wood, 0, .22, .27);
     const mir = fseed(f, 0, 0, 0) < .6;
-    [-1, 1].forEach(s => panelDoor(f, .49, 1.5, wood, s * .25, .44, .27, { mirror: mir && s > 0 }));
-    wb(f, .03, 1.5, .02, wood, 0, .44, .3); escutcheon(f, .04, 1.15, .3); escutcheon(f, -.04, 1.15, .3);
+    [-1, 1].forEach(s => { const pd = doorM(f, .49, 1.5, wood, s * .25, .44, .27, s, { mirror: mir && s > 0, open: 1.6 }); const px = s * .495; escutcheon(pd, s * .04 - px, .71, .03); if (s > 0) wb(pd, .03, 1.5, .02, wood, -px, 0, .03); });
     [-1, 1].forEach(s => wb(f, .05, 1.72, .03, wood, s * .53, .3, .27));
     wb(f, 1.16, .06, .6, wood, 0, 2.05, 0); wb(f, 1.2, .05, .64, wood, 0, 2.11, .01); wb(f, 1.24, .03, .66, wood, 0, 2.16, .02);
     const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-.4 + t * .8, Math.sin(t * PI) * .12]); } cr.push([.4, 0], [-.4, 0]);
@@ -1180,14 +1222,17 @@ window.MMG = window.MMG || {};
     wb(f, w, .06, .5, wood, 0, .06, 0);
     wb(f, w - .02, .72, .48, wood, 0, .12, -.01);
     const n = 3, cw = (w - .08) / n;
-    for (let k = 0; k < n; k++) { const cx = -w / 2 + .04 + cw * (k + .5); panelDoor(f, cw - .03, .5, wood, cx, .14, .23); turned(f, TURN.knob, .014, .03, 'brass', cx + (k === 1 ? 0 : (k ? -1 : 1) * (cw / 2 - .06)), .42, .25, { rx: PI / 2, seg: 8 }); drawer(f, cw - .03, .14, wood, cx, .67, .23); }
+    for (let k = 0; k < n; k++) { const cx = -w / 2 + .04 + cw * (k + .5); if (k === 1) { const pd = doorM(f, cw - .03, .5, wood, cx, .14, .23, 1); turned(pd, TURN.knob, .014, .03, 'brass', -(cw - .03) / 2 + .05, .28, .02, { rx: PI / 2, seg: 8 }); drawerM(f, cw - .03, .14, wood, cx, .67, .23, { depth: .36 }); } else { panelDoor(f, cw - .03, .5, wood, cx, .14, .23); turned(f, TURN.knob, .014, .03, 'brass', cx + (k ? -1 : 1) * (cw / 2 - .06), .42, .25, { rx: PI / 2, seg: 8 }); drawer(f, cw - .03, .14, wood, cx, .67, .23); } }
     for (let k = 1; k < n; k++) wb(f, .025, .7, .02, wood, -w / 2 + .04 + cw * k, .13, .25);
     wb(f, w + .06, .04, .54, wood, 0, .86, 0); wb(f, w + .03, .02, .53, wood, 0, .9, 0);
-    // 后挡板：镜子 + 拱顶
-    wb(f, w * .8, .5, .03, wood, 0, .92, -.24); pl(f, w * .6, .36, 'mirror', 0, .97, -.224);
-    mould(f, w * .6 + .06, .42, .03, .012, 'gold', 0, .94, -.224, 1);
-    const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-w * .4 + t * w * .8, Math.sin(t * PI) * .14]); } cr.push([w * .4, 0], [-w * .4, 0]);
-    ex(f, cr, .03, wood, 0, 1.42, -.24); [-1, 1].forEach(s => turned(f, TURN.finial, .03, .12, wood, s * w * .4, 1.42, -.24, { seg: 8 }));
+    // 后挡板：镜子 + 拱顶（墙上另挂大镜子时不要，否则两面镜子叠在一起）
+    if (o.back !== false) {
+      // 后挡板：镜子 + 拱顶
+      wb(f, w * .8, .5, .03, wood, 0, .92, -.24); pl(f, w * .6, .36, 'mirror', 0, .97, -.224);
+      mould(f, w * .6 + .06, .42, .03, .012, 'gold', 0, .94, -.224, 1);
+      const cr = []; for (let k = 0; k <= 10; k++) { const t = k / 10; cr.push([-w * .4 + t * w * .8, Math.sin(t * PI) * .14]); } cr.push([w * .4, 0], [-w * .4, 0]);
+      ex(f, cr, .03, wood, 0, 1.42, -.24); [-1, 1].forEach(s => turned(f, TURN.finial, .03, .12, wood, s * w * .4, 1.42, -.24, { seg: 8 }));
+    }
     f.kit.addSurf(f, w, .5, .94);
     // 银托盘与茶具、烛台、酒具
     const st = f.sub(-.4 * w / 1.6, .92, .02);
@@ -1373,7 +1418,7 @@ window.MMG = window.MMG || {};
     wb(f, s - .02, s - .02, s - .02, 'lightWood', 0, .01, 0);
     for (let k = 0; k < 3; k++) [-1, 1].forEach(sg => { wb(f, s, s / 3 - .01, .015, 'lightWood', 0, k * s / 3, sg * (s / 2)); wb(f, .015, s / 3 - .01, s, 'lightWood', sg * s / 2, k * s / 3, 0); });
     [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .05, s, .05, 'pine', a * (s / 2 - .01), 0, b * (s / 2 - .01))));
-    wb(f, s, .015, s, 'lightWood', 0, s - .015, 0); wb(f, s * .3, .002, s * .2, 'paperOld', 0, s * .4, s / 2 + .009, { rx: PI / 2 });
+    lidM(f, 0, s - .015, -s / 2, pf => wb(pf, s, .015, s, 'lightWood', 0, 0, s / 2), { a: .9 }); wb(f, s * .3, .002, s * .2, 'paperOld', 0, s * .4, s / 2 + .009, { rx: PI / 2 });
   };
   P.barrel = (f, o = {}) => {
     const lying = o.lying;
@@ -1456,7 +1501,7 @@ window.MMG = window.MMG || {};
     const lb = Math.min(.16, h * .2);
     wb(f, w, h - lb - .04, .43, wood, 0, lb, -.01);
     const dh = Math.min(.16, (h - lb) * .28);
-    drawer(f, w - .06, dh - .02, wood, 0, h - .04 - dh, .21);
+    drawerM(f, w - .06, dh - .02, wood, 0, h - .04 - dh, .21, { depth: .34, fill: (pf, dw, dd) => wb(pf, .06, .04, .1, '#7a2a1a', -dw * .2, .027, -dd * .4) });
     panelDoor(f, w - .06, h - lb - dh - .08, wood, 0, lb + .02, .21);
     turned(f, TURN.knob, .015, .03, 'brass', w / 2 - .09, lb + (h - lb - dh) * .5, .232, { rx: PI / 2, seg: 8 });
     wb(f, w + .03, .025, .47, wood, 0, h - .04, 0); wb(f, w + .01, .015, .46, wood, 0, h - .015, 0);
@@ -1496,8 +1541,9 @@ window.MMG = window.MMG || {};
   P.trunk = (f) => {
     f.block(.9, .5); MMG.searchSpot(f, 'trunk', { y: .45, z: .32, w: .9 });
     wb(f, .9, .48, .5, 'leather', 0, 0, 0);
-    f.cyl(.25, .25, .9, 'leather', 0 + (.9) / 2, .48, 0, { rz: PI / 2, sz: 1, sx: 1, seg: 14, open: false });
-    [-.28, 0, .28].forEach(x => { wb(f, .05, .5, .505, 'lightWood', x, 0, 0); f.cyl(.252, .252, .05, 'lightWood', x - .025 + (.05) / 2, .48, 0, { rz: PI / 2, seg: 14 }); });
+    [-.28, 0, .28].forEach(x => wb(f, .05, .48, .505, 'lightWood', x, 0, 0));
+    const dome = (r, len) => { const g = new THREE.CylinderGeometry(r, r, len, 14, 1, false, 0, PI); g.rotateZ(PI / 2); g.translate(0, 0, .25); return g; };
+    lidM(f, 0, .48, -.25, pf => { pf.geom(dome(.25, .9), 'leather', 0, 0, 0); [-.28, 0, .28].forEach(x => pf.geom(dome(.252, .05), 'lightWood', x, 0, 0)); }, { a: 1.2 });
     [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .06, .06, .06, 'brassAged', a * .43, b < 0 ? 0 : .42, b * .23)));
     wb(f, .08, .1, .02, 'brass', 0, .38, .255); [-1, 1].forEach(s => ring4(f, .05, .008, 'leather', s * .46, .32, 0, { ry: PI / 2, arc: PI, rz: PI, seg: 8 }));
   };
@@ -1640,11 +1686,20 @@ window.MMG = window.MMG || {};
     wb(f, w, H / 2 - .03, .44, body, 0, .06, 0); wb(f, w, H / 2 - .03, .44, body, 0, .03 + H / 2, 0);
     wb(f, w + .01, .02, .45, 'iron', 0, H / 2 + .02, 0);
     const iron = (x, y, z) => { wb(f, .05, .05, .004, 'iron', x, y, z); };
-    const pull = (x, y, z) => { wb(f, .1, .05, .004, 'iron', x, y - .025, z); ring4(f, .03, .004, 'iron', x, y - .005, z + .008, { arc: PI, rz: PI, seg: 8 }); };
-    const lock = (x, y, z) => { ex(f, [[-.05, -.04], [.05, -.04], [.06, 0], [.05, .04], [-.05, .04], [-.06, 0]], .004, 'iron', x, y, z); wb(f, .008, .02, .003, 'black', x, y - .01, z + .003); };
+    const pullOn = (g, x, y, z) => { wb(g, .1, .05, .004, 'iron', x, y - .025, z); ring4(g, .03, .004, 'iron', x, y - .005, z + .008, { arc: PI, rz: PI, seg: 8 }); };
+    const lockOn = (g, x, y, z) => { ex(g, [[-.05, -.04], [.05, -.04], [.06, 0], [.05, .04], [-.05, .04], [-.06, 0]], .004, 'iron', x, y, z); wb(g, .008, .02, .003, 'black', x, y - .01, z + .003); };
+    const pull = (x, y, z) => pullOn(f, x, y, z), lock = (x, y, z) => lockOn(f, x, y, z);
     // 下段：两只大抽屉；上段：小抽屉两格 + 拉门 + 抽屉
     const z = .225;
-    [[.09, .25], [.36, .23]].forEach(([y, hh]) => { wb(f, w - .04, hh - .02, .02, face, 0, y, z); [-1, 1].forEach(s => pull(s * w * .3, y + hh * .62, z + .02)); lock(0, y + hh * .5, z + .02); });
+    [[.09, .25], [.36, .23]].forEach(([y, hh], i) => {
+      const g = i === 1 && f.part ? f.part(0, y, z) : null, F2 = g || f, oy = g ? 0 : y;
+      wb(F2, w - .04, hh - .02, .02, face, 0, oy, g ? 0 : z); [-1, 1].forEach(s => pullOn(F2, s * w * .3, oy + hh * .62, (g ? 0 : z) + .02)); lockOn(F2, 0, oy + hh * .5, (g ? 0 : z) + .02);
+      if (g) { // 抽屉箱 + 叠好的和服
+        const dd = .36; wb(g, w - .09, .012, dd, 'kiri', 0, .015, -dd / 2); [-1, 1].forEach(s => wb(g, .012, hh - .07, dd, 'kiri', s * (w / 2 - .05), .015, -dd / 2)); wb(g, w - .09, hh - .07, .012, 'kiri', 0, .015, -dd + .006);
+        wb(g, w * .6, .05, .26, 'clothIndigo', -.05, .027, -dd * .5); wb(g, w * .3, .03, .2, 'damaskGold', w * .25, .027, -dd * .5);
+        animPart(f, g, { t: 'slide', d: .28 });
+      }
+    });
     const uy = .03 + H / 2 + .03;
     [-1, 1].forEach(s => { wb(f, w / 2 - .03, .16, .02, face, s * w / 4, uy, z); pull(s * w / 4, uy + .11, z + .02); });
     [-1, 1].forEach(s => { wb(f, w * .3 - .02, .24, .015, face, s * (w / 2 - w * .15 - .01), uy + .18, z); });
@@ -1812,7 +1867,7 @@ window.MMG = window.MMG || {};
   P.pier = (f, o = {}) => {
     const L = o.L || 10;
     for (let k = 0; k < L; k++) f.box(2, .1, .95, 'pine', 0, .35, -k, {});
-    for (let k = 0; k < L; k += 2) [-1, 1].forEach(s => f.cyl(.1, .1, 2.5, 'bark', s * .95, -2, -k));
+    const pl = o.pile || 2.5; for (let k = 0; k < L; k += 2) [-1, 1].forEach(s => f.cyl(.1, .1, pl, 'bark', s * .95, .5 - pl, -k));
   };
   P.boat = (f, o = {}) => {
     f.box(1.4, .5, 3.6, 'walnut', 0, 0, 0, { rz: o.broken ? .5 : 0 }); f.box(1.2, .1, 3.2, 'pine', 0, .4, 0, { rz: o.broken ? .5 : 0 });

@@ -12,6 +12,54 @@ window.MMG = window.MMG || {};
   const GAME_FLAVORS = ['multi', 'latequeen', 'folk', 'clan', 'grotesque', 'daily', 'romance', 'comedy', 'meta', 'hardboiled'];
   const BAD_CORE = new Set(['detective']);
 
+  /* 诡计组合是否说得通：
+   *  - 全员共犯（culprit = all）时，其它诡计的文字里不能再出现“{C}”“{S1}”这种单个凶手 / 共犯（否则会写出“在场的每一个人被某某误伤”）
+   *  - 需要“{S1}”与“{C}”是两个人的诡计（共犯、守门人……），S1 不能就是凶手 */
+  const trickText = id => { const t = (MM.TRICKS || []).find(x => x.id === id); return t ? [].concat(t.setup || [], t.steps || [], t.clues || [], t.tell || []).join('\n') : ''; };
+  function incoherent(g) {
+
+    if (g.culpritRule === 'all' && g.tricks.some(t => t.id !== 'allcrime' && /\{(C|S1|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
+    if (g.ctx && g.ctx.S1 && g.ctx.S1 === g.ctx.C && g.tricks.some(t => { const s = trickText(t.id); return s.includes('{S1}') && s.includes('{C}'); })) return true;
+    return false;
+  }
+
+  /* 案发经过的叙述：生成器的 setup 有的直接点出凶手（“剩下的只有{C}”“期间只有{C}进去过”），有的干脆说出了答案
+   * （“所有人的不在场证明完美交织……没有任何一个人能单独作案”）。游戏里换成只写“看到的事”，
+   * 而且凡是点名的地方都让凶手和一个无辜的人并列（{X}），推理留给玩家。 */
+  const INCIDENT = {
+    unlikely: '所有能行动的大人，都说得出自己那段时间在哪里、和谁在一起。没有人看见任何可疑的身影。',
+    allcrime: '奇怪的是，那一夜{P}里竟没有一个人听见过动静。每个人都说得出自己当时在哪里、和谁在一起。',
+    butler: '众人聚在一起互相猜疑，桌上的红茶凉了，也没有人去动。',
+    twins: '{T1}前后，{C}和{X}都被好几个人看见在餐厅里喝酒，一直没有离开过。',
+    psychlock: '{C}和{X}最先赶到{R}门口。“打不开！从里面锁上了！”众人只好绕到窗外，打破玻璃进去。',
+    movebody: '{V}的尸体在{R}被发现。案发时，大多数人都在{R}附近；只有{C}和{X}说自己当时远在{R2}。',
+    vanish: '{V}走进{R}后就再也没出来。门口一直有{S1}守着，这期间只有{C}和{X}先后进去过一次——一个送茶，一个送信。',
+    timetable: '案发的{T2}前后，{C}说自己正在两百公里外的城市，有车票为证；{X}则说自己整晚都没有离开过房间。',
+    clock: '座钟敲响{T1}的时候，{C}、{X}都和大家在一起。而{V}的手表停在了{T1}——看上去是遇害时撞坏的。',
+    deathtime: '法医推定{V}的死亡时间在{T1}前后一小时。那段时间，{C}一直和{S1}在一起，{X}则说自己在房间里看书。',
+    exchange: '{C}和{X}都与{V}有过节，可案发时，两人都在众目睽睽之下。',
+    accomplice: '{T1}，{S1}与{C}起了争执，推搡之间{C}被{S1}误伤，倒在地上。众人手忙脚乱地叫医生、找药箱，围着照顾了将近一个小时。',
+    swapvictim: '{V}的尸体在河边被发现，推定死亡时间是{T1}。那一天，{C}和{X}都整日有人作证。',
+    timer: '{V}在{T1}遇害。可是从{T2}开始，{C}和{X}就一直和大家待在一起。',
+    manipulate: '现场整洁得出奇，像是有人事先收拾过——又像是有人特意留下了什么，等着别人来发现。'
+  };
+  function rewriteIncident(C) {
+    const g = C.gen, ctx = g.ctx, ch = g.chapters.find(c => c.key === 'incident');
+    if (!ch) return;
+    const cul = new Set((g.culprits || []).map(p => p.name));
+    const pool = C.suspects.filter(p => !cul.has(p.name) && p !== C.V && p !== C.victim2 && p.name !== ctx.S1);
+    const r = MMG.rng(C.seed + '|incX');
+    const X = pool.length ? pool[r.int(pool.length)].name : (C.suspects.find(p => !cul.has(p.name) && p !== C.V) || C.W).name;
+    const vars = Object.assign({}, ctx, { X });
+    g.tricks.forEach(t => {
+      const rep = INCIDENT[t.id], tt = (MM.TRICKS || []).find(x => x.id === t.id);
+      if (!rep || !tt || !tt.setup) return;
+      const orig = fill(tt.setup[0], ctx);
+      ch.paras = ch.paras.map(p => p.includes(orig) ? p.replace(orig, fill(rep, vars)) : p);
+    });
+  }
+  MMG.rewriteIncident = rewriteIncident;
+
   /* 时刻（分钟，从当天 0 点算，跨午夜继续累加） */
   const TIME_MIN = [21 * 60, 22 * 60 + 30, 24 * 60, 25 * 60, 26 * 60 + 30, 28 * 60, 30 * 60];
   MMG.fmtClock = m => { m = ((Math.round(m) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
@@ -26,7 +74,7 @@ window.MMG = window.MMG || {};
       const s = tries ? seed + '~' + tries : seed;
       gen = MM.generate({ seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false });
       tries++;
-    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson') && tries < 20);
+    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen)) && tries < 30);
     const rng = MMG.rng(seed + '|world');
     const era = MMG.ERAS[rng.pick(['taisho', 'showa', 'showa', 'postwar'])];
     const C = { seed, gen, loc, era, rng, flavor };
@@ -330,6 +378,7 @@ window.MMG = window.MMG || {};
   /* ================= 时间线与叙事 ================= */
   function planTimeline(C) {
     const g = C.gen, ctx = g.ctx;
+    rewriteIncident(C);
     const ti = MM.TIMES.indexOf(ctx.T1), tj = MM.TIMES.indexOf(ctx.T2);
     C.t1 = TIME_MIN[ti] != null ? TIME_MIN[ti] : 26 * 60;
     C.t2 = TIME_MIN[tj] != null ? TIME_MIN[tj] : 25 * 60;
@@ -337,7 +386,8 @@ window.MMG = window.MMG || {};
     C.morning = incident.some(p => /第二天|清晨|早餐|早上/.test(p));
     C.investStart = C.morning ? 31 * 60 : Math.max(C.t1, C.t2) + 15;
     C.deadline = C.investStart + 7 * 60;
-    C.arriveTime = 17 * 60 + 20;
+    // 午后抵达（13:40–14:50），天黑之前有足够的时间认识每一个人、在宅子里走一走
+    C.arriveTime = 13 * 60 + 40 + MMG.rng(C.seed + '|arrive').int(8) * 10;
     C.dinnerTime = 19 * 60;
     const pro = g.chapters[0].paras.slice();
     const set = MM.SETTINGS.find(s => s.id === C.loc.id);

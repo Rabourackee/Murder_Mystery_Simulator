@@ -181,6 +181,8 @@
 <script src="game/js/text/zh-world.js"></script>
 <script src="game/js/text/zh-plot.js"></script>
 <script src="game/js/dialogue.js"></script>
+<script src="game/js/text/zh-event.js"></script>
+<script src="game/js/events.js"></script>
 
 <!-- three.js 以 ES 模块从 CDN 载入；游戏本身是普通脚本，因此从 file:// 打开也能运行 -->
 <script type="importmap">
@@ -196,8 +198,9 @@
   import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
   import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
   import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+  import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
   window.THREE = THREE;
-  window.THREEX = { mergeGeometries, EffectComposer, RenderPass, UnrealBloomPass, OutputPass };
+  window.THREEX = { mergeGeometries, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, GTAOPass };
   window.MMG.boot();
 </script>
 </body>

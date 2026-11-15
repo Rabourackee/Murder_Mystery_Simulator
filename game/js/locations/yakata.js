@@ -1214,7 +1214,7 @@ MMG.LOC = MMG.LOC || {};
     P.rug(F.center(kit, room, 0, -.3, w >= d ? 0 : PI / 2), { w: Math.min(w - 2, 7), d: 3.2, mat: 'carpetRed' });
     const fp = F.against(kit, room, 1.9, { kind: 'tall', depth: .6, prefer: 'long' }); if (fp) { P.fireplace(fp, { w: 1.8, mat: 'marble' }); const m = fp.sub(0, 0, -.25); P.mirror(m, { w: 1.1, h: 1.2, y: 1.5 }); }
     const cl = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (cl) { ctx.clock = P.grandClock(cl, { hh: 3, mm: 10 }); }
-    const sb = F.against(kit, room, 1.6, { depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
+    const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
     const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     const bp = F.onWall(kit, room, 1.4, { prefer: 'long' }); if (bp) { bp.box(1.3, .9, .03, 'walnut', 0, 1.5, 0); bp.box(1.2, .8, .01, 'clothBlue', 0, 1.55, .02); for (let k = 0; k < 5; k++) bp.box(1.0, .005, .012, 'white', 0, 1.65 + k * .12, .03); }
@@ -1235,7 +1235,7 @@ MMG.LOC = MMG.LOC || {};
       const pl = kit.f.sub(s * 5.6, 0, 11.4, PI); P.plant(pl);
     });
     ctx.seats = seats;
-    const sb = F.against(kit, room, 1.6, { depth: .5, rng: ctx.rng, side: notN }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
+    const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng, side: notN }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.4, .94, 0), ctx.era); D.newspaper(sb.sub(0, .94, 0), ctx.era); }
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
     const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng, side: notN }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     F.wallDecor(kit, room, ctx, 2);

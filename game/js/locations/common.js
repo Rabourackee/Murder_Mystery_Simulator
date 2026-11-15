@@ -220,7 +220,7 @@ window.MMG = window.MMG || {};
   /* 洗脸台：大理石台面、瓷砖挡板、车削的面盆与水罐 */
   D.washstand = f => {
     f.block(.6, .45); MMG.searchSpot(f, 'washstand', { y: .65, z: .27 });
-    wb(f, .6, .7, .43, 'walnut', 0, .08, -.01); K.panelDoor(f, .26, .5, 'walnut', -.14, .14, .2); K.panelDoor(f, .26, .5, 'walnut', .14, .14, .2);
+    wb(f, .6, .7, .43, 'walnut', 0, .08, -.01); K.doorM(f, .26, .5, 'walnut', -.14, .14, .2, -1); K.doorM(f, .26, .5, 'walnut', .14, .14, .2, 1);
     [-1, 1].forEach(a => [-1, 1].forEach(b => turned(f, TURN.bun, .03, .08, 'walnut', a * .26, 0, b * .18, { seg: 8 })));
     wb(f, .64, .03, .48, 'marble', 0, .78, 0); wb(f, .64, .25, .025, 'tileDelft', 0, .81, -.22, { local: false });
     turned(f, TURN.bowl, .17, .1, 'enamelWhite', 0, .81, .02, { seg: 16 });
@@ -266,9 +266,9 @@ window.MMG = window.MMG || {};
   D.curioCase = (f, w = 1.2) => { // 玻璃陈列柜：木框、玻璃门与侧板、两层隔板、青瓷与怀表
     f.block(w, .5); MMG.searchSpot(f, 'curio', { y: 1.0, z: .3, w });
     [-1, 1].forEach(a => [-1, 1].forEach(b => turned(f, TURN.leg, .03, .2, 'walnut', a * (w / 2 - .04), 0, b * .2, { seg: 6 })));
-    wb(f, w, .7, .48, 'walnut', 0, .2, 0); drawer(f, w - .1, .14, 'walnut', 0, .72, .24);
+    wb(f, w, .7, .48, 'walnut', 0, .2, 0); K.drawerM(f, w - .1, .14, 'walnut', 0, .72, .24, { depth: .38 });
     [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .03, .9, .03, 'walnut', a * (w / 2 - .015), .9, b * (.24 - .015))));
-    pl(f, w - .06, .88, 'glass', 0, .91, .235); [-1, 1].forEach(s => pl(f, .44, .88, 'glass', s * (w / 2 - .01), .91, 0, { ry: s * PI / 2 }));
+    if (f.part) { const gd = f.part(-(w - .06) / 2, .91, .235); pl(gd, w - .06, .88, 'glass', (w - .06) / 2, 0, 0); wb(gd, .02, .88, .012, 'walnut', w - .07, 0, 0); K.animPart(f, gd, { t: 'swing', a: -1.2 }); } else pl(f, w - .06, .88, 'glass', 0, .91, .235); [-1, 1].forEach(s => pl(f, .44, .88, 'glass', s * (w / 2 - .01), .91, 0, { ry: s * PI / 2 }));
     wb(f, .02, .88, .02, 'walnut', 0, .91, .235); [1.2, 1.5].forEach(y => wb(f, w - .04, .012, .42, 'glass', 0, y, 0));
     wb(f, w + .04, .05, .52, 'walnut', 0, 1.8, 0); wb(f, w + .08, .03, .54, 'walnut', 0, 1.85, .01);
     for (let k = 0; k < 4; k++) { const x = -w / 2 + (k + .5) * w / 4; turned(f, TURN.vase, .05, .2, k % 2 ? 'celadon' : 'blueWhite', x, .91, 0, { seg: 10 }); }
@@ -283,7 +283,7 @@ window.MMG = window.MMG || {};
   D.barCart = f => { f.block(.7, .4); wb(f, .7, .025, .4, 'mahogany', 0, .3, 0); wb(f, .7, .02, .4, 'mahogany', 0, .72, 0); pl(f, .66, .36, 'mirror', 0, .742, 0, { rx: -PI / 2, y: 0 }); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.cyl(.012, .012, .82, 'brass', a * .33, .05, b * .18, { seg: 6 }); }); [-1, 1].forEach(a => { f.cyl(.05, .05, .015, 'black', a * .33, .05, .18 - .0075, { rx: PI / 2, seg: 10 }); }); K.sw(f, [[-.33, .85, -.18, .01], [-.33, .9, -.1, .01], [-.33, .9, .1, .01], [-.33, .85, .18, .01]], 'brass', { seg: 5 }); D.decanter(f.sub(-.15, .74, 0)); turned(f, TURN.bottle, .04, .28, 'plantDark', .2, .74, .05, { seg: 8 }); turned(f, TURN.bottle, .035, .25, '#7a5a20', .1, .32, .05, { seg: 8 }); };
   D.bunting = (f, w, y) => { wb(f, w, .015, .015, 'rope', 0, y, 0); };
   D.flowerBed = (f, w) => { f.block(w, .6); wb(f, w, .28, .6, 'brick', 0, 0, 0, { local: false }); wb(f, w + .06, .04, .66, 'stoneGrey', 0, .28, 0, { local: false }); wb(f, w - .1, .05, .5, 'dirt', 0, .26, 0, { local: false }); for (let k = 0; k < w * 4; k++) { const x = -w / 2 + .12 + k * .25, z = (k % 2) * .15 - .07; sw(f, [[x, .3, z, .006], [x + .02, .45, z, .005], [x, .55, z + .02, .004]], 'plant', { seg: 3 }); f.sphere(.06, 'plant', x, .4, z, { sy: .6, seg: 6, seg2: 4 }); f.sphere(.04, k % 3 ? 'redCloth' : '#e8d070', x, .56, z + .02, { seg: 6, seg2: 4 }); } };
-  D.wicker = f => { f.block(.6, .6); lt(f, [[0, 0], [.26, 0], [.32, .4], [.3, .42], [0, .42]], 'bamboo', 0, 0, 0, { seg: 12 }); for (let k = 0; k < 5; k++) K.tor(f, .27 + k * .012, .006, 'bamboo', 0, .06 + k * .08, 0, { rx: PI / 2, seg: 14 }); lt(f, [[.3, 0], [.36, .35], [.42, .62], [.4, .64], [.33, .35], [.28, 0]], 'bamboo', 0, .42, -.05, { seg: 14, sz: .7, phi: 0 }); cushion(f, .5, .5, .07, 'chintz', 0, .42, .02, { r: .1 }); };
+  D.wicker = f => { f.block(.6, .6); lt(f, [[0, 0], [.26, 0], [.32, .4], [.3, .42], [0, .42]], 'bamboo', 0, 0, 0, { seg: 12 }); for (let k = 0; k < 5; k++) K.tor(f, .27 + k * .012, .006, 'bamboo', 0, .06 + k * .08, 0, { rx: PI / 2, seg: 14 }); lt(f, [[.3, 0], [.36, .35], [.42, .62], [.4, .64], [.33, .35], [.28, 0]], 'bamboo', 0, .42, -.05, { seg: 20, sz: .7, phi: PI / 2 - .45, arc: PI + .9 }); cushion(f, .5, .5, .07, 'chintz', 0, .42, .02, { r: .1 }); };
   D.lanternHang = (f, y) => P.chochin(f, y, { white: true, i: 2 });
   D.furin = (f, y) => { f.cyl(.002, .002, .2, 'black', 0, y - .2, 0, { seg: 3 }); turned(f, [[0, 0], [.6, .05], [.95, .5], [1, 1], [.9, 1], [.85, .5], [.5, .1], [0, .05]], .04, .05, 'glass', 0, y - .26, 0, { seg: 10, rx: PI }); f.sphere(.004, 'glass', 0, y - .3, 0, { seg: 4, seg2: 3 }); wb(f, .045, .11, .002, 'paper', 0, y - .44, 0); f.box(.03, .03, .002, '#b0281d', 0, y - .38, .002); };
   D.kamado = f => { // 竈：漆喰的灶台、两口铁锅与木盖、灶口的火
@@ -294,7 +294,7 @@ window.MMG = window.MMG || {};
     wb(f, .2, .2, .1, 'plasterDark', .75, .7, -.25);
   };
   D.waterJar = f => { f.block(.6, .6); turned(f, [[0, 0], [.75, 0], [.95, .3], [1, .6], [.92, .9], [.95, 1], [.88, 1], [0, .9]], .31, .72, 'stoneGrey', 0, 0, 0, { seg: 14 }); f.cyl(.31, .31, .025, 'sugi', 0, .72, 0, { seg: 14 }); [-1, 1].forEach(s => wb(f, .62, .02, .03, 'sugi', 0, .745, s * .08)); turned(f, [[0, 0], [1, 0], [1, .6], [0, .6]], .05, .08, 'hinoki', .12, .765, 0, { seg: 8 }); f.cyl(.008, .008, .3, 'bamboo', .12 + .15, .8, 0, { rz: PI / 2 - .2, seg: 4 }); };
-  D.nagamochi = f => { f.block(1.4, .65); MMG.searchSpot(f, 'nagamochi', { y: .5, z: .38, w: 1.4 }); wb(f, 1.4, .55, .65, 'keyaki', 0, .03, 0); wb(f, 1.44, .06, .68, 'keyaki', 0, .56, 0); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { wb(f, .08, .08, .004, 'iron', a * .66, b > 0 ? .5 : .05, .326); wb(f, .004, .08, .08, 'iron', a * .702, b > 0 ? .5 : .05, b * .28); }); [-.5, .5].forEach(x => { wb(f, .1, .14, .006, 'iron', x, .36, .328); K.tor(f, .035, .006, 'iron', x, .38, .335, { arc: PI, rz: PI, seg: 8 }); }); [-1, 1].forEach(s => { wb(f, .004, .12, .18, 'iron', s * .702, .3, 0); f.cyl(.03, .03, .08, 'iron', s * .74, .32, 0, { rz: PI / 2, seg: 8 }); }); wb(f, .12, .1, .006, 'iron', 0, .44, .328); };
+  D.nagamochi = f => { f.block(1.4, .65); MMG.searchSpot(f, 'nagamochi', { y: .5, z: .38, w: 1.4 }); wb(f, 1.4, .55, .65, 'keyaki', 0, .03, 0); K.lidM(f, 0, .58, -.34, pf => wb(pf, 1.44, .06, .68, 'keyaki', 0, -.02, .34), { a: .95 }); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { wb(f, .08, .08, .004, 'iron', a * .66, b > 0 ? .5 : .05, .326); wb(f, .004, .08, .08, 'iron', a * .702, b > 0 ? .5 : .05, b * .28); }); [-.5, .5].forEach(x => { wb(f, .1, .14, .006, 'iron', x, .36, .328); K.tor(f, .035, .006, 'iron', x, .38, .335, { arc: PI, rz: PI, seg: 8 }); }); [-1, 1].forEach(s => { wb(f, .004, .12, .18, 'iron', s * .702, .3, 0); f.cyl(.03, .03, .08, 'iron', s * .74, .32, 0, { rz: PI / 2, seg: 8 }); }); wb(f, .12, .1, .006, 'iron', 0, .44, .328); };
   D.storageShelf = (f, w = 1.6) => { // 土藏的储物架：粗木框架、杂物（坛子、草绳、木箱、旧灯笼）
     f.block(w, .5); MMG.searchSpot(f, 'shelf', { y: 1.0, z: .3, w });
     [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .06, 2.2, .06, 'darkTimber', a * (w / 2 - .03), 0, b * .21)));
@@ -726,7 +726,7 @@ window.MMG = window.MMG || {};
       if (west(ctx)) {
         if (r < .5) P.painting(fr, { w: .9, h: .7, y: 1.6, v: Math.floor(ctx.rng() * 4), portrait: ctx.rng() < .3, railY: F.railY(room) });
         else if (r < .7) P.sconce(fr, 1.8);
-        else if (r < .85) P.mirror(fr, { w: .6, h: .9, y: 1.1 });
+        else if (r < .85) P.mirror(fr, { w: .6, h: .9, y: 1.32 });
         else D.calendar(fr, ctx.era);
       } else {
         if (r < .35) D.calendar(fr, ctx.era);
@@ -737,6 +737,14 @@ window.MMG = window.MMG || {};
     }
   }
   F.wallDecor = wallDecor;
+  /* 沙发组的座位：c 为沙发组的中心 Frame；sofa = [z, w]，arms = [[x, z, ry], …]，tz = 茶几的 z */
+  F.regLounge = (ctx, c, o) => {
+    const sf = c.sub(0, 0, o.sofa[0], PI), seats = [];
+    (o.arms || []).forEach(([x, z, ry], i) => { const a = c.sub(x, 0, z, ry); seats[i === 0 ? 'unshift' : 'push']({ p: a.world(0, 0, .05), face: a.angle() }); });
+    const hw = o.sofa[1] / 4; seats.splice(1, 0, { p: sf.world(-hw, 0, .05), face: sf.angle() }, { p: sf.world(hw, 0, .05), face: sf.angle() });
+    ctx.loungeSeats = seats;
+    const m = c.world(0, 0, o.tz || -.5), b = c.world(0, 0, -3); ctx.loungeCenter = [m.x, m.z]; ctx.loungeBack = Math.atan2(b.x - m.x, b.z - m.z);
+  };
 
   /* 西式客房 */
   R.guest = (kit, room, ctx) => {
@@ -745,7 +753,7 @@ window.MMG = window.MMG || {};
     const w = F.against(kit, room, 1.2, { kind: 'tall', depth: .6, rng: ctx.rng }); if (w) P.wardrobe(w);
     const dk = F.against(kit, room, 1.2, { depth: .7, rng: ctx.rng });
     if (dk) { P.desk(dk, { w: 1.1, items: false }); P.chair(dk.sub(0, 0, .55, PI)); D.papers(dk.sub(-.2, .79, 0)); D.inkwell(dk.sub(.3, .79, -.15)); if (ctx.rng() < .6) D.oilLamp(dk.sub(-.4, .79, -.15)); else D.photo(dk.sub(-.4, .79, -.15)); }
-    const ws = F.against(kit, room, .7, { depth: .45, rng: ctx.rng }); if (ws) { D.washstand(ws); if (west(ctx)) P.mirror(ws.sub(0, 0, -.2), { w: .45, h: .6, y: 1.15 }); }
+    const ws = F.against(kit, room, .7, { blockDecor: true, depth: .45, rng: ctx.rng }); if (ws) { D.washstand(ws); if (west(ctx)) P.mirror(ws.sub(0, 0, -.2), { w: .45, h: .6, y: 1.15 }); }
     const lg = F.against(kit, room, .7, { depth: .3, rng: ctx.rng }); if (lg) { P.suitcase(lg); if (ctx.rng() < .5) P.suitcase(lg.sub(.05, .4, 0), { mat: 'clothIndigo' }); }
     const rug = F.center(kit, room, 0, 0, ctx.rng() * .3); P.rug(rug, { w: 2, d: 1.4, mat: pickR(ctx, ['carpetRed', 'carpetBlue', 'carpetGreen']) });
     if (ctx.rng() < .6) { const a = F.against(kit, room, .9, { depth: .8, rng: ctx.rng }); if (a) P.armchair(a, { mat: pickR(ctx, ['velvetGreen', 'velvetRed', 'leather']) }); }
@@ -780,12 +788,12 @@ window.MMG = window.MMG || {};
     P.rug(F.center(kit, room), { w: Math.min(w - 2, 5), d: Math.min(d - 2, 4), mat: 'carpetRed' });
     const cl = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (cl) { ctx.clockFrame = cl; ctx.clock = P.grandClock(cl, { hh: 3, mm: 10 }); }
     const ar = F.against(kit, room, .8, { kind: 'tall', depth: .6, rng: ctx.rng }); if (ar) D.armor(ar);
-    const sb = F.against(kit, room, 1.6, { depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.vase(sb.sub(.5, .94, 0)); D.newspaper(sb.sub(-.4, .94, 0), ctx.era); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.1, .94, -.05), ctx.era); }
+    const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.vase(sb.sub(.5, .94, 0)); D.newspaper(sb.sub(-.4, .94, 0), ctx.era); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.1, .94, -.05), ctx.era); }
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
     const s1 = F.center(kit, room, -1.4, .3, PI / 2), s2 = F.center(kit, room, 1.4, .3, -PI / 2);
     P.sofa(s1, { w: 2 }); P.sofa(s2, { w: 2 }); const t = F.center(kit, room, 0, .3); P.table(t, { w: 1.1, d: .6, h: .45, wood: 'mahogany' }); D.ashtray(t.sub(.2, .45, 0)); D.cards(t.sub(-.2, .45, .05));
     const ub = F.against(kit, room, .4, { depth: .3, rng: ctx.rng }); if (ub) D.umbrellaStand(ub);
-    const cr = F.against(kit, room, .5, { depth: .5, rng: ctx.rng }); if (cr) D.coatRack(cr);
+    const cr = F.against(kit, room, .5, { blockDecor: true, depth: .5, rng: ctx.rng }); if (cr) D.coatRack(cr);
     const ct = F.against(kit, room, .9, { depth: .45, rng: ctx.rng }); if (ct) { P.table(ct, { w: .9, d: .42, h: .82, wood: 'mahogany' }); D.vase(ct.sub(.25, .82, 0)); D.salver(ct.sub(-.2, .82, 0)); P.mirror(ct.sub(0, 0, -.2), { w: .7, h: 1.0, y: 1.25 }); }
     for (let k = 0; k < 2; k++) { const p = F.against(kit, room, .5, { depth: .45, rng: ctx.rng }); if (p) P.palm(p); }
     wallDecor(kit, room, ctx, 3);
@@ -796,8 +804,8 @@ window.MMG = window.MMG || {};
     const [w, d] = F.size(room);
     const ang = w >= d ? 0 : PI / 2;
     ctx.seats = P.diningSet(F.center(kit, room, 0, 0, ang), { n: Math.max(6, ctx.seatsNeeded || 8) });
-    const sb = F.against(kit, room, 1.6, { depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); D.teaSet(sb.sub(-.3, .94, 0)); }
-    const sb2 = F.against(kit, room, 1.2, { depth: .5, rng: ctx.rng }); if (sb2) { P.cabinet(sb2, { w: 1.2, h: 1.6 }); }
+    const sb = F.against(kit, room, 1.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb) { P.sideboard(sb); D.decanter(sb.sub(.4, .94, 0)); D.teaSet(sb.sub(-.3, .94, 0)); }
+    const sb2 = F.against(kit, room, 1.2, { blockDecor: true, depth: .5, rng: ctx.rng }); if (sb2) { P.cabinet(sb2, { w: 1.2, h: 1.6 }); }
     const g = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (g && ctx.era.id !== 'taisho') D.radio(g.sub(0, 0, 0), ctx.era); else if (g) D.gramophone(g);
     wallDecor(kit, room, ctx, 3);
     lightRoom(kit, room, ctx, { chandelier: true, r: .7, i: 13 });
@@ -806,10 +814,14 @@ window.MMG = window.MMG || {};
     const fp = F.against(kit, room, 2.2, { kind: 'tall', depth: .55, prefer: 'long', center: true });
     if (fp) { const rustic = /logs|stone|brick/.test(room.wall); P.fireplace(fp, { w: 2, mat: rustic ? 'stoneWall' : 'brick', marble: !rustic, ch: room.h - 1.27 }); D.firewood(fp.sub(1.4, 0, .1)); if (rustic) P.deerHead(fp.sub(0, 0, -.25), 2.6); const my = rustic ? 1.47 : 1.26; D.candle(fp.sub(-.7, my, .05)); D.candle(fp.sub(.7, my, .05)); D.photo(fp.sub(.25, my, .05)); D.vase(fp.sub(-.3, my, .05)); }
     const c = fp ? fp.sub(0, 0, 2.6) : F.center(kit, room);
-    P.sofa(c.sub(0, 0, .5, PI), { w: 2.2, mat: 'velvetRed' }); P.armchair(c.sub(-1.6, 0, -.3, PI / 2 + .3), { mat: 'leather' }); P.armchair(c.sub(1.6, 0, -.3, -PI / 2 - .3), { mat: 'velvetGreen' });
+    const sf = c.sub(0, 0, .5, PI), a1 = c.sub(-1.6, 0, -.3, PI / 2 + .3), a2 = c.sub(1.6, 0, -.3, -PI / 2 - .3);
+    P.sofa(sf, { w: 2.2, mat: 'velvetRed' }); P.armchair(a1, { mat: 'leather' }); P.armchair(a2, { mat: 'velvetGreen' });
+    // 聚会（下午茶、闲谈）时的座位：两张扶手椅 + 长沙发的两个座位
+    ctx.loungeSeats = [{ p: a1.world(0, 0, .05), face: a1.angle() }, { p: sf.world(-.5, 0, .05), face: sf.angle() }, { p: sf.world(.5, 0, .05), face: sf.angle() }, { p: a2.world(0, 0, .05), face: a2.angle() }];
+    { const m = c.world(0, 0, -.5); ctx.loungeCenter = [m.x, m.z]; const b = c.world(0, 0, -3); ctx.loungeBack = Math.atan2(b.x - m.x, b.z - m.z); }
     P.table(c.sub(0, 0, -.5), { w: 1.2, d: .6, h: .45, wood: 'walnut' }); D.sakeSet(c.sub(.3, .45, -.5)); D.cards(c.sub(-.2, .45, -.5));
     P.rug(c.sub(0, 0, -.3), { w: 3.6, d: 2.6, mat: 'carpetRed' });
-    const pi = F.against(kit, room, 1.6, { depth: 2.2, rng: ctx.rng }); if (pi && ctx.rng() < .7) P.piano(pi.sub(0, 0, 0, 0));
+    const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi && ctx.rng() < .7) ctx.piano = P.piano(pi.sub(0, 0, 0, 0));
     const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; }
@@ -854,7 +866,7 @@ window.MMG = window.MMG || {};
     const ts = F.against(kit, room, 1.1, { kind: 'tall', depth: .45, rng: ctx.rng }); if (ts) { P.tansu(ts); if (ctx.rng() < .5) D.kokeshi(ts.sub(.3, 1.2, 0)); }
     const hb = F.against(kit, room, .6, { depth: .6, rng: ctx.rng }); if (hb) { P.hibachi(hb); D.tetsubin(hb.sub(0, .38, 0)); }
     if (!ctx.futon) { const an = F.against(kit, room, .4, { depth: .35, rng: ctx.rng }); if (an) P.andon(an); }
-    if (ctx.rng() < .4) { const by = F.against(kit, room, 2.4, { depth: .5, rng: ctx.rng }); if (by) P.byobu(by.sub(0, 0, 0)); }
+    if (ctx.rng() < .4) { const by = F.against(kit, room, 2.4, { blockDecor: true, depth: .5, rng: ctx.rng }); if (by) P.byobu(by.sub(0, 0, 0)); }
     if (ctx.rng() < .5) { const ki = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (ki) D.kyodai(ki); }
     if (ctx.rng() < .5) { const gb = F.against(kit, room, .8, { depth: .6, rng: ctx.rng }); if (gb) { if (ctx.rng() < .6) D.goBoard(gb); else D.shogi(gb); } }
     wallDecor(kit, room, ctx, 1);
@@ -867,7 +879,7 @@ window.MMG = window.MMG || {};
     ctx.seats = P.zenSet(F.center(kit, room, 0, 0, w >= d ? 0 : PI / 2), { n: Math.max(6, ctx.seatsNeeded || 8) });
     if (tk) { const h = tk.sub(0, 0, 1.0, 0); P.zabuton(h, 'redCloth'); ctx.headSeat = { p: h.world(0, 0, 0), face: tk.angle(), kneel: true }; }
     for (let k = 0; k < 2; k++) { const fr = F.against(kit, room, .4, { depth: .35, rng: ctx.rng }); if (fr) P.andon(fr); }
-    const by = F.against(kit, room, 2.6, { depth: .5, rng: ctx.rng }); if (by) P.byobu(by);
+    const by = F.against(kit, room, 2.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (by) P.byobu(by);
     const kd = F.onWall(kit, room, 1.1, { rng: ctx.rng }); if (kd) P.kamidana(kd.sub(0, 0, .15), 2.2);
     wallDecor(kit, room, ctx, 2);
     lightRoom(kit, room, ctx, { paper: true, i: 9 });
@@ -901,7 +913,7 @@ window.MMG = window.MMG || {};
     const g = F.against(kit, room, 1.6, { depth: .4, rng: ctx.rng }); if (g) { P.getabako(g); D.daruma(g.sub(-.5, 1.1, 0)); D.ikebana(g.sub(.3, 1.1, 0)); }
     const u = F.against(kit, room, .4, { depth: .3, rng: ctx.rng }); if (u) D.umbrellaStand(u, true);
     const z = F.center(kit, room, 0, 0); D.zori(z.sub(-.3, 0, 0), 4);
-    const by = F.against(kit, room, 1.8, { depth: .5, rng: ctx.rng }); if (by) P.byobu(by.sub(0, 0, 0));
+    const by = F.against(kit, room, 1.8, { blockDecor: true, depth: .5, rng: ctx.rng }); if (by) P.byobu(by.sub(0, 0, 0));
     P.chochin(F.center(kit, room), room.h - .05, { white: true, i: 3 });
   };
 
@@ -925,7 +937,7 @@ window.MMG = window.MMG || {};
     ctx.seats = P.zenSet(F.center(kit, room, 0, 0, w >= d ? 0 : PI / 2), { n: Math.max(6, ctx.seatsNeeded || 8) });
     if (tk) { const h = tk.sub(0, 0, 1.1); P.zabuton(h, 'redCloth'); ctx.headSeat = { p: h.world(0, 0, 0), face: tk.angle(), kneel: true }; }
     for (let k = 0; k < 2; k++) { const s = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (s) { D.sakeSet(s); } }
-    const by = F.against(kit, room, 2.6, { depth: .5, rng: ctx.rng }); if (by) P.byobu(by);
+    const by = F.against(kit, room, 2.6, { blockDecor: true, depth: .5, rng: ctx.rng }); if (by) P.byobu(by);
     wallDecor(kit, room, ctx, 1);
     lightRoom(kit, room, ctx, { paper: true, i: 9 });
   };
@@ -938,8 +950,8 @@ window.MMG = window.MMG || {};
   };
   R.dressing = (kit, room, ctx) => {
     for (let k = 0; k < 2; k++) { const s = F.against(kit, room, 1.4, { kind: 'tall', depth: .45, rng: ctx.rng }); if (s) { s.box(1.4, 1.5, .45, 'hinoki', 0, 0, 0); for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) D.basket(s.sub(-.52 + c * .35, .05 + r * .5, .03).sub(0, 0, 0, 0)); } }
-    const t = F.against(kit, room, 1, { depth: .4, rng: ctx.rng }); if (t) D.towelRack(t);
-    const m = F.against(kit, room, .8, { depth: .4, rng: ctx.rng }); if (m) { P.cabinet(m, { w: .8, h: .8, wood: 'hinoki' }); P.mirror(m.sub(0, 0, -.18), { w: .6, h: .7, y: 1.0 }); }
+    const t = F.against(kit, room, 1, { blockDecor: true, depth: .4, rng: ctx.rng }); if (t) D.towelRack(t);
+    const m = F.against(kit, room, .8, { blockDecor: true, depth: .4, rng: ctx.rng }); if (m) { P.cabinet(m, { w: .8, h: .8, wood: 'hinoki' }); P.mirror(m.sub(0, 0, -.18), { w: .6, h: .7, y: 1.0 }); }
     const b = F.against(kit, room, 1.2, { depth: .4, rng: ctx.rng }); if (b) P.bench(b, { w: 1.2, wood: 'hinoki' });
     lightRoom(kit, room, ctx, { paper: true, i: 4 });
   };

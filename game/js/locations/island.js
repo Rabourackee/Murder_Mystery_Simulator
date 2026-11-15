@@ -787,12 +787,14 @@ MMG.L = MMG.L || {};
 
       /* —— 室外地形 —— */
       const cz = -6, plateau = 38;
+      const PIER_DECK = -.78, PIER_RAMP = z => Math.min(1, Math.max(0, (z - 28) / 12.6)) * PIER_DECK; I.PIER_DECK = PIER_DECK; I.PIER_RAMP = PIER_RAMP;
       I.cz = cz; I.plateau = plateau;
       kit.groundFn = (x, z) => {
         const r = Math.hypot(x, (z - cz) * 1.05);
         let h = 0;
         if (r > plateau) h = -Math.min(4, (r - plateau) * .55);
-        if (Math.abs(x) < 3 && z > 26) { const t = Math.min(1, Math.max(0, (z - 28) / 18)); h = Math.max(h, -t * 1.6); } // 通往码头的坡道
+        if (Math.abs(x) < 3 && z > 26 && z < 40.6) h = Math.max(h, PIER_RAMP(z)); // 通往码头的坡道
+        if (Math.abs(x) < 1.06 && z >= 40.6 && z < 51.6) return PIER_DECK; // 码头桥面（高出海面，大浪也打不上来）
         return h + Math.sin(x * .3) * Math.cos(z * .25) * .08 * Math.min(1, r / 22);
       };
       // 酒窖与石阶在主屋正下方：把这一片的地形压到酒窖底以下（四周有 1.6m 的余量藏在一楼地板之下）
@@ -800,11 +802,13 @@ MMG.L = MMG.L || {};
       const dip = (x, z) => x > cbb[0] - 1.6 && x < cbb[2] + 1.6 && z > cbb[1] - 1.6 && z < cbb[3] + 1.6;
       MMG.S.terrain(kit, { size: 200, seg: 128, mat: 'grass', h: (x, z) => {
         if (dip(x, z)) return yC - .6;
+        if (Math.abs(x) < 2.9 && z > 26 && z < 40.7) return kit.groundFn(x, z) - .02; // 坡道路面
         const r = Math.hypot(x, (z - cz) * 1.05);
         if (r > plateau + 6) return kit.groundFn(x, z) - Math.min(3, (r - plateau - 6) * .4) + Math.sin(x * .7 + z) * .3;
         return kit.groundFn(x, z) - .02;
       } });
-      MMG.S.sea(kit, { y: -1.6 });
+      // 码头与船屋一带是避风的小湾：浪高只有外海的三成
+      MMG.S.sea(kit, { y: -1.6, calm: [-12, 39, 5, 54, .3] });
       // 酒窖在海平面以下：在主屋正下方这一块把海面裁掉（否则站在酒窖里会看到穿过房间的海面）
       { const sm = kit.sea && kit.sea.mesh, mt = sm && sm.material;
         if (mt) {
@@ -821,9 +825,9 @@ MMG.L = MMG.L || {};
       kit.noCover = (x, z) => (Math.abs(x) < 2.4 && z > zF && z < 56) || Math.abs(Math.hypot(x, z - fz) - 2.6) < 1.6 || (z > zF + PD && z < fz - 1 && Math.abs(x) < 4.8)
         || (x > bbAll[0] - 1.2 && x < bbAll[2] + 1.2 && z > bbAll[1] - 1.2 && z < bbAll[3] + 1.2);
       // 码头
-      const pier = kit.f.sub(0, -1.95, 51, 0);
-      MMG.P.pier(pier, { L: 11 });
-      kit.pierY = -1.55;
+      const pier = kit.f.sub(0, PIER_DECK - .45, 51, 0);
+      MMG.P.pier(pier, { L: 11, pile: 3.4 });
+      kit.pierY = PIER_DECK;
       const ferry = new THREE.Group();
       plan.ferry = buildFerry(ferry); ferry.position.set(2.6, -1.6, 46); ferry.scale.setScalar(1.25); kit.dyn(ferry, 'fx');
       for (let k = 0; k < 4; k++) MMG.P.lamppost(kit.f.sub(k % 2 ? 1.75 : -1.75, kit.groundFn(0, zF + 21 + k * 5), zF + 21 + k * 5));
@@ -1193,8 +1197,8 @@ MMG.L = MMG.L || {};
       P.roundTable(c, { r: .75, wood: 'mahogany' }); D.vase(c.sub(0, .76, 0)); D.books(c.sub(.4, .76, .2), 2);
       [0, PI / 2, PI, PI * 1.5].forEach(a => P.chair(c.sub(Math.sin(a) * 1.25, 0, Math.cos(a) * 1.25, a + PI), { seat: 'velvetRed' }));
       const cl = F.against(kit, room, .7, { kind: 'tall', depth: .45, rng: ctx.rng }); if (cl) { ctx.clockFrame = cl; ctx.clock = P.grandClock(cl, { hh: 3, mm: 10 }); }
-      const sb = F.against(kit, room, 1.7, { depth: .5, rng: ctx.rng, prefer: 'long' });
-      if (sb) { P.sideboard(sb); D.vase(sb.sub(.55, .94, 0)); D.newspaper(sb.sub(-.45, .94, 0), ctx.era); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.05, .94, -.05), ctx.era); P.mirror(sb.sub(0, 0, -.22), { w: 1.0, h: 1.3, y: 1.45 }); }
+      const sb = F.against(kit, room, 1.7, { blockDecor: true, depth: .5, rng: ctx.rng, prefer: 'long' });
+      if (sb) { P.sideboard(sb, { back: false }); D.vase(sb.sub(.55, .94, 0)); D.newspaper(sb.sub(-.45, .94, 0), ctx.era); if (ctx.era.phone !== 'wall') D.phone(sb.sub(-.05, .94, -.05), ctx.era); P.mirror(sb.sub(0, 0, -.22), { w: 1.0, h: 1.3, y: 1.45 }); }
       if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng: ctx.rng }); if (ph) D.phone(ph.sub(0, 1.3, 0), ctx.era); }
       const cu = F.against(kit, room, 1.2, { kind: 'tall', depth: .5, rng: ctx.rng }); if (cu) D.curioCase(cu, 1.2);
       const ar = F.against(kit, room, .8, { kind: 'tall', depth: .6, rng: ctx.rng }); if (ar) D.armor(ar);
@@ -1224,7 +1228,8 @@ MMG.L = MMG.L || {};
     P.armchair(c.sub(-1.6, 0, -.3, PI / 2 + .3), { mat: 'leather' }); P.armchair(c.sub(1.6, 0, -.3, -PI / 2 - .3), { mat: 'velvetGreen' });
     P.table(c.sub(0, 0, -.45), { w: 1.2, d: .6, h: .45, wood: 'mahogany' }); D.teaSet(c.sub(.25, .45, -.45)); D.cards(c.sub(-.25, .45, -.45));
     P.rug(c.sub(0, 0, -.3), { w: 3.8, d: 2.8, mat: pk(['carpetRed', 'carpetBlue', 'carpetGreen']) });
-    const pi = F.against(kit, room, 1.6, { depth: 2.2, rng: ctx.rng }); if (pi) P.piano(pi);
+    F.regLounge(ctx, c, { sofa: [.55, 2.2], arms: [[-1.6, -.3, PI / 2 + .3], [1.6, -.3, -PI / 2 - .3]], tz: -.45 });
+    const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi) ctx.piano = P.piano(pi);
     const gr = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); if (ctx.era.id === 'taisho') D.gramophone(gr.sub(0, .7, 0)); else D.radio(gr.sub(0, .7, 0), ctx.era); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const fl = F.against(kit, room, .5, { depth: .5, rng: ctx.rng }); if (fl) P.floorLamp(fl);
@@ -1828,7 +1833,7 @@ MMG.L = MMG.L || {};
     }
 
     /* —— 码头：石砌堤道护墙、海堤、系缆桩、缆绳、木箱、蛸壶、救生圈、船屋 —— */
-    const rampY = z => -Math.min(1, Math.max(0, (z - 28) / 18)) * 1.6;
+    const rampY = I.PIER_RAMP;
     [-1, 1].forEach(s => {
       for (let z = 32; z < 40.6; z += 1) {
         const x = s * 2.88, bottom = Math.min(FAC.gy(kit, x + s * .5, z + .5), rampY(z)) - 1.2, top = rampY(z + .5) + .5;
@@ -1838,12 +1843,12 @@ MMG.L = MMG.L || {};
       kit.f.box(7.5, 3.3, .8, 'stoneWall', s * 6.7, -4.1, 40.6); kit.f.box(7.6, .12, .9, 'stoneGrey', s * 6.7, -.82, 40.6);
       [4.4, 8.8].forEach(x => { const f = kit.f.sub(s * x, -.7, 40.6); f.cyl(.13, .16, .45, 'iron', 0, 0, 0, { seg: 10 }); f.cyl(.19, .19, .08, 'iron', 0, .45, 0, { seg: 10 }); });
     });
-    const PY = -1.5;
+    const PY = I.PIER_DECK;
     [-1, 1].forEach(s => kit.f.box(.14, .22, 11, 'walnut', s * .95, PY - .32, 46));
     [[.84, 42.2], [-.84, 45.8], [.84, 49.2], [-.84, 51.2]].forEach(([x, z]) => { const f = kit.f.sub(x, PY, z); f.cyl(.1, .13, .34, 'iron', 0, 0, 0, { seg: 10 }); f.sphere(.12, 'iron', 0, .38, 0, { seg: 8, sy: .6 }); f.cyl(.15, .15, .05, 'iron', 0, .3, 0, { seg: 10 }); kit.circle(x, z, .14); });
     { const f = kit.f.sub(-.6, PY, 42.4); for (let k = 0; k < 4; k++) f.torus(.24 - k * .035, .04, 'rope', 0, .04 + k * .07, 0, { rx: PI / 2, seg: 14 }); rod(f, [.1, .3, 0], [-.24, .3, -.2], .025, 'rope'); }
     { const f = kit.f.sub(.62, PY, 47.6); f.box(.04, 1.4, .04, 'walnut', 0, 0, 0); f.torus(.27, .065, 'white', 0, 1.0, -.06, { seg: 16 }); [0, 1, 2, 3].forEach(k => f.box(.07, .15, .15, 'redLacquer', Math.cos(k * PI / 2 + PI / 4) * .27, .925 + Math.sin(k * PI / 2 + PI / 4) * .27, -.06, { rz: k * PI / 2 + PI / 4 })); kit.circle(.62, 47.6, .08); }
-    { const f = kit.f.sub(-.7, PY, 51.6); [-1, 1].forEach(k => rod(f, [k * .22, .9, 0], [k * .22, -1.6, .12], .025, 'iron')); for (let y = .6; y > -1.5; y -= .3) rod(f, [-.22, y, .02 - (y - .9) * .05], [.22, y, .02 - (y - .9) * .05], .015, 'iron'); }
+    { const f = kit.f.sub(-.7, PY, 51.6); [-1, 1].forEach(k => rod(f, [k * .22, .9, 0], [k * .22, -2.2, .12], .025, 'iron')); for (let y = .6; y > -2.1; y -= .3) rod(f, [-.22, y, .02 - (y - .9) * .05], [.22, y, .02 - (y - .9) * .05], .015, 'iron'); }
     P.lamppost(kit.f.sub(.85, PY, 50.6));
     const qy = rampY(39);
     [[-2.05, 38.9], [-2.0, 39.6], [2.1, 38.6]].forEach(([x, z], i) => { const s = i === 1 ? .45 : .6; P.crate(kit.f.sub(x, qy + (i === 1 ? .6 : 0), z, i * .4), s); });

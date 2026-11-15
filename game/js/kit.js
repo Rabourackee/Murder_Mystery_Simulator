@@ -78,6 +78,27 @@ window.MMG = window.MMG || {};
       const y0 = pts[0].y; // 只在家具所在楼层阻挡
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn', y0 - .3, y0 + 2.2); }
     }
+    /* 可动部件（抽屉、柜门、箱盖、枕头……）：几何体不并入静态批次，单独成组，搜查时真的会动。
+       (x, y, z, ry) 是部件枢轴在本 Frame 里的位置（铰链、抽屉的后缘）；返回以枢轴为原点的 Frame */
+    part(x, y, z, ry) {
+      const kit = this.kit, grp = new THREE.Group();
+      grp.position.copy(this.world(x, y, z)); grp.rotation.order = 'YXZ'; grp.rotation.y = this.angle() + (ry || 0); grp.updateMatrix();
+      const bag = new Map(), M = grp.matrix.clone(), Mi = M.clone().invert();
+      const proxy = Object.create(kit);
+      proxy.add = (g, matKey, o) => {
+        o = o || {};
+        const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+        // 世界坐标 UV 在世界空间里算，和静止的家具本体纹理连续
+        if (!o.local && !(mat.userData && mat.userData.localUV)) { g.applyMatrix4(M); worldUV(g, o.vOff); g.applyMatrix4(Mi); }
+        ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+        if (!bag.has(mat)) bag.set(mat, []);
+        bag.get(mat).push(g);
+      };
+      (kit.parts = kit.parts || []).push({ grp, bag });
+      kit.dyn(grp, 'dyn');
+      const fr = new Frame(proxy); fr.group = grp;
+      return fr;
+    }
     /* 世界坐标 */
     world(x, y, z) { return new THREE.Vector3(x, y, z).applyMatrix4(this.m); }
     angle() { const e = new THREE.Euler().setFromRotationMatrix(this.m, 'YXZ'); return e.y; }
@@ -121,6 +142,19 @@ window.MMG = window.MMG || {};
     dyn(obj, layer) { this.layer(layer || 'dyn').add(obj); return obj; }
 
     finalize() {
+      // 可动部件：每个部件按材质合成网格
+      (this.parts || []).forEach(P => {
+        for (const [mat, list] of P.bag) {
+          [list.filter(g => g.index), list.filter(g => !g.index)].forEach(L => {
+            if (!L.length) return;
+            const g = THREEX.mergeGeometries(L, false); if (!g) return;
+            g.computeBoundingSphere();
+            const m = new THREE.Mesh(g, mat); m.castShadow = false; m.receiveShadow = true; P.grp.add(m);
+            L.forEach(q => q.dispose());
+          });
+        }
+        P.bag.clear();
+      });
       for (const b of this.batches.values()) {
         const indexed = b.list.filter(g => g.index), flat = b.list.filter(g => !g.index);
         [indexed, flat].forEach(list => {
@@ -419,15 +453,20 @@ window.MMG = window.MMG || {};
       const f = this.f;
       for (let k = 0; k < n; k++) {
         const cx = ax + dx * (k + .5) * run, cz = az + dz * (k + .5) * run, yt = y0 + (k + 1) * rise;
-        f.box(W, .045, run + .04, wood, cx, yt - .045, cz, { ry });
-        f.box(W - .02, rise, .025, riser, ax + dx * k * run + dx * .02, yt - rise, az + dz * k * run + dz * .02, { ry });
-        if (o.carpet) f.box(W * .62, .012, run + .03, o.carpet, cx, yt, cz, { ry, cast: false });
+        // 踏板：前缘（踏步鼻）挑出踢面 3cm，后端正好止于下一级踢面之后，不伸进上层楼板
+        f.box(W, .045, run + .02, wood, cx - dx * .01, yt - .045, cz - dz * .01, { ry });
+        // 踢面顶在踏板底下（以前顶面与踏板顶面共面，台阶边缘会闪烁）
+        f.box(W - .02, rise - .045, .025, riser, ax + dx * k * run + dx * .02, yt - rise, az + dz * k * run + dz * .02, { ry });
+        if (o.carpet) f.box(W * .62, .012, run - .01, o.carpet, cx + dx * .005, yt + .002, cz + dz * .005, { ry, cast: false });
       }
-      // 楼梯两侧的封板（锯齿形侧板）
+      // 楼梯两侧的斜梁（封闭式侧板）：顶边沿踏步鼻线高出 10cm，把踏板两端藏进去，不与踏板共面
       const sideG = (sg) => {
-        const shape = new THREE.Shape(); shape.moveTo(0, y0 - .02);
-        for (let k = 0; k <= n; k++) { shape.lineTo(k * run, y0 + k * rise); if (k < n) shape.lineTo((k + 1) * run, y0 + k * rise); }
-        shape.lineTo(L, y0 - .02); shape.closePath();
+        const sl = rise / run, s0 = Math.max(.02, (.3 - rise) / sl);
+        const shape = new THREE.Shape(); shape.moveTo(0, y0);
+        shape.lineTo(0, y0 + rise + .1); shape.lineTo(L - run, y1 + .1); shape.lineTo(L, y1 + .1);
+        if (o.fullSide) shape.lineTo(L, y0); // 箱阶梯等：侧板一直落到地面
+        else { shape.lineTo(L, Math.max(y0, y1 - .32)); shape.lineTo(Math.min(L - .05, s0), y0); }
+        shape.closePath();
         const g = new THREE.ExtrudeGeometry(shape, { depth: .06, bevelEnabled: false });
         g.translate(0, 0, -.03);
         // 形状的 x 轴 → 楼梯方向 (dx,dz)，z 轴 → 侧向 (nx,nz)

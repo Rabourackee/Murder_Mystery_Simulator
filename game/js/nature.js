@@ -65,7 +65,7 @@ window.MMG = window.MMG || {};
     NU = {
       uTime: { value: 0 }, uWind: { value: .25 }, uWet: { value: 0 }, uSpark: { value: 1 },
       uSunDir: { value: new THREE.Vector3(.4, .8, .3).normalize() }, uSunCol: { value: new THREE.Color(1, .95, .85) },
-      uSky: { value: new THREE.Color(.55, .62, .7) }, uSeaY: { value: -999 }
+      uSky: { value: new THREE.Color(.55, .62, .7) }, uSkyTop: { value: new THREE.Color(.3, .42, .6) }, uSkyHor: { value: new THREE.Color(.62, .68, .74) }, uSeaY: { value: -999 }
     };
     return NU;
   }
@@ -83,11 +83,11 @@ window.MMG = window.MMG || {};
       if (w && w.kit === kit) {
         if (w.sunOff) u.uSunDir.value.copy(w.sunOff).normalize();
         if (w.sun) u.uSunCol.value.copy(w.sun.color).multiplyScalar(Math.min(1.4, w.sun.intensity / 2));
-        if (w.skyU) u.uSky.value.copy(w.skyU.mid.value).lerp(w.skyU.top.value, .25);
+        if (w.skyU) { u.uSky.value.copy(w.skyU.mid.value).lerp(w.skyU.top.value, .25); u.uSkyTop.value.copy(w.skyU.top.value); u.uSkyHor.value.copy(w.skyU.mid.value); }
         else if (w.scene && w.scene.fog) u.uSky.value.copy(w.scene.fog.color);
         u.uSpark.value = .3 + (w.daylight || 0) * 1.1;
       }
-      if (kit.sea && kit.sea.u) kit.sea.u.uAmp.value = kit.sea.amp;
+      if (kit.sea && kit.sea.u) { kit.sea.u.uAmp.value = kit.sea.amp; const c = kit.sea.calm; if (c) { kit.sea.u.uCalm.value.set(c[0], c[1], c[2], c[3]); kit.sea.u.uCalmK.value = c[4]; } }
     });
   }
 
@@ -374,15 +374,28 @@ float rB = rH * (1. - m2) + m1 * .15;
     return (MATS.MOUNT = m);
   }
 
-  /* 水面：海（Gerstner 波 + 深度图：浅滩色、岸边白浪、浪尖泡沫）/ 河（流动 + 岸边泡沫）/ 池 / 温泉 */
-  const WAVES = [[.8, .6, .165, .55, .6], [-.5, .86, .29, .3, .5], [.95, -.3, .52, .14, .4], [-.25, -.97, .9, .07, .3], [.6, .8, 1.6, .035, .2]];
-  const WAVE_GLSL = WAVES.map(([dx, dz, k, a, q]) => {
+  /* 水面：海（Gerstner 波 + 深度图：浅滩色、岸边白浪、浪尖泡沫）/ 河（流动 + 岸边泡沫）/ 池 / 温泉
+     着色：天空渐变反射（按反射方向取天顶 / 地平线色）+ 菲涅尔 + 太阳闪光（窄高光 + 宽光晕）
+     + 浪尖透光（逆光时浪尖泛青绿）+ 深度吸收 + 多层细浪法线（远处淡出避免闪烁）+ 泡沫纹理 */
+  // [dx, dz, 波数 k, 振幅 a, 陡度 q]
+  const WAVES = [[.8, .6, .165, .5, .55], [-.5, .86, .29, .28, .5], [.95, -.3, .52, .13, .42], [-.25, -.97, .9, .065, .32],
+    [.6, .8, 1.6, .032, .22], [.35, -.94, 2.3, .018, .18], [-.85, .2, 3.4, .011, .14], [.1, 1, 5.1, .007, .1]];
+  const WAVE_GLSL = WAVES.map(([dx, dz, k, a, q], i) => {
     const l = Math.hypot(dx, dz);
-    return `{ vec2 d = vec2(${(dx / l).toFixed(4)}, ${(dz / l).toFixed(4)}); float k = ${k.toFixed(4)}; float a = ${a.toFixed(4)} * s; float ph = k * dot(d, p) - ${Math.sqrt(9.8 * k).toFixed(4)} * uTime; float c = cos(ph), sn = sin(ph); hy += a * sn; hz += d * (${q.toFixed(3)} * a * c); ddx += a * k * d.x * c; ddz += a * k * d.y * c; }`;
+    // 短波随距离淡出（远处的网格太稀，短波会变成锯齿）
+    const fade = i >= 4 ? ` * wfar` : '';
+    return `{ vec2 d = vec2(${(dx / l).toFixed(4)}, ${(dz / l).toFixed(4)}); float k = ${k.toFixed(4)}; float a = ${a.toFixed(4)} * s${fade}; float ph = k * dot(d, p) - ${Math.sqrt(9.8 * k).toFixed(4)} * uTime; float c = cos(ph), sn = sin(ph); hy += a * sn; hz += d * (${q.toFixed(3)} * a * c); ddx += a * k * d.x * c; ddz += a * k * d.y * c; }`;
   }).join('\n');
-  function waveAt(x, z, t, amp) {
+  // 避风区（码头、船屋一带）：x0,z0,x1,z1 内的浪高乘以 k，边缘 4m 渐变
+  function calmAt(x, z, c) {
+    if (!c) return 1;
+    const ex = Math.max(c[0] - x, x - c[2], 0), ez = Math.max(c[1] - z, z - c[3], 0), e = Math.min(1, Math.hypot(ex, ez) / 4);
+    return c[4] + (1 - c[4]) * e * e * (3 - 2 * e);
+  }
+  function waveAt(x, z, t, amp, calm) {
     let hy = 0;
-    for (const [dx, dz, k, a] of WAVES) { const l = Math.hypot(dx, dz); hy += a * amp * Math.sin(k * (dx / l * x + dz / l * z) - Math.sqrt(9.8 * k) * t); }
+    const s = amp * calmAt(x, z, calm);
+    for (const [dx, dz, k, a] of WAVES.slice(0, 4)) { const l = Math.hypot(dx, dz); hy += a * s * Math.sin(k * (dx / l * x + dz / l * z) - Math.sqrt(9.8 * k) * t); }
     return hy;
   }
   function waterMat(kind, own) {
@@ -391,14 +404,16 @@ float rB = rH * (1. - m2) + m1 * .15;
     m.defines = { ['W_' + kind.toUpperCase()]: '' };
     own = Object.assign({
       uAmp: { value: .25 }, uDepth: { value: blankTex() }, uDR: { value: new THREE.Vector4(0, 0, 0, 0) },
-      uDeep: { value: new THREE.Color(kind === 'onsen' ? 0x3d7a70 : kind === 'sea' ? 0x0a2633 : 0x13302c) },
-      uShal: { value: new THREE.Color(kind === 'onsen' ? 0x8fc0b0 : kind === 'sea' ? 0x2f7a74 : 0x3c5a48) },
+      uCalm: { value: new THREE.Vector4(1e6, 1e6, -1e6, -1e6) }, uCalmK: { value: 1 },
+      uDeep: { value: new THREE.Color(kind === 'onsen' ? 0x3d7a70 : kind === 'sea' ? 0x06202c : 0x13302c) },
+      uShal: { value: new THREE.Color(kind === 'onsen' ? 0x8fc0b0 : kind === 'sea' ? 0x2b7f78 : 0x3c5a48) },
+      uSSS: { value: new THREE.Color(kind === 'sea' ? 0x1f9a8a : kind === 'onsen' ? 0x6fc0a8 : 0x3f7a5c) },
       uOpa: { value: kind === 'sea' ? 1 : kind === 'onsen' ? .9 : .86 }
     }, own || {});
     m.userData.u = own;
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U(), own);
-      sh.vertexShader = `uniform float uTime; uniform float uAmp; uniform sampler2D uDepth; uniform vec4 uDR;
+      sh.vertexShader = `uniform float uTime; uniform float uAmp; uniform sampler2D uDepth; uniform vec4 uDR; uniform vec4 uCalm; uniform float uCalmK;
 attribute vec2 wflow; attribute float wedge;
 varying vec3 vNP; varying vec3 vSN; varying float vDep; varying float vCrest; varying vec2 vFlow;
 ` + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -410,15 +425,19 @@ vSN = vec3(0., 1., 0.); vCrest = 0.; vFlow = wflow; vDep = wedge;
   float dep = texture2D(uDepth, clamp(duv, 0., 1.)).r;
   if (duv.x <= 0. || duv.y <= 0. || duv.x >= 1. || duv.y >= 1.) dep = 1.;
   vDep = dep;
-  float s = mix(.2, 1., smoothstep(0., .35, dep)) * uAmp;
+  vec2 ce = max(max(uCalm.xy - wp0.xz, wp0.xz - uCalm.zw), vec2(0.));
+  float calm = mix(uCalmK, 1., smoothstep(0., 4., length(ce)));
+  float s = mix(.2, 1., smoothstep(0., .35, dep)) * uAmp * calm;
+  float wfar = smoothstep(140., 40., length(wp0.xz - cameraPosition.xz));
   vec2 p = wp0.xz; float hy = 0., ddx = 0., ddz = 0.; vec2 hz = vec2(0.);
   ${WAVE_GLSL}
   transformed.y += hy; transformed.xz += hz;
-  vSN = normalize(vec3(-ddx, 1., -ddz)); vCrest = hy / max(uAmp, .05);
+  vSN = normalize(vec3(-ddx, 1., -ddz)); vCrest = hy / max(uAmp * calm, .05);
 }
 #endif
 vNP = (modelMatrix * vec4(transformed, 1.)).xyz;`);
-      sh.fragmentShader = `uniform float uTime; uniform float uAmp; uniform vec3 uSky; uniform vec3 uDeep; uniform vec3 uShal; uniform float uOpa; uniform vec3 uSunDir;
+      sh.fragmentShader = `uniform float uTime; uniform float uAmp; uniform vec3 uSky; uniform vec3 uSkyTop; uniform vec3 uSkyHor; uniform vec3 uSunCol; uniform float uSpark;
+uniform vec3 uDeep; uniform vec3 uShal; uniform vec3 uSSS; uniform float uOpa; uniform vec3 uSunDir;
 varying vec3 vNP; varying vec3 vSN; varying float vDep; varying float vCrest; varying vec2 vFlow;
 ` + GN + `
 vec2 rip(vec2 p, float t){
@@ -428,30 +447,48 @@ vec2 rip(vec2 p, float t){
   g += vec2(.3, -.95) * cos(dot(p, vec2(.3, -.95)) * 5.3 + t * 3.4) * .05;
   g += vec2(-.9, -.4) * cos(dot(p, vec2(-.9, -.4)) * 8.9 + t * 4.3) * .035;
   g += vec2(.5, .86) * cos(dot(p, vec2(.5, .86)) * 14.1 + t * 5.1) * .02;
-  g += (vec2(nN(p * 1.7 + t * .35), nN(p * 1.9 - t * .31 + 5.)) - .5) * .18;
+  return g;
+}
+// 值噪声的解析梯度（细浪法线），两层不同方向滚动，互相打散图案
+vec2 nG(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3. - 2. * f), du = 6. * f * (1. - f);
+  float a = nH(i), b = nH(i + vec2(1., 0.)), c = nH(i + vec2(0., 1.)), d = nH(i + vec2(1., 1.));
+  return du * vec2(b - a + (a - b - c + d) * u.y, c - a + (a - b - c + d) * u.x); }
+vec2 microN(vec2 p, float t){
+  vec2 g = nG(p * 2.1 + vec2(t * .31, t * .17)) * .5;
+  g += nG(p * 4.3 * mat2(.8, -.6, .6, .8) - vec2(t * .45, -t * .22)) * .3;
+  g += nG(p * 9.1 * mat2(.6, .8, -.8, .6) + vec2(-t * .7, t * .4)) * .16;
   return g;
 }
 ` + sh.fragmentShader
         .replace('#include <map_fragment>', `
 vec3 Vw = normalize(cameraPosition - vNP);
 vec2 wpp = vNP.xz; float wt = uTime;
-float dfade = smoothstep(70., 6., length(cameraPosition.xz - wpp));
+float cdist = length(cameraPosition - vNP);
+float dfade = smoothstep(70., 6., cdist);
+float mfade = smoothstep(45., 3., cdist);
 #ifdef W_SEA
   vec2 g = rip(wpp * .7, wt) * (.25 + uAmp * .7) * (.35 + .65 * dfade);
+  g += microN(wpp * .9, wt) * (.05 + uAmp * .09) * mfade;
 #else
-  vec2 g = rip((wpp - vFlow * wt) * 1.5, wt) * .2;
+  vec2 g = rip((wpp - vFlow * wt) * 1.5, wt) * .16 + microN((wpp - vFlow * wt) * 2.2, wt) * .05 * mfade;
 #endif
 vec3 nw = normalize(vSN + vec3(-g.x, 0., -g.y));
 float dep = vDep;
+// 深度吸收：浅处透出浅滩色，越深越暗越蓝
 vec3 wc = mix(uShal, uDeep, smoothstep(0., .6, dep));
+wc *= mix(1., .55, smoothstep(.4, 1., dep) * smoothstep(20., 120., cdist));
 float foam = 0.;
 #ifdef W_SEA
 {
   float n1 = nN(wpp * .8 + wt * .12), n2 = nN(wpp * .21 - wt * .04), n3 = nN(wpp * 3.1 - wt * .4);
+  // 泡沫纹理：拉丝的条纹 + 气泡斑点，而不是一整片白
+  float streak = nN(vec2(dot(wpp, vec2(.8, .6)) * 1.3, dot(wpp, vec2(-.6, .8)) * 6.) + wt * .05);
+  float bub = smoothstep(.55, .75, nN(wpp * 7.3 + wt * .2)) * smoothstep(.4, .7, nN(wpp * 2.2 - wt * .1));
+  float tex = clamp(streak * .7 + bub * .6, 0., 1.);
   foam += (1. - smoothstep(.01, .06, dep)) * (.5 + .5 * n1);
   foam += smoothstep(.8, .98, sin(dep * 80. - wt * 1.5 + n2 * 7.)) * smoothstep(.22, .03, dep) * (.45 + .55 * n1);
   foam += smoothstep(.5, .95, vCrest) * smoothstep(.35, .85, uAmp) * smoothstep(.45, .8, n1 * .6 + n3 * .4);
-  foam *= .65 + .35 * n3;
+  foam *= (.55 + .45 * n3) * (.45 + .75 * tex);
   wc = mix(wc, vec3(.42, .45, .38), (1. - smoothstep(0., .025, dep)) * .45);
 }
 #endif
@@ -464,16 +501,30 @@ float foam = 0.;
 }
 #endif
 foam = clamp(foam, 0., 1.);
-float Fr = .02 + .98 * pow(1. - max(dot(nw, Vw), 0.), 5.);
-diffuseColor.rgb = mix(wc * (1. - Fr * .7), vec3(.88, .92, .94), foam);
-diffuseColor.a = mix(uOpa, 1., foam);
-float wR = mix(.035, .75, foam);
+float NdV = max(dot(nw, Vw), 0.);
+float Fr = .02 + .98 * pow(1. - NdV, 5.);
+// 反射天空：按反射方向在地平线色与天顶色之间取色；水面看不到地面以下，往下反射的部分压暗
+vec3 Rw = reflect(-Vw, nw);
+float ry = Rw.y;
+vec3 skyR = mix(uSkyHor, uSkyTop, smoothstep(-.02, .55, ry)) * mix(.55, 1., smoothstep(-.15, .05, ry));
+// 太阳闪光：窄高光（闪烁的碎金）+ 宽光晕；日光弱（夜里是月光）时自动变暗
+vec3 Ls = normalize(uSunDir);
+float sd = max(dot(Rw, Ls), 0.);
+float sunUp = smoothstep(-.05, .12, Ls.y);
+vec3 glint = uSunCol * (pow(sd, 900.) * 14. + pow(sd, 120.) * 1.4 + pow(sd, 12.) * .12) * sunUp * (1. - foam);
+// 浪尖透光：逆光看浪尖时，薄薄的水体透出青绿
+float back = pow(max(dot(-Vw, Ls) * .5 + .5, 0.), 3.);
+float thin = smoothstep(.15, 1., vCrest) * (1. - Fr);
+vec3 sss = uSSS * uSunCol * (thin * (.35 + back * 1.2)) * .45 * sunUp;
+diffuseColor.rgb = mix(wc * (1. - Fr * .8), vec3(.86, .9, .92), foam);
+diffuseColor.a = mix(uOpa, 1., foam) * mix(1., .9 + .1 * Fr, 1. - uOpa);
+float wR = mix(.06, .75, foam);
 `)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = wR;')
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize((viewMatrix * vec4(nw, 0.)).xyz);')
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += uSky * Fr * (1. - foam) * .85;\n#ifdef W_ONSEN\n totalEmissiveRadiance += vec3(.015, .03, .027);\n#endif');
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += (skyR * Fr * .95 + glint + sss) * (1. - foam);\n#ifdef W_ONSEN\n totalEmissiveRadiance += vec3(.015, .03, .027);\n#endif');
     };
-    m.customProgramCacheKey = () => 'natWater';
+    m.customProgramCacheKey = () => 'natWater2';
     return m;
   }
   let BLANK = null;
@@ -1932,7 +1983,7 @@ float wR = mix(.035, .75, foam);
     const mat = waterMat('sea', u); Object.assign(u, mat.userData.u);
     const m = new THREE.Mesh(g, mat); m.position.y = y; m.receiveShadow = true; m.frustumCulled = false; m.userData.natTerrain = true;
     kit.layer('terrain').add(m);
-    kit.sea = { mesh: m, base: Float32Array.from(pos), amp: .25, y, u, c: [cx, cz], waveAt: (x, z, t) => y + waveAt(x, z, t == null ? U().uTime.value : t, kit.sea.amp) };
+    kit.sea = { mesh: m, base: Float32Array.from(pos), amp: .25, y, u, c: [cx, cz], calm: o.calm || null, waveAt: (x, z, t) => y + waveAt(x, z, t == null ? U().uTime.value : t, kit.sea.amp, kit.sea.calm) };
     U().uSeaY.value = y;
     return m;
   };

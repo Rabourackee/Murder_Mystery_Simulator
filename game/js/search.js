@@ -1,6 +1,7 @@
 /* 搜查：证据不只来自问话，也来自对环境的直接调查。
  *  - 家具在搭建时登记“可搜查处”（抽屉、衣柜、旅行箱、书架、暖炉的灰、佛坛、被褥……）
- *  - 门把手 / 门锁、窗户插销在世界建好后自动登记
+ *  - 门把手 / 门锁只在剧情需要时登记（密室诡计的现场、线索提到门锁的房间、门上的划痕）；窗户插销只在案件相关的房间登记
+ *  - 搜查动画：每件家具自己的部件真的会动（抽屉拉出、柜门打开、箱盖掀起、枕头抬起）；没有可动部件的只做查看的动作
  *  - 线索按形状藏进同一房间里最合适的家具；一部分藏得更深，需要“仔细搜查”
  *  - 没有线索的地方，也会写出符合年代与主人身份的细节
  */
@@ -86,16 +87,15 @@ window.MMG = window.MMG || {};
     assign(world) {
       const kit = world.kit, C = world.C;
       const spots = kit.search = (kit.search || []).filter(s => { s.room = kit.roomAt(s.x, s.z, s.y - .45); return s.room && !s.room.outdoor; });
-      // 门：每扇门在两侧各登记一处（门把手的高度）
-      kit.doors.forEach(d => {
-        if (!d.link || !d.leaves.length) return;
-        const nx = Math.sin(d.ang), nz = Math.cos(d.ang);
-        [1, -1].forEach(sg => {
-          const x = d.x + nx * .32 * sg, z = d.z + nz * .32 * sg, r = kit.roomAt(x, z, (d.y || 0) + .1);
-          if (!r || r.outdoor) return;
-          spots.push({ x, y: (r.y || 0) + 1.0, z, ry: d.ang, kind: 'door', label: LABEL.door, door: d, room: r, clues: [], searched: 0 });
-        });
-      });
+      // 门：只有剧情里“门”有意义的地方才能查看门把手与门锁
+      //  - 现场用了密室类诡计（或门被撞开）：现场的每一扇门
+      //  - 线索文字提到门把、门锁、锁孔、门闩的房间
+      const LOCK_T = ['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage'];
+      const doorRooms = new Set();
+      if (C.gen.tricks.some(t => t.cat === 'locked' || LOCK_T.includes(t.id))) { doorRooms.add(C.crimeRoom.id); if (C.secondRoom) doorRooms.add(C.secondRoom.id); }
+      (C.clues || []).forEach(c => { if (c.place && c.place.room && /门把|门锁|锁孔|钥匙孔|门闩|门缝|门框|锁舌/.test(c.text)) doorRooms.add(c.place.room); });
+      this.doorRooms = doorRooms;
+      kit.doors.forEach(d => { if (d.link && (doorRooms.has(d.link.a) || doorRooms.has(d.link.b))) this.addDoor(kit, d, spots); });
       // 窗：只在案件相关的房间登记
       const key = new Set([C.crimeRoom.id, C.secondRoom.id, C.V.roomId]);
       (kit.walls || []).forEach(w => {
@@ -116,10 +116,26 @@ window.MMG = window.MMG || {};
       if (cr) spots.push({ x: cr.c[0], y: cr.y + .05, z: cr.c[1], kind: 'floor', label: LABEL.floor, room: cr, clues: [], searched: 0, low: true });
       this.spots = spots;
     },
+    // 一扇门的两侧各登记一处（门把手的高度）
+    addDoor(kit, d, spots) {
+      if (!d.link || !d.leaves.length || d._spot) return;
+      d._spot = true;
+      const nx = Math.sin(d.ang), nz = Math.cos(d.ang);
+      [1, -1].forEach(sg => {
+        const x = d.x + nx * .32 * sg, z = d.z + nz * .32 * sg, r = kit.roomAt(x, z, (d.y || 0) + .1);
+        if (!r || r.outdoor) return;
+        spots.push({ x, y: (r.y || 0) + 1.0, z, ry: d.ang, kind: 'door', label: LABEL.door, door: d, room: r, clues: [], searched: 0 });
+      });
+    },
     /* 为一条“房间线索”挑一个藏匿处；返回 spot 或 null（则照旧摆在明处） */
     hide(world, c, room) {
       const kit = world.kit, pl = c.place;
       const shape = pl.shape;
+      // 门上的划痕：这个房间的门这时才变得值得一查
+      if (shape === 'scratch' && !(kit.search || []).some(s => s.kind === 'door' && s.room === room)) {
+        const d = kit.doors.find(d => d.link && (d.link.a === room.id || d.link.b === room.id) && d.leaves.length);
+        if (d) this.addDoor(kit, d, kit.search);
+      }
       if (shape === 'glint' ? pl.spot !== 'window' : /stain|footprints|puddle|blade|thread|button|rope/.test(shape)) return null;
       const prefs = PREF[shape] || (pl.spot === 'surface' ? ['desk', 'cabinet', 'sideboard', 'tansu', 'bookshelf'] : null);
       if (!prefs) return null;
@@ -161,26 +177,32 @@ window.MMG = window.MMG || {};
       (this.spots || []).forEach(s => { const d = Math.hypot(s.x - p.x, s.z - p.z); if (d < (maxD || 2) && Math.abs(s.y - p.y - .8) < 2) out.push(s); });
       return out;
     },
-    /* 搜查动画：抽屉滑出 / 柜门打开，随后收回 */
+    /* 搜查动画：这件家具自己的部件动起来（抽屉滑出、柜门绕铰链打开、箱盖掀起、垫子抬起），离开时收回 */
     animate(world, spot) {
-      if (!CONTAINER.has(spot.kind) || spot.kind === 'fireplace' || spot.kind === 'hibachi') return;
-      const g = new THREE.Group();
-      const drawer = new THREE.Mesh(new THREE.BoxGeometry(Math.min(.7, spot.w * .8), .12, .34), MMG.mat(spot.room && /tatami|ryokan|hanare|kura|butsuma/.test(spot.room.kind) ? 'hinoki' : 'walnut'));
-      drawer.castShadow = true; g.add(drawer);
-      const inner = new THREE.Mesh(new THREE.BoxGeometry(Math.min(.62, spot.w * .7), .02, .3), MMG.mat('paperOld')); inner.position.y = .05; g.add(inner);
-      g.position.set(spot.x, spot.y, spot.z); g.rotation.y = spot.ry || 0;
-      world.kit.dyn(g, 'fx');
-      const t0 = world.t, fx = Math.sin(spot.ry || 0), fz = Math.cos(spot.ry || 0);
+      S.close(world, true);
+      const parts = spot.parts;
+      if (!parts || !parts.length) return;
+      parts.forEach(p => { if (!p.base) p.base = { pos: p.g.position.clone(), rx: p.g.rotation.x, ry: p.g.rotation.y }; });
+      const st = { spot, t0: world.t, closing: false, tc: 0 };
+      const apply = e => parts.forEach(p => {
+        const b = p.base, g = p.g;
+        g.position.copy(b.pos); g.rotation.x = b.rx; g.rotation.y = b.ry;
+        if (p.t === 'slide') { g.position.x += Math.sin(b.ry) * p.d * e; g.position.z += Math.cos(b.ry) * p.d * e; }
+        else if (p.t === 'swing') g.rotation.y = b.ry + p.a * e;
+        else if (p.t === 'lift') g.rotation.x = b.rx - p.a * e;
+        else if (p.t === 'raise') { g.position.y += (p.h || .1) * e; g.rotation.x = b.rx - (p.a || .3) * e; }
+      });
       const anim = t => {
-        const k = Math.min(1, (t - t0) / .35), back = S._closing === spot ? Math.max(0, 1 - (t - S._closeT) / .3) : 1;
-        const e = Math.min(k, back) * .28;
-        g.position.set(spot.x + fx * e, spot.y, spot.z + fz * e);
-        if (S._closing === spot && back <= 0) { g.parent && g.parent.remove(g); world.kit.anim.splice(world.kit.anim.indexOf(anim), 1); S._closing = null; }
+        let k = Math.min(1, (t - st.t0) / .5);
+        if (st.closing) k = Math.min(k, Math.max(0, 1 - (t - st.tc) / .4));
+        apply(k * k * (3 - 2 * k));
+        if (st.closing && (st.fast || t - st.tc >= .4)) { apply(0); const i = world.kit.anim.indexOf(anim); if (i >= 0) world.kit.anim.splice(i, 1); if (S._st === st) S._st = null; }
       };
+      st.anim = anim;
       world.kit.anim.push(anim);
-      S._open = spot;
+      S._st = st;
     },
-    close(world) { if (S._open) { S._closing = S._open; S._closeT = world.t; S._open = null; } }
+    close(world, fast) { const st = S._st; if (st && !st.closing) { st.closing = true; st.tc = world.t; st.fast = !!fast; if (fast) st.anim(world.t); } }
   };
   function pickBy(arr, spot) { const h = Math.abs(Math.floor(spot.x * 13.7 + spot.z * 7.3)); return arr[h % arr.length]; }
 })();

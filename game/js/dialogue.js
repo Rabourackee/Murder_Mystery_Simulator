@@ -59,7 +59,7 @@ window.MMG = window.MMG || {};
   };
   const rp = (p, k) => 'roles.' + (get('roles.' + (p.rk || '_') + '.' + k) ? p.rk : '_') + '.' + k;
   const tp = (p, k) => 'tempers.' + (p.temper || 'stoic') + '.' + k;
-  D.rp = rp; D.tp = tp;
+  D.rp = rp; D.tp = tp; D.get = get; D.fill = fill;
 
   /* ================= 变量 ================= */
   D.ov = function (o) {
@@ -606,7 +606,7 @@ window.MMG = window.MMG || {};
           { label: T('topics.w_chat'), fn: async () => { await this.line(p, D.watson(C, 'banter')); menu(); } }
         ];
         if (this.phase === 'day' && !this.vRetired) o.push({ label: T('timeSkip.waitAfternoon'), fn: () => { this.endTalk(p); this.minutes = Math.max(this.minutes, C.day2.retire - 2); } });
-        if (this.phase === 'arrival' && C.V.met) o.push({ label: T('timeSkip.wait'), fn: () => { this.endTalk(p); this.minutes = Math.min(C.dinnerTime, this.minutes + 30); } });
+        if (this.phase === 'arrival' && C.V.met) o.push({ label: T('timeSkip.wait'), fn: () => { this.endTalk(p); this.minutes = Math.min(this.nextEventTime(), this.minutes + 30); } });
         if (this.phase === 'investigate' && C.schedule === 'multi' && !C.secondDone && this.foundN >= Math.ceil(this.clueTotal() * .3)) o.push({ label: T('timeSkip.night'), fn: () => { this.endTalk(p); this.minutes = Math.max(this.minutes, C.night2); } });
         o.push({ label: T('topics.bye'), fn: () => this.endTalk(p) });
         UI().options(o);
