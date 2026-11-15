@@ -69,16 +69,33 @@ window.MMG = window.MMG || {};
     return out.map((i, k) => [P.lab[i][0], k, i]).sort((u, v) => u[0] - v[0] || u[1] - v[1]).map(u => u[2]);
   }
   // 把 2D 画布上的图像就地换成调色板颜色（肖像用）。半透明像素按 50% 二值化，保持像素风的硬边。
+  // 同一种颜色的候选色只算一次（界面画布每帧重画，颜色种类有限）
+  const candCache = new Map();
   MMG.palettize = function (ctx, w, h, opt) {
     opt = opt || MMG.PAL; const P = palData(opt.name); if (!P) return false;
     const img = ctx.getImageData(0, 0, w, h), d = img.data, n = opt.size || 4, m = opt.dither != null ? opt.dither : 1, N = candCount(opt);
+    const lift = opt.lift || 0; // 提亮暗部：L' = lift + L·(1 − lift)（原画比调色板最暗的颜色还暗时用）
+    const ck = opt.name + '|' + N + '|' + m + '|' + lift; let cache = candCache.get(ck); if (!cache || cache.size > 60000) { cache = new Map(); candCache.set(ck, cache); }
+    const P255 = P.rgb.map(c => [Math.round(c[0] * 255), Math.round(c[1] * 255), Math.round(c[2] * 255)]);
+    const bay = new Float32Array(n * n); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) bay[y * n + x] = bayerAt(x, y, n);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const k = (y * w + x) * 4; if (d[k + 3] < 128) { d[k + 3] = 0; continue; }
-      const c = palCands(P, oklab(d[k] / 255, d[k + 1] / 255, d[k + 2] / 255), N, m);
-      const rgb = P.rgb[c[Math.min(N - 1, Math.floor(bayerAt(x, y, n) * N))]];
-      d[k] = rgb[0] * 255; d[k + 1] = rgb[1] * 255; d[k + 2] = rgb[2] * 255; d[k + 3] = 255;
+      const key = (d[k] << 16) | (d[k + 1] << 8) | d[k + 2];
+      let c = cache.get(key); if (!c) { const L = oklab(d[k] / 255, d[k + 1] / 255, d[k + 2] / 255); if (lift) L[0] = lift + L[0] * (1 - lift); c = palCands(P, L, N, m); cache.set(key, c); }
+      const rgb = P255[c[Math.min(N - 1, Math.floor(bay[(y % n) * n + (x % n)] * N))]];
+      d[k] = rgb[0]; d[k + 1] = rgb[1]; d[k + 2] = rgb[2]; d[k + 3] = 255;
     }
     ctx.putImageData(img, 0, 0); return true;
+  };
+  // 把画好的 2D 画布像素化：缩小 k 倍 → 套调色板抖动 → 最近邻放大回原尺寸（界面用：小地图、见取图、封面插画、舞台卡片）
+  MMG.pixelateCanvas = function (c, k, opt) {
+    if (!c || !c.width || !palData((opt || MMG.PAL).name)) return false;
+    k = Math.max(1, k | 0); const W = c.width, H = c.height, w = Math.max(1, Math.round(W / k)), h = Math.max(1, Math.round(H / k));
+    const sm = MMG._pxTmp || (MMG._pxTmp = document.createElement('canvas')); if (sm.width !== w || sm.height !== h) { sm.width = w; sm.height = h; }
+    const sx = sm.getContext('2d', { willReadFrequently: true }); sx.imageSmoothingEnabled = true; sx.clearRect(0, 0, w, h); sx.drawImage(c, 0, 0, w, h);
+    MMG.palettize(sx, w, h, opt);
+    const x = c.getContext('2d'); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1; x.globalCompositeOperation = 'copy'; x.imageSmoothingEnabled = false; x.drawImage(sm, 0, 0, W, H); x.restore();
+    return true;
   };
 
   // 最后一步：SS×SS 盒式降采样到画布（像素格），再按调色板 + 有序抖动量化。EffectComposer 只要求 render / setSize 等接口。
@@ -1275,7 +1292,9 @@ window.MMG = window.MMG || {};
         // 投影越界（在镜头背后、或贴在镜头前面比近裁剪面还近）时坐标会翻转放大，标签与气泡会突然跳到画面中央——直接隐去
         if (v.z > 1 || v.z < -1 || Math.abs(v.x) > 1.3 || Math.abs(v.y) > 1.3 || d < .9) { el.style.transition = 'none'; el.style.opacity = 0; el._off = true; return; }
         if (el._off) { el._off = false; el.style.transition = ''; }
-        el.style.left = (v.x * .5 + .5) * innerWidth + 'px'; el.style.top = (-v.y * .5 + .5) * innerHeight + 'px';
+        // 像素风界面：标签对齐到整像素，像素字才不会被插值糊掉
+        const lx = (v.x * .5 + .5) * innerWidth, ly = (-v.y * .5 + .5) * innerHeight, rq = MMG.retro && MMG.retro.on ? MMG.retro.u : 0;
+        el.style.left = (rq ? Math.round(lx / rq) * rq : lx) + 'px'; el.style.top = (rq ? Math.round(ly / rq) * rq : ly) + 'px';
         el.style.opacity = d < 7 ? 1 : (11 - d) / 4;
         // 自言自语 / 低语（dialogue.js 的屋内闲谈）
         const bk = p.alive && p.bark && w.t >= p.bark.at && w.t < p.bark.until && d < 9 ? `<i class="bark">${MMG.UI.esc(p.bark.text)}</i>` : '';
@@ -1333,8 +1352,10 @@ window.MMG = window.MMG || {};
           if (!onLv(r)) return;
           if (r.outdoor && !r.floor) return;
           const [w0, d0] = [r.bb[2] - r.bb[0], r.bb[3] - r.bb[1]];
-          const fs = Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
-          x.font = `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = '#2a2017';
+          const RT = MMG.retro && MMG.retro.on;
+          // 像素风：用像素字的整两倍（画完后整张缩小一半套调色板，字正好落回原生像素）
+          const fs = RT ? (S * Math.min(w0, d0) * .22 >= 22 ? 24 : 20) : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
+          x.font = RT ? `${fs}px "${fs === 24 ? MMG.retro.font12 : MMG.retro.font10}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = '#2a2017';
           const name = r.name || '';
           const lines = name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
           lines.forEach((ln, i) => x.fillText(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * fs * 1.1));
@@ -1358,7 +1379,7 @@ window.MMG = window.MMG || {};
         const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
         x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
         x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();
-        if (big && p.met) { x.font = '11px serif'; x.fillStyle = '#5a4632'; x.fillText(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 10); }
+        if (big && p.met) { x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.fillStyle = '#5a4632'; x.fillText(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 10); }
       });
       // 玩家
       x.save(); x.translate(X(pp.x), Z(pp.z)); x.rotate(-w.player.face + PI);
@@ -1367,8 +1388,9 @@ window.MMG = window.MMG || {};
       x.restore();
       if (!big) { // 视角扇形
         x.strokeStyle = 'rgba(201,164,99,.5)'; x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
-        x.fillStyle = 'rgba(242,234,216,.8)'; x.font = '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, 13);
+        x.fillStyle = 'rgba(242,234,216,.8)'; x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
       }
+      if (MMG.retro && MMG.retro.on) MMG.pixelateCanvas(c, 2); // 像素风界面：小地图与见取图也只用调色板颜色
     }
   }
   MMG.Minimap = Minimap;

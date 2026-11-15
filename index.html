@@ -10,6 +10,11 @@
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@400;600;800&family=Noto+Serif+SC:wght@400;600;900&family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=Special+Elite&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="game/css/game.css">
 <link rel="stylesheet" href="game/css/home.css">
+<!-- 像素风界面：Fusion Pixel Font（OFL-1.1），简体中文 12 / 10 / 8 px；只在用到时下载 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fusion-pixel-12px-proportional-sc@5.3.0/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fusion-pixel-10px-proportional-sc@5.3.0/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/fusion-pixel-8px-proportional-sc@5.3.0/index.css">
+<link rel="stylesheet" href="game/css/retro.css">
 </head>
 <body>
 <div id="stage"></div>
@@ -26,13 +31,13 @@
     <div class="hud-obj" id="hudObj"></div>
   </div>
   <div class="hud-tr">
-    <canvas id="minimap" width="220" height="220"></canvas>
+    <div class="hud-top"><button id="btnMenu" class="hbtn menu-btn" data-t-title="pause.btn">☰</button><canvas id="minimap" width="220" height="220"></canvas></div>
     <div class="hud-buttons">
       <button id="btnNotebook" class="hbtn"><span data-t="notebook"></span><kbd>Tab</kbd></button>
       <button id="btnMap" class="hbtn"><span data-t="map"></span><kbd>M</kbd></button>
       <button id="btnInsight" class="hbtn"><span id="insightName"></span> <b id="insightUses"></b><kbd>Q</kbd></button>
       <button id="btnAccuse" class="hbtn accuse hidden"><span data-t="accuseBtn"></span></button>
-      <div class="hud-mini"><button id="btnView" class="hbtn sm" data-t-title="viewBtn"><span id="viewName"></span><kbd>V</kbd></button><button id="btnMusic" class="hbtn sm"><span id="musicName"></span><kbd>N</kbd></button><button id="btnMenu" class="hbtn sm"><span data-t="pause.btn"></span><kbd>Esc</kbd></button></div>
+      <div class="hud-esc"><kbd>Esc</kbd><span data-t="pause.hint"></span></div>
     </div>
   </div>
   <div id="crosshair"><i></i></div>
@@ -75,18 +80,15 @@
   <!-- 封面 -->
   <section class="screen on" id="scrFront">
     <div class="front">
-      <div class="eyebrow">HONKAKU CASEBOOK · 本格事件簿</div>
+      <div class="eyebrow">HONKAKU CASEBOOK</div>
       <h1 id="gameTitle"></h1>
-      <p class="tagline" id="gameTag"></p>
       <nav class="front-menu">
         <button class="fm main hidden" id="btnContinue"><b data-t="home.continue"></b><small id="continueSub"></small></button>
         <button class="fm main" data-go="scrSetup"><b data-t="home.newCase"></b><small data-t="home.newCaseSub"></small></button>
-        <button class="fm" data-go="scrArchive"><b data-t="home.archive"></b><small id="archiveCount"></small></button>
+        <button class="fm" data-go="scrArchive"><b data-t="home.archive"></b><small data-t="home.archiveSub"></small></button>
         <button class="fm" data-go="scrHowto"><b data-t="home.howto"></b><small data-t="home.howtoSub"></small></button>
         <button class="fm" data-go="scrSettings"><b data-t="home.settings"></b><small data-t="home.settingsSub"></small></button>
-        <a class="fm ghost" href="atelier.html"><b data-t="home.atelier"></b><small data-t="home.atelierSub"></small></a>
       </nav>
-      <div class="lang-switch"><button data-lang="en">EN</button><button data-lang="zh">中文</button></div>
       <p class="front-foot" data-t="home.foot"></p>
     </div>
   </section>
@@ -104,10 +106,8 @@
         <div class="det-grid" id="detGrid"></div>
       </section>
       <section class="pick start-row">
-        <label class="seed"><span data-t="caseNo"></span><input id="seedIn" spellcheck="false" placeholder="random"></label>
         <button class="start-btn" id="startBtn"><span data-t="begin"></span></button>
       </section>
-      <p class="title-foot" data-t="titleFoot"></p>
     </div>
   </section>
 
@@ -175,6 +175,11 @@
 <script src="game/js/search.js"></script>
 <script src="game/js/world.js"></script>
 <script src="game/js/ui.js"></script>
+<script src="game/js/retro.js"></script>
+<script src="game/js/title-image.js"></script>
+<script src="game/js/loc-images.js"></script>
+<script src="game/js/art.js"></script>
+<script src="game/js/collection.js"></script>
 <script src="game/js/home.js"></script>
 <script src="game/js/main.js"></script>
 <script src="game/js/text/zh-cast.js"></script>

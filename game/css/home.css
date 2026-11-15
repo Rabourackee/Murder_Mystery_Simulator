@@ -23,7 +23,7 @@
 .fm.main { border-left: 3px solid var(--red-hi); }
 .fm.main b { font-size: 26px; }
 .fm.ghost b { font-size: 16px; color: var(--gold); }
-.front-foot { margin-top: 30px; font-size: 12px; color: rgba(157, 143, 119, .75); }
+.front-foot { margin-top: 30px; font-size: 12px; color: rgba(157, 143, 119, .75); white-space: pre-line; }
 .scr-head { display: flex; align-items: center; gap: 18px; margin-bottom: 8px; }
 .scr-head h2 { margin: 0; font-size: 30px; font-weight: 800; letter-spacing: .1em; }
 .back { background: none; border: 1px solid rgba(201, 164, 99, .4); color: var(--gold); padding: 6px 14px; font-size: 14px; }
@@ -60,8 +60,14 @@
 #lockHint { position: absolute; left: 50%; top: calc(50% + 70px); transform: translateX(-50%); font-size: 13px; color: rgba(242, 234, 216, .75); background: rgba(0, 0, 0, .45); padding: 4px 12px; letter-spacing: .1em; }
 body.locked #stage canvas { cursor: none; }
 .prompt { bottom: auto; top: calc(50% + 26px); }
-.hud-mini { display: flex; gap: 6px; }
-.hbtn.sm { flex: 1; font-size: 12.5px; padding: 5px 8px; gap: 6px; }
+/* 右上角：菜单按钮 + 小地图；按钮列下方的 Esc 提示（视角、音乐在暂停菜单里） */
+.hud-top { display: flex; gap: 8px; align-items: flex-start; }
+.menu-btn { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 18px; line-height: 1; }
+.hud-esc { display: flex; justify-content: flex-end; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; color: var(--mute); text-shadow: 0 1px 3px #000; }
+.hud-esc kbd { margin: 0; }
+.pm-toggles { display: flex; gap: 8px; margin: 4px 0 6px; }
+.pm-toggles .btn-plain { flex: 1; color: #2a1d12; text-align: left; }
+.pm-toggles kbd { color: #2a1d12; border-color: rgba(42, 32, 23, .35); float: right; }
 #waypoint { position: absolute; left: 50%; top: 86px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; text-shadow: 0 1px 3px #000; }
 #waypoint b { font-size: 14px; color: var(--gold); letter-spacing: .1em; }
 #waypoint small { font-family: var(--type); font-size: 11px; color: var(--paper-2); }
@@ -108,3 +114,21 @@ body.locked #stage canvas { cursor: none; }
 .pause-confirm { margin-top: 26px; padding: 18px 20px; border-left: 3px solid var(--red-hi); background: rgba(40, 14, 10, .45); }
 .pause-confirm p { margin: 0 0 14px; font-size: 15px; line-height: 1.7; }
 .pm-row { display: flex; gap: 10px; }
+
+/* 事件档案 · 成就（像素风界面在 retro.css 里另有样式） */
+.arch-tabs { margin: 14px 0 18px; }
+.poss h3, .ccat h3 { display: flex; align-items: center; gap: 12px; color: var(--gold); letter-spacing: .1em; margin: 24px 0 8px; font-size: 16px; }
+.poss h3 { margin-top: 0; }
+.ccat h3 small, .ccat h4 small { color: var(--mute); font-size: 12px; margin-left: 6px; }
+.poss p { color: var(--paper-2); line-height: 1.8; margin: 6px 0; font-size: 14px; }
+.poss-mine { display: flex; gap: 12px; align-items: center; margin-top: 8px; }
+.poss .poss-legend { font-size: 12px; color: var(--mute); }
+.poss-legend em, .chip em { font-style: normal; color: var(--red-hi); }
+.cbar { display: inline-block; width: 120px; height: 8px; border: 1px solid rgba(201, 164, 99, .5); }
+.cbar span { display: block; height: 100%; background: var(--red-hi); }
+.ccat h4 { margin: 8px 0 4px; font-size: 13px; color: var(--paper-2); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 2px 8px; font-size: 13px; border: 1px dashed rgba(201, 164, 99, .3); color: rgba(157, 143, 119, .55); }
+.chip.on { border: 1px solid var(--gold); color: var(--paper); }
+.chip small { color: var(--mute); margin-left: 4px; font-size: 11px; }
+.set-note { color: var(--red-hi); margin-left: 12px; font-size: 13px; }

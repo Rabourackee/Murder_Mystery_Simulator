@@ -11,6 +11,7 @@ window.MMG = window.MMG || {};
   const GAME_CATS = ['locked', 'alibi', 'identity', 'weapon', 'psych', 'scene'];
   const GAME_FLAVORS = ['multi', 'latequeen', 'folk', 'clan', 'grotesque', 'daily', 'romance', 'comedy', 'meta', 'hardboiled'];
   const BAD_CORE = new Set(['detective']);
+  Object.assign(MMG, { GAME_CATS, GAME_FLAVORS, BAD_CORE }); // 事件档案的“成就”要用来列出全部可能的诡计与风味
 
   /* 诡计组合是否说得通：
    *  - 全员共犯（culprit = all）时，其它诡计的文字里不能再出现“{C}”“{S1}”这种单个凶手 / 共犯（否则会写出“在场的每一个人被某某误伤”）

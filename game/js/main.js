@@ -101,9 +101,7 @@ window.MMG = window.MMG || {};
       $('btnMap').onclick = () => UI().bigMap();
       $('btnInsight').onclick = () => this.insight();
       $('btnAccuse').onclick = () => this.beginDeduction();
-      $('btnView').onclick = () => this.toggleView();
-      $('btnMusic').onclick = () => this.toggleMusic();
-      $('btnMenu').onclick = () => this.pauseMenu();
+      $('btnMenu').onclick = () => this.pauseMenu(); // 视角与音乐的开关在暂停菜单里（V / N 键照旧可用）
       // 第一人称时按 Esc，浏览器会先解除鼠标锁定（不一定产生按键事件）：此时打开暂停菜单
       document.addEventListener('pointerlockchange', () => {
         const ui = UI(), w = this.world;
@@ -112,7 +110,7 @@ window.MMG = window.MMG || {};
     }
     toggleView() { const w = this.world; w.setView(w.view === 'fp' ? 'tp' : 'fp'); this.updateToggles(); UI().toast(T('viewToast.' + w.view)); }
     toggleMusic() { const on = MMG.audio.toggleMusic(); this.updateToggles(); UI().toast(T('musicName.' + (on ? 'on' : 'off'))); }
-    updateToggles() { $('viewName').textContent = T('viewName.' + this.world.view); $('musicName').textContent = T('musicName.' + (MMG.audio.pref.musicOn ? 'on' : 'off')); }
+    updateToggles() { if (UI().updatePauseToggles) UI().updatePauseToggles(this); }
     get ctx() { return MMG.ctxOf(this.C); }
     log(h, sub) { this.storyLog.push({ h, sub }); }
     logp(p) { this.storyLog.push({ p }); }
@@ -1080,7 +1078,7 @@ window.MMG = window.MMG || {};
       this.minutes = Math.max(this.minutes, C.deadline - 30);
       this.applyWeather(0, .1);
       const L = MMG.LOC[this.locId], det = MM.DETECTIVES.find(d => d.id === this.detId);
-      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank, ok: ok.culprit, culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
+      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank, ok: ok.culprit, combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
       MMG.saveSlot.clear(C.seed);
       UI().verdict({ rank, ok, names },
         () => this.restart(null, true),
@@ -1196,7 +1194,7 @@ window.MMG = window.MMG || {};
       cards.push({ ch: T('verdict.motive', { m: g.motive.name }), text: g.solution.motive });
       await UI().cine(cards);
       const L = MMG.LOC[this.locId], det = MM.DETECTIVES.find(d => d.id === this.detId);
-      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank: '—', ok: false, abandoned: true, culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
+      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank: '—', ok: false, abandoned: true, combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
       this.restart('title');
     }
     restart(mode, randomLoc) {

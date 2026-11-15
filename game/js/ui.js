@@ -113,6 +113,7 @@ window.MMG = window.MMG || {};
     UI.modal(`<h2>${T('pause.title')}<small>『${esc(C.gen.title)}』 · ${esc(C.loc.name)} · ${MMG.fmtDay(G.minutes)}</small></h2>
       <nav class="front-menu pause-menu" id="pmMenu">
         <button class="fm main" id="pmResume"><b>${T('pause.resume')}</b><small>${T('pause.resumeSub')}</small></button>
+        <div class="pm-toggles"><button class="btn-plain" id="pmView"></button><button class="btn-plain" id="pmMusic"></button></div>
         <button class="fm" id="pmSave"><b>${T('pause.save')}</b><small>${pre ? T('pause.saveSubPre') : T('pause.saveSub')}</small></button>
         <button class="fm" id="pmGiveUp"><b>${T('pause.giveUp')}</b><small>${T('pause.giveUpSub')}</small></button>
         <button class="fm ghost" id="pmQuit"><b>${T('pause.quit')}</b><small>${T('pause.quitSub')}</small></button>
@@ -123,9 +124,19 @@ window.MMG = window.MMG || {};
       $('pmYes').onclick = fn; $('pmNo').onclick = () => { $('pmMenu').classList.remove('hidden'); $('pmConfirm').classList.add('hidden'); };
     };
     $('pmResume').onclick = () => UI.closeModal();
+    $('pmView').onclick = () => G.toggleView();
+    $('pmMusic').onclick = () => G.toggleMusic();
+    UI.updatePauseToggles(G);
     $('pmSave').onclick = () => G.saveAndQuit();
     $('pmGiveUp').onclick = () => ask(T('pause.giveUpQ'), () => { UI.closeModal(); G.giveUp(); });
     $('pmQuit').onclick = () => ask(T('pause.quitQ'), () => G.restart('title'));
+  };
+
+  // 暂停菜单里的视角 / 音乐开关（显示当前状态与快捷键）
+  UI.updatePauseToggles = function (G) {
+    const v = $('pmView'), m = $('pmMusic'); if (!v || !m) return;
+    v.innerHTML = `${T('pause.view')}：${T('viewName.' + G.world.view)}<kbd>V</kbd>`;
+    m.innerHTML = `${T('pause.music')}：${MMG.audio.pref.musicOn ? T('pause.musicOn') : T('pause.musicOff')}<kbd>N</kbd>`;
   };
 
   /* ---------- 模态框 ---------- */
@@ -217,7 +228,7 @@ window.MMG = window.MMG || {};
       }).join('');
     }).join('');
     UI.modal(`<h2>${T('map')}<small>${esc(C.gen.ctx.PF)} · ${T('map2.goTo')}</small></h2>
-      <div class="map-layout"><div class="map-wrap">${levels.length > 1 ? `<div class="map-floors">${levels.map(l => `<button data-floor="${l}">${lvName(l)}</button>`).join('')}</div>` : ''}<canvas id="bigmap" width="1000" height="680"></canvas>
+      <div class="map-layout"><div class="map-wrap">${levels.length > 1 ? `<div class="map-floors">${levels.map(l => `<button data-floor="${l}">${lvName(l)}</button>`).join('')}</div>` : ''}${MMG.retro && MMG.retro.on ? `<canvas id="bigmap" width="760" height="516" style="width:${380 * MMG.retro.u}px;height:${258 * MMG.retro.u}px"></canvas>` : '<canvas id="bigmap" width="1000" height="680"></canvas>'}
       <div class="map-legend"><span><i class="lg you"></i>${T('map2.you')}</span><span><i class="lg ppl"></i>${T('map2.people')}</span><span><i class="lg crime"></i>${T('map2.crime')}</span><span><i class="lg unk"></i>${T('map2.unknown')}</span>${G.wp ? `<button class="btn-plain" id="wpClear">${T('map2.clear')}</button>` : ''}</div></div>
       <div class="map-list"><h3>${T('map2.rooms')}</h3>${list}</div></div>`);
     const cv = $('bigmap');

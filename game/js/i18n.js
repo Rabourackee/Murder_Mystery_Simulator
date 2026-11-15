@@ -4,10 +4,8 @@ MMG.STR = MMG.STR || {};
 MMG.lang = 'zh';
 
 MMG.STR.zh = {
-  gameTitle: '本格事件簿<small>Honkaku Casebook — 3D</small>',
-  gameTag: '每一座宅邸、每一位登场人物、每一个诡计，都由构筑所即时生成。连作者也不知道凶手是谁。',
-  chooseLoc: '选择舞台', chooseDet: '选择侦探', caseNo: '案件编号', begin: '开 幕',
-  titleFoot: 'WASD 移动 · Shift 奔跑 · 鼠标环视（点击画面锁定） · E / 左键 调查·交谈·搜查 · Tab 手账 · M 见取图 · Q 侦探的特技 · V 切换视角 · N 音乐',
+  gameTitle: '本格事件簿',
+  chooseLoc: '选择舞台', chooseDet: '选择侦探', begin: '开 幕',
   loading: ['正在绘制见取图……', '正在为宅邸上漆……', '正在安排登场人物……', '凶手正在做准备……'],
   notebook: '手账', map: '见取图', accuseBtn: '指认凶手',
   roomOf: '{n}的房间', roomDet: '侦探一行的客房', stranger: '？？？',
@@ -37,6 +35,8 @@ MMG.STR.zh = {
   ldScene: '正在布置现场……',
   pause: {
     btn: '菜单',
+    hint: '菜单 · 视角 · 音乐',
+    view: '视角', music: '音乐', musicOn: '开', musicOff: '关',
     title: '暂停',
     resume: '继续调查', resumeSub: '回到现场',
     save: '保存并返回首页', saveSub: '下次从首页「继续调查」接着查下去', saveSubPre: '调查开始前保存：下次将从抵达洋馆时重新经历此案',
@@ -51,12 +51,26 @@ MMG.STR.zh = {
     truthTitle: '真相',
     abandoned: '未破'
   },
+  // 事件档案：案件记录 / 成就（collection.js）
+  collect: {
+    tabCases: '案件记录', tabCollect: '成就',
+    possTitle: '翻开事件簿',
+    intro: '<p>这里的每一个案件，都是从诡计、凶手、动机、凶器、舞台、时代……一页页要素里随机抽出来拼成的。同一个组合几乎不会出现第二次：今晚的密室，明天也许会变成一场雪地上的不在场证明。</p><p>每结一个案——无论指出了真凶、指认错了人，还是中途放弃——这个案件用到的要素就会在下面揭晓。还没遇到的，暂时都盖着。看看这本事件簿，你能翻开多少页。</p>',
+    mine: '已结案 {c} 件，点亮了 {a} / {b} 个要素（{p}%）',
+    legend: '经历过的要素才会揭晓；<em>◯</em> = 曾在这一要素的案件里指出真凶；？？？ = 尚未遇到。悬停已揭晓的诡计可看说明。', hidden: '？？？',
+    cat: { loc: '舞台', det: '侦探', trick: '诡计', culprit: '凶手', motive: '动机', weapon: '凶器', era: '时代', schedule: '日程', twist: '转折', end: '结局' },
+    victimSelf: '被害者本人', allCulprits: '在场的所有人',
+    schedule: { night: '一夜之间', day: '白昼的事件', multi: '连续数日' },
+    twist: { serial: '连续杀人', witness: '证人被灭口', frame: '栽赃嫁祸' },
+    end: { S: 'S 评价', A: 'A 评价', B: 'B 评价', C: 'C 评价', D: 'D 评价', abandon: '未破（放弃）' }
+  },
   home: {
     continue: '继续调查',
-    newCase: '新的案件', newCaseSub: '选择舞台与侦探，度过那一夜', archive: '事件档案', archiveCount: '{n} 件已结案', archiveNone: '还没有结案的记录。去解决你的第一个案件吧。',
-    howto: '操作说明', howtoSub: '如何调查，如何推理', settings: '设置', settingsSub: '音乐、视角与灵敏度',
-    atelier: '诡计构筑所 ↗', atelierSub: '本作所依据的案件生成器', back: '← 返回',
-    foot: '大正十四年 · 昭和七年 · 昭和二十八年　｜　五个舞台 · 十位侦探 · 无数种诡计的组合　｜　建议佩戴耳机', archiveEmpty: '尚无记录',
+    picked: '选定', // 选择页里选中的卡片盖的小印
+    newCase: '新的案件', newCaseSub: '选择舞台与侦探，度过那一夜', archive: '事件档案', archiveSub: '翻阅结过的案件与收集的成就', archiveNone: '还没有结案的记录。去解决你的第一个案件吧。',
+    howto: '操作说明', howtoSub: '如何调查，如何推理', settings: '设置', settingsSub: '语言、音乐、视角与灵敏度', lang: '语言 / Language', langSoon: '英文版即将推出',
+    back: '← 返回',
+    foot: '大正十四年 · 昭和七年 · 昭和二十八年\n五个舞台 · 十位侦探 · 无数种诡计的组合\n建议佩戴耳机', // 三行（.front-foot 用 pre-line）
     musicVol: '音乐音量', sfxVol: '音效音量', view: '默认视角', sens: '鼠标灵敏度', ao: '环境光遮蔽（较慢的电脑可关闭）', musicOn: '背景音乐', on: '开', off: '关',
     rank: '评价', culprit: '凶手', when: '结案', replay: '用同一编号重玩', clear: '清除档案',
     howto1: '<h3>一夜的经过</h3><p>你作为侦探受邀来到宅邸。先与主人和客人们打招呼、在晚餐前四处走走——<b>此时还没有发生任何事</b>。晚餐之后，暴风雪（或暴雨）切断了与外界的联系。案件可能在深夜发生，也可能在第二天的白天，甚至跨越好几天。</p>',
