@@ -29,6 +29,31 @@ window.MMG = window.MMG || {};
 
   /* ---------- 对话 ---------- */
   let typing = null;
+  /* 文字速度（逆转裁判那样一个字一个字出现；也可以设成整句出现）：localStorage mmg.textSpeed */
+  const TS_MS = { slow: 60, normal: 38, fast: 18, instant: 0 };
+  UI.textSpeed = () => { let v = 'normal'; try { v = localStorage.getItem('mmg.textSpeed') || 'normal'; } catch (e) { } return TS_MS[v] != null ? v : 'normal'; };
+  UI.setTextSpeed = v => { try { localStorage.setItem('mmg.textSpeed', v); } catch (e) { } };
+  const charMs = () => TS_MS[UI.textSpeed()];
+  /* 逐字打出：el 里先放 head，再一个字一个字地加；返回 {done()} 以便跳过 */
+  function typeInto(el, head, full, tail, onDone) {
+    const ms = charMs();
+    el.innerHTML = head;
+    const tt = document.createElement('span'); el.appendChild(tt);
+    let i = 0, iv = null;
+    const done = () => { if (iv) clearInterval(iv); iv = null; el.innerHTML = head + esc(full) + (tail || ''); onDone && onDone(); };
+    if (!ms || UI.ff) { done(); return null; }
+    let hold = 0;
+    iv = setInterval(() => {
+      if (hold > 0) { hold--; return; } // 标点之后稍停一拍
+      i++;
+      tt.textContent = full.slice(0, i);
+      const ch = full[i - 1];
+      if (/[。！？]/.test(ch)) hold = 6; else if (/[，、：；]/.test(ch)) hold = 3; else if (ch === '…' && full[i] !== '…') hold = 5;
+      if (i % 3 === 0 && MMG.audio) MMG.audio.blip();
+      if (i >= full.length) done();
+    }, ms);
+    return { done, get iv() { return iv; } };
+  }
   UI.dlgOpen = function (p, portrait) {
     $('dialogue').classList.remove('hidden');
     $('dlgPortrait').src = portrait || '';
@@ -83,18 +108,13 @@ window.MMG = window.MMG || {};
     return new Promise(res => {
       const el = $('dlgText');
       $('dlgOpts').innerHTML = '';
-      if (typing) clearInterval(typing.iv);
-      let i = 0; const full = String(text);
+      if (typing) typing.stop();
+      const full = String(text);
       const head = ask ? `<span class="ask">${esc(T('youAsk', { q: ask }))}</span>` : '';
-      el.innerHTML = head;
-      const tt = document.createElement('span'); el.appendChild(tt);
-      const done = () => { clearInterval(iv); typing = null; el.innerHTML = head + esc(full) + (note ? `<span class="note">${note}</span>` : ''); UI._unread = true; res(); };
-      const iv = setInterval(() => {
-        i += 2; tt.textContent = full.slice(0, i);
-        if (i % 6 === 0 && MMG.audio) MMG.audio.blip();
-        if (i >= full.length) done();
-      }, 22);
-      typing = { iv, done };
+      let tw = null;
+      const fin = () => { typing = null; UI._unread = true; res(); };
+      tw = typeInto(el, head, full, note ? `<span class="note">${note}</span>` : '', fin);
+      if (tw) typing = { done: () => tw.done(), stop: () => { if (tw.iv) clearInterval(tw.iv); typing = null; } };
     });
   }
   UI.skipTyping = () => { if (typing) { typing.done(); UI._skipT = performance.now(); return true; } return false; };
@@ -110,7 +130,7 @@ window.MMG = window.MMG || {};
     UI.curOpts = opts;
     UI._unread = false; // 选项本身就是“等玩家”
   };
-  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); $('dialogue').classList.remove('narr', 'thought', 'noface'); UI._unread = false; UI._pendingSpk = null; UI.dlgActive = false; UI.curOpts = null; if (typing) { clearInterval(typing.iv); typing = null; } };
+  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); $('dialogue').classList.remove('narr', 'thought', 'noface'); UI._unread = false; UI._pendingSpk = null; UI.dlgActive = false; UI.curOpts = null; if (typing) typing.stop(); };
 
   /* ---------- 过场叙事 ---------- */
   UI.cine = function (cards) {
@@ -129,8 +149,19 @@ window.MMG = window.MMG || {};
         const face = $('cineFace');
         if (face) { if (c.say && c.say.face) { face.src = c.say.face; face.classList.remove('hidden'); } else face.classList.add('hidden'); }
         const t = $('cineText');
-        if (c.say) t.innerHTML = `<b class="cine-who">${esc(c.say.name || '')}</b>${c.say.act ? '<i>' + esc(c.text) + '</i>' : '<span>“' + esc(c.text) + '”</span>'}`;
-        else t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
+        let ct = null;
+        if (c.say) {
+          // 说话的卡片：名字先出现，台词逐字打出
+          t.innerHTML = `<b class="cine-who">${esc(c.say.name || '')}</b>`;
+          const sp = document.createElement(c.say.act ? 'i' : 'span'); t.appendChild(sp);
+          ct = typeInto(sp, '', c.say.act ? c.text : '“' + c.text + '”', '', null);
+        } else if (c.html || c.center || c.black && !c.text) t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
+        else {
+          // 旁白：逐字打出，打完再把引号里的话染色
+          const full = c.text || '';
+          ct = typeInto(t, '', full, '', () => { t.innerHTML = esc(full).replace(/“([^”]*)”/g, '<q>“$1”</q>'); });
+        }
+        UI._cineTyping = ct;
         t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
         $('cineNext').textContent = T('next');
         await waitAdvance(c.auto);
@@ -145,10 +176,11 @@ window.MMG = window.MMG || {};
     return new Promise(res => {
       const box = $('cine');
       let done = false;
-      const fin = () => { if (done) return; done = true; box.removeEventListener('click', fin); removeEventListener('keydown', kd); res(); };
+      const skip = () => { const ct = UI._cineTyping; if (ct && ct.iv) { ct.done(); return true; } return false; };
+      const fin = () => { if (done) return; if (skip()) return; done = true; box.removeEventListener('click', fin); removeEventListener('keydown', kd); res(); };
       const kd = e => { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') { e.preventDefault(); fin(); } };
       setTimeout(() => { box.addEventListener('click', fin); addEventListener('keydown', kd); }, 350);
-      if (auto) setTimeout(fin, auto);
+      if (auto) setTimeout(() => { skip(); fin(); }, auto);
     });
   }
 
@@ -158,7 +190,7 @@ window.MMG = window.MMG || {};
     UI.modal(`<h2>${T('pause.title')}<small>『${esc(C.gen.title)}』 · ${esc(C.loc.name)} · ${MMG.fmtDay(G.minutes)}</small></h2>
       <nav class="front-menu pause-menu" id="pmMenu">
         <button class="fm main" id="pmResume"><b>${T('pause.resume')}</b><small>${T('pause.resumeSub')}</small></button>
-        <div class="pm-toggles"><button class="btn-plain" id="pmView"></button><button class="btn-plain" id="pmMusic"></button></div>
+        <div class="pm-toggles"><button class="btn-plain" id="pmView"></button><button class="btn-plain" id="pmMusic"></button><button class="btn-plain" id="pmText"></button></div>
         <button class="fm" id="pmSave"><b>${T('pause.save')}</b><small>${pre ? T('pause.saveSubPre') : T('pause.saveSub')}</small></button>
         <button class="fm" id="pmGiveUp"><b>${T('pause.giveUp')}</b><small>${T('pause.giveUpSub')}</small></button>
         <button class="fm ghost" id="pmQuit"><b>${T('pause.quit')}</b><small>${T('pause.quitSub')}</small></button>
@@ -171,6 +203,7 @@ window.MMG = window.MMG || {};
     $('pmResume').onclick = () => UI.closeModal();
     $('pmView').onclick = () => G.toggleView();
     $('pmMusic').onclick = () => G.toggleMusic();
+    $('pmText').onclick = () => { const k = ['slow', 'normal', 'fast', 'instant'], i = k.indexOf(UI.textSpeed()); UI.setTextSpeed(k[(i + 1) % k.length]); UI.updatePauseToggles(G); };
     UI.updatePauseToggles(G);
     $('pmSave').onclick = () => G.saveAndQuit();
     $('pmGiveUp').onclick = () => ask(T('pause.giveUpQ'), () => { UI.closeModal(); G.giveUp(); });
@@ -180,6 +213,7 @@ window.MMG = window.MMG || {};
   // 暂停菜单里的视角 / 音乐开关（显示当前状态与快捷键）
   UI.updatePauseToggles = function (G) {
     const v = $('pmView'), m = $('pmMusic'); if (!v || !m) return;
+    if ($('pmText')) $('pmText').textContent = T('home.textSpeed') + '：' + T('home.ts.' + UI.textSpeed());
     v.innerHTML = `${T('pause.view')}：${T('viewName.' + G.world.view)}<kbd>V</kbd>`;
     m.innerHTML = `${T('pause.music')}：${MMG.audio.pref.musicOn ? T('pause.musicOn') : T('pause.musicOff')}<kbd>N</kbd>`;
   };
@@ -213,6 +247,8 @@ window.MMG = window.MMG || {};
     } else if (tab === 'questions') {
       const qs = (C.N && C.N.qs) || [];
       body = qs.length ? `<ul class="qlist">` + qs.map(q => `<li class="${q.solved ? 'solved' : ''}"><b>${q.solved ? '◯' : '？'}</b><span>${esc(q.text)}</span><small>${T(q.solved ? 'narr.nb.solved' : 'narr.nb.open')}</small></li>`).join('') + `</ul>` : `<p>${T('narr.q.none')}</p>`;
+      const hs = (C.N && C.N.hints) || [];
+      if (hs.length) body += `<h3 class="nb-h">${T('narr.hints')}</h3><ul class="qlist">` + hs.map(h => `<li><b>✎</b><span>${esc(h)}</span></li>`).join('') + `</ul>`;
     } else if (tab === 'people') {
       body = `<div class="cast-grid">` + C.people.filter(p => p.kind !== 'detective').map(p => personCard(G, C, p)).join('') + `</div>`;
     } else if (tab === 'alibi') {

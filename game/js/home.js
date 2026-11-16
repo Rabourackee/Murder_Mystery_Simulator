@@ -138,7 +138,8 @@ window.MMG = window.MMG || {};
       <label class="set-row"><span>${T('home.musicOn')}</span><button class="btn-plain" id="setMusic">${A.musicOn ? T('home.on') : T('home.off')}</button></label>
       <label class="set-row"><span>${T('home.musicVol')}</span><input type="range" id="setMV" min="0" max="1" step=".05" value="${A.music}"></label>
       <label class="set-row"><span>${T('home.sfxVol')}</span><input type="range" id="setSV" min="0" max="1.5" step=".05" value="${A.sfx}"></label>
-      <label class="set-row"><span>${T('home.view')}</span><span class="seg"><button data-v="fp" class="${view === 'fp' ? 'on' : ''}">${T('viewName.fp')}</button><button data-v="tp" class="${view === 'tp' ? 'on' : ''}">${T('viewName.tp')}</button></span></label>
+      <label class="set-row"><span>${T('home.textSpeed')}</span><span class="seg seg-ts">${['slow', 'normal', 'fast', 'instant'].map(k => `<button data-ts="${k}" class="${MMG.UI.textSpeed() === k ? 'on' : ''}">${T('home.ts.' + k)}</button>`).join('')}</span></label>
+      <label class="set-row"><span>${T('home.view')}</span><span class="seg seg-view"><button data-v="fp" class="${view === 'fp' ? 'on' : ''}">${T('viewName.fp')}</button><button data-v="tp" class="${view === 'tp' ? 'on' : ''}">${T('viewName.tp')}</button></span></label>
       <label class="set-row"><span>${T('home.sens')}</span><input type="range" id="setSens" min=".4" max="2.2" step=".05" value="${sens}"></label>
       <label class="set-row"><span>${T('home.ao')}</span><button class="btn-plain" id="setAO">${ao ? T('home.on') : T('home.off')}</button></label>`;
     $('setAO').onclick = e => { e.preventDefault(); try { localStorage.setItem('mmg.ao', ao ? '0' : '1'); } catch (er) { } renderSettings(); };
@@ -148,7 +149,8 @@ window.MMG = window.MMG || {};
     $('setSens').oninput = e => { try { localStorage.setItem('mmg.sens', e.target.value); } catch (er) { } };
     // 语言：目前只有中文，英文版还没做好
     document.querySelectorAll('#settingsBody .seg-lang button').forEach(b => b.onclick = e => { e.preventDefault(); $('langNote').textContent = b.dataset.lang !== 'zh' ? T('home.langSoon') : ''; }); // 首页上 HUD（提示条）是隐藏的，所以写在这一行里
-    document.querySelectorAll('#settingsBody .seg:not(.seg-lang) button').forEach(b => b.onclick = e => { e.preventDefault(); try { localStorage.setItem('mmg.view', b.dataset.v); } catch (er) { } renderSettings(); });
+    document.querySelectorAll('#settingsBody .seg-view button').forEach(b => b.onclick = e => { e.preventDefault(); try { localStorage.setItem('mmg.view', b.dataset.v); } catch (er) { } renderSettings(); });
+    document.querySelectorAll('#settingsBody .seg-ts button').forEach(b => b.onclick = e => { e.preventDefault(); MMG.UI.setTextSpeed(b.dataset.ts); renderSettings(); });
   }
 
   /* ================= 封面插画：暴风雨夜的孤岛洋馆（像素画，见 art.js） ================= */

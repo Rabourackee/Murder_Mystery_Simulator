@@ -59,17 +59,46 @@ window.MMG = window.MMG || {};
     if (!roles || !roles.O) put('O', C.suspects.find(p => p.kind === 'official') || (roles && roles.A) || C.W);
     if (C.victim2) put('V2', C.victim2);
     v.after = C.schedule === 'day' ? '午饭后' : '晚饭后';
+    v.WPK = R.wpKind(C);
     v.ago = C.agoWord || (C.schedule === 'day' ? '今天下午' : '昨晚');
     if (!speaker || !speaker.vcall) v.Vcall = R.san(C.V);
     if (speaker && speaker.kind === 'watson') v.Vcall = R.san(C.V);
     return Object.assign(v, extra || {});
   };
   const BEAT = /^(>|([DWVSABCOK]):|@([^:：]{1,6})[:：])([\s\S]*)$/;
+  /* 台词的条件：[night] [day] [pre] [post] [loc:island] [knew:key] [!knew:key] [+key]
+   * 条件不满足的台词不播放；带 +key 的台词播放了就记进 C.N.knew，没播放就记进 C.N.withheld（侦探没有得知这件事） */
+  const COND = /^\[([^\]]+)\]/;
+  R.know = (C, key) => { if (!C.N) return; (C.N.knew = C.N.knew || []); if (!C.N.knew.includes(key)) C.N.knew.push(key); };
+  R.knows = (C, key) => !!(C.N && C.N.knew && C.N.knew.includes(key));
+  R.condOk = function (C, conds) {
+    const G = MMG.game, m = G && G.minutes != null ? G.minutes : 0, h = (m / 60) % 24;
+    return conds.every(c => {
+      if (c[0] === '+') return true;
+      if (c === 'night') return h < 6 || h >= 18.5;
+      if (c === 'day') return h >= 6 && h < 18.5;
+      if (c === 'pre') return !C.discovered;
+      if (c === 'post') return !!C.discovered;
+      if (c.startsWith('loc:')) return c.slice(4).split('|').includes(C.loc.id);
+      if (c.startsWith('!knew:')) return !R.knows(C, c.slice(6));
+      if (c.startsWith('knew:')) return R.knows(C, c.slice(5));
+      return true;
+    });
+  };
   R.resolve = function (C, beats, roles, extra) {
     roles = roles || {};
     const out = [];
-    (beats || []).forEach(b => {
-      if (typeof b !== 'string' || !b) return;
+    (beats || []).forEach(b0 => {
+      if (typeof b0 !== 'string' || !b0) return;
+      let b = b0, gives = [];
+      const cm = b.match(COND);
+      if (cm) {
+        const conds = cm[1].split(',').map(x => x.trim()).filter(Boolean);
+        gives = conds.filter(x => x[0] === '+').map(x => x.slice(1));
+        b = b.slice(cm[0].length);
+        if (!R.condOk(C, conds)) { gives.forEach(k => { C.N.withheld = C.N.withheld || []; if (!C.N.withheld.includes(k)) C.N.withheld.push(k); }); return; }
+      }
+      gives.forEach(k => R.know(C, k));
       const m = b.match(BEAT);
       if (!m) { out.push({ narr: true, text: fill(b, R.vars(C, roles, null, extra)) }); return; }
       const code = m[2], minor = m[3], body = m[4];
@@ -79,9 +108,10 @@ window.MMG = window.MMG || {};
       if (!p && code === 'O') p = C.suspects.find(q => q.kind === 'official' && q.alive) || roles.A;
       if (!p) return;
       if (p.alive === false && code !== 'V' && !(extra && extra.dead)) return; // 死者不再开口
-      const text = fill(body, R.vars(C, roles, p, extra));
+      let text = fill(body, R.vars(C, roles, p, extra));
+      if (p === C.W && C.wcall === '你') text = text.replace(/^((?:（[^）]*）)?)你，/, '$1');
       out.push({ p, text: C.schedule === 'day' && C.discovered ? Dg().tw(C, text) : text, act: /^（/.test(body) && /）$/.test(body.trim()) });
-    });
+    }); // （+key 在真正显示时才记下，见 R.play / R.cards）
     return out;
   };
   const faceOf = p => { const G = MMG.game; return p && !p.group && G && G.portraits ? G.portraits[p.pid] || '' : ''; };
@@ -117,6 +147,15 @@ window.MMG = window.MMG || {};
     return items.length;
   };
 
+  /* 熟悉这个家的人（家人、佣人、秘书、律师、医生、旧友……）与初来乍到的人 */
+  const INSIDE = new Set(['heir', 'adopted', 'wife', 'secretary', 'butler', 'maid', 'doctor', 'lawyer', 'oldfriend', 'painter', 'nephew', 'partner', 'tutor', 'oldlady', 'child']);
+  R.insider = p => !!p && INSIDE.has(p.rk);
+  /* 住在这里的人（不是“受邀而来”的客人） */
+  const RESIDENT = new Set(['butler', 'maid', 'wife', 'adopted', 'oldlady', 'child', 'secretary', 'tutor']);
+  R.resident = p => !!p && (p.servant || RESIDENT.has(p.rk));
+  const rumorText = r => (r && typeof r === 'object' ? r.t : r);
+  const rumorBy = r => (r && typeof r === 'object' ? r.by : 'in');
+
   /* ================= 选取 ================= */
   const used = C => C._nUsed || (C._nUsed = new Set());
   R.pickOne = function (C, arr, key, salt) {
@@ -138,6 +177,7 @@ window.MMG = window.MMG || {};
     if (c.src === 'motive') return { b: 'motive', id: C.gen.motive.id };
     if (c.src === 'chance') return { b: 'herring', i: bestIdx(c.text, MM.HERRINGS) };
     if (c.src === 'frame' || c.src === 'witness' || c.src === 'dying') return { b: 'twist', id: c.src };
+    if (c.src === 'weapon') return { b: 'weapon', id: Dg().weaponKind(C) };
     if (c.kind === 'decisive') return { b: 'tell', id: c.src };
     const t = MM.TRICKS.find(x => x.id === c.src);
     if (t) return { b: 'trick', id: t.id, i: bestIdx(c.text, t.clues) };
@@ -168,6 +208,7 @@ window.MMG = window.MMG || {};
     if (t.b === 'herring') return (N.herring || [])[t.i];
     if (t.b === 'flavor') return (N.flavor || {})[t.id];
     if (t.b === 'twist') return ((N.core || {}).twist || {})[t.id];
+    if (t.b === 'weapon') { const w = (N.core || {}).weapon || {}; return w[t.id] || w._; }
     return null;
   };
   /* 线索描写时的角色：S = 线索里的人，A/B = 其他两个活着的人 */
@@ -269,6 +310,7 @@ window.MMG = window.MMG || {};
     const pick = cands.filter(x => !usedF.includes(x[0] + (x[1].q ? x[1].q.pid : '')));
     const [k, o] = (pick.length ? pick : cands)[r.int((pick.length ? pick : cands).length)];
     usedF.push(k + (o.q ? o.q.pid : ''));
+    if (o.q && (k === 'lamp' || k === 'pair')) (C.N.mentions = C.N.mentions || []).push({ about: o.q.pid, by: p.pid, kind: k });
     const arr = F[k] || [''];
     const kit = MMG.game.world.kit;
     const ex = { q: o.q ? o.q.name : '', qsan: o.q ? R.san(o.q) : '', qhe: o.q ? pron(o.q)[0] : '', othersan: o.o ? R.san(o.o) : '', place: o.q && o.q.alib ? ((kit.roomById[o.q.alib.place] || {}).name || o.q.alib.place) : (C.plan.commons[0] || {}).name };
@@ -317,6 +359,8 @@ window.MMG = window.MMG || {};
       const clues = C.clues.filter(c => c.src === t.id && c.kind === 'true' && !c.late).map(c => c.no);
       R.addQ(G, { id: 't:' + t.id, kind: 'trick', text: fill(e.q, v), clues }, true);
     });
+    const wc = C.clues.find(c => c.src === 'weapon');
+    if (wc) R.addQ(G, { id: 'weapon', kind: 'trick', text: fill(N.core.qWeapon, v), clues: [wc.no] }, true);
     const mc = C.clues.find(c => c.src === 'motive');
     const me = (N.motive || {})[C.gen.motive.id];
     R.addQ(G, { id: 'motive', kind: 'motive', text: fill(me && me.q ? me.q : (N.core.qMotive || ''), v), clue: mc ? mc.no : null }, true);
@@ -325,7 +369,7 @@ window.MMG = window.MMG || {};
   /* ================= 案件模型：makeCase 之后 ================= */
   R.build = function (C) {
     const rng = MMG.rng(C.seed + '|narr');
-    C.N = { qs: [], heardTalk: [], rumorsHeard: 0, plantsSeen: [], clash: null };
+    C.N = { qs: [], heardTalk: [], rumorsHeard: 0, plantsSeen: [], clash: null, appts: [], knew: [], withheld: [], mentions: [] };
     C.clues.forEach(c => R.mapClue(C, c));
     // 饭后陪着{V}聊了一会儿的人（与真相无关，按身份挑）
     const near = C.suspects.filter(p => !p.servant && /heir|wife|secretary|lawyer|doctor|oldfriend|partner|adopted|editor/.test(p.rk || ''));
@@ -335,12 +379,42 @@ window.MMG = window.MMG || {};
     const cul = C.people.find(p => p.isCulprit && p.kind !== 'victim' && p.alive !== false);
     const order = ['maid', 'butler', 'secretary', 'wife', 'heir', 'child', 'adopted', 'nephew'];
     let finder = ff && cul ? cul : null;
+    // 无足迹：雪地（泥地）上只有 {S1} 的脚印，所以发现者就是 {S1}
+    if (!finder && C.gen.tricks.some(t => t.id === 'snowprint')) finder = C.suspects.find(p => p.name === C.gen.ctx.S1) || null;
     if (!finder) for (const k of order) { const p = C.suspects.find(x => x.rk === k && x !== C.victim2); if (p) { finder = p; break; } }
     if (!finder) finder = rng.pick(C.suspects.filter(p => p !== C.victim2)) || C.W;
     C.N.finder = finder.pid;
     // 风声：动机的四条事实分给不同的人
+    // 家里人知道家里的事；初来乍到的人只听得到外头也知道的事
+    const mot = (NB().motive || {})[C.gen.motive.id] || {};
+    const rums = (mot.rumor || []).map((r, i) => ({ i, by: rumorBy(r) }));
+    const ins = rums.filter(r => r.by === 'in'), any = rums.filter(r => r.by !== 'in');
     const ru = rng.shuffle(C.suspects.slice());
-    C.N.rumorOf = {}; ru.forEach((p, i) => { C.N.rumorOf[p.pid] = i % 4; });
+    C.N.rumorOf = {};
+    let ki = 0, ka = 0;
+    ru.forEach(p => {
+      const pool = R.insider(p) ? (ins.length ? ins : any) : any;
+      if (!pool.length) return;
+      const r = pool === ins ? ins[ki++ % ins.length] : any[ka++ % any.length];
+      C.N.rumorOf[p.pid] = r.i;
+    });
+    // 晚餐之后的新话题：家里人各说一件新的事，外人只说看到的反应
+    const ta = mot.talkAfter || {};
+    C.N.afterOf = {}; let ai = 0, ao = 0;
+    ru.forEach(p => { if (R.insider(p) && (ta.in || []).length) C.N.afterOf[p.pid] = 'in:' + (ai++ % ta.in.length); else if ((ta.out || []).length) C.N.afterOf[p.pid] = 'out:' + (ao++ % ta.out.length); });
+    // 凶器：不是凶器诡计的案子，凶器本身是一件要找出来的证物
+    if (!R.weaponTrick(C) && C.gen.ctx.WP) {
+      const k = Dg().weaponKind(C), W = ((NB().core || {}).weapon || {});
+      const e = W[k] || W._;
+      if (e) {
+        const SH = { blunt: 'glint', blade: 'blade', strangle: 'thread', poison: 'pills', gun: 'gun' };
+        const rooms = [C.crimeRoom.id, C.crimeRoom.id, C.secondRoom.id, (C.plan.commons[1] || C.plan.commons[0]).id];
+        const no = Math.max(...C.clues.map(c => c.no)) + 1;
+        const c = { no, text: fill(e.text, Object.assign({}, C.gen.ctx)), kind: 'true', src: 'weapon', found: false, mark: false, explained: false,
+          place: { type: 'room', room: rng.pick(rooms), shape: SH[k] || 'glint', spot: 'surface' } };
+        C.clues.push(c); C.clueByNo[no] = c; R.mapClue(C, c);
+      }
+    }
     // 伏笔
     C.N.plants = [];
     C.gen.tricks.forEach(t => {
@@ -393,7 +467,12 @@ window.MMG = window.MMG || {};
     const r = MMG.rng(C.seed + '|ann');
     const A = sus[r.int(sus.length)] || C.W, B = sus.filter(p => p !== A)[r.int(Math.max(1, sus.length - 1))] || C.W;
     C.N.annAB = [A.pid, B.pid];
-    return R.cards(C, me.announce, { A, B }, {});
+    C.N.announced = true; R.know(C, 'announce');
+    const out = R.cards(C, me.announce, { A, B }, {});
+    // 侦探没有赴约：被害者在饭桌上顺口提了一句
+    const ap = (C.N.appts || []).find(a => a.kind === 'victim');
+    if (ap && ap.state === 'missed' && me.privateMissed) out.push(...R.cards(C, me.privateMissed, { A, B }, {}));
+    return out;
   };
   R.closureCards = function (G) {
     const C = G.C, convo = (((NB().talk || {}).closure || {})[C.loc.id]) || [];
@@ -419,46 +498,67 @@ window.MMG = window.MMG || {};
     return R.cards(C, beats, roles);
   };
   /* 发现尸体 */
+  /* 发现尸体：严格按发生的顺序——发现者 →（密室类：进门的经过 / 其他：众人赶到）→ 第一反应 → 尸体的样子 → 现场注意到的其他事 */
+  R.incAt = t => { const e = (NB().trick || {})[t.id] || {}; return e.incAt || (t.cat === 'locked' || t.id === 'vanish' ? 'entry' : 'after'); };
   R.discoveryCards = function (G) {
     const C = G.C, N = NB(), sc = N.scene || {};
     const out = [];
     const finder = C.byPid[C.N.finder];
-    const fb = finder && ((sc.finder || {})[finder.rk] || (sc.finder || {})._);
+    // 人间蒸发 / 失踪：没有“到了钟点去叫人”这回事，由诡计的描写交代
+    const noFinder = C.gen.tricks.some(t => t.id === 'vanish' || t.id === 'plainsight');
+    let fb = !noFinder && finder && ((sc.finder || {})[finder.rk] || (sc.finder || {})._);
+    const storyT = C.gen.tricks.filter(t => !(MM.TRICKS.find(x => x.id === t.id) || {}).note);
+    const entryT = storyT.find(t => R.incAt(t) === 'entry' && ((N.trick || {})[t.id] || {}).inc);
+    // 密室：发现者的一幕不以“屋里传来的尖叫”收尾，而是门打不开
+    if (fb && entryT) fb = fb.slice(0, -1).concat((N.core || {}).finderLocked || []);
     if (fb) out.push(...R.cards(C, fb, { S: finder }));
-    // 事件段落：按顺序对应诡计；有专门描写的换成完整的一场戏
     const paras = C.incident.slice();
     const story = C.gen.tricks.filter(t => !(MM.TRICKS.find(x => x.id === t.id) || {}).note);
-    const hasWeapon = /凶器/.test(paras[paras.length - 1] || '');
-    const extra = paras.length - story.length - (hasWeapon ? 1 : 0);
+    const wl = MM.fill(MM.STR.zh.gen.weaponLine || '{-}', C.gen.ctx);
+    if (paras.length && (paras[paras.length - 1] === wl || /凶器被认定/.test(paras[paras.length - 1]))) paras.pop();
+    const extra = paras.length - story.length;
     const cul = new Set((C.gen.culprits || []).map(p => p.name));
     const pool = C.suspects.filter(p => !cul.has(p.name) && p !== C.victim2 && p.alive);
     const X = pool.length ? pool[MMG.rng(C.seed + '|incX').int(pool.length)] : C.W;
     const sus = C.suspects.filter(p => p.alive && p !== finder);
     const rr = MMG.rng(C.seed + '|inc');
     const A = sus[rr.int(Math.max(1, sus.length))] || C.W, B = sus.filter(p => p !== A)[0] || C.W;
+    const culP = C.people.find(p => p.isCulprit && p.kind !== 'victim');
+    const entry = [], after = [];
     paras.forEach((t, i) => {
       const k = i - extra;
       const tr = k >= 0 && k < story.length ? story[k] : null;
       const e = tr && (N.trick || {})[tr.id];
       if (i < extra && fb) return; // 已经由发现者的一幕代替
-      if (e && e.inc && e.inc.length) out.push(...R.cards(C, e.inc, { A, B, S: finder, X, C: C.byPid[(C.people.find(p => p.isCulprit && p.kind !== 'victim') || {}).pid] }, { X: X.name }));
-      else out.push({ text: t, log: t });
+      const cards = e && e.inc && e.inc.length ? R.cards(C, e.inc, { A, B, S: finder, X, C: culP }, Object.assign({ X: X.name }, R.wpSafe(C))) : [{ text: t, log: t }];
+      if (tr && R.incAt(tr) === 'entry') { if (tr === entryT) entry.push(...cards); } // 进门的经过只演一次
+      else after.push(...cards);
     });
+    // 进门：密室类的经过本身就是“众人赶到”；否则播放众人赶到的一幕
+    if (entry.length) out.push(...entry);
+    else if (sc.gather) out.push(...R.cards(C, sc.gather, { A, B }));
     // 众人的第一反应
     const reacts = [];
     C.suspects.filter(p => p.alive).forEach(p => { const rb = roleBank(p); if (rb.react) reacts.push(Dg().sayCard(p, fill(rb.react, R.vars(C, { S: p }, p)))); });
     out.push(...MMG.rng(C.seed + '|react').shuffle(reacts).slice(0, 4));
-    if (sc.gather) out.push(...R.cards(C, sc.gather, { A, B }));
+    // 尸体的样子（凶器只说种类）
+    const body = (sc.body || {})[Dg().weaponKind(C)] || (sc.body || {})._;
+    // 死而复生：只有 {S1} 碰过“尸体”，侦探没能亲手检查（由诡计的描写交代）
+    const noBody = C.gen.tricks.some(t => t.id === 'deadalive');
+    if (body && !noBody) { C.N.bodySeen = true; out.push(...R.cards(C, body, { A, B, S: C.V }, Object.assign({ dead: true }, R.wpSafe(C)))); }
+    // 然后才是现场的其他发现（纸条、比拟、陌生人的说法……）
+    out.push(...after);
+    if (!R.weaponTrick(C)) out.push(...R.cards(C, (N.core || {}).weaponLine || [], { A, B }, { dead: true }));
+    // 之后才发生的事（众人被叫到一起、端上来的茶、争吵……）
+    story.forEach(tr => { const e = (N.trick || {})[tr.id]; if (e && e.incLater && e.incLater.length) out.push(...R.cards(C, e.incLater, { A, B, S: finder, X, C: culP }, Object.assign({ X: X.name }, R.wpSafe(C)))); });
+    R.know(C, 'body');
     return out;
   };
   R.investCards = function (G) {
     const C = G.C, sc = NB().scene || {};
     const out = [];
-    const kind = Dg().weaponKind(C);
-    const body = (sc.body || {})[kind] || (sc.body || {})._;
     const sus = C.suspects.filter(p => p.alive);
     const A = sus[0] || C.W, B = sus[1] || C.W;
-    if (body) { C.N.bodySeen = true; out.push(...R.cards(C, body, { A, B, S: C.V }, Object.assign({ dead: true }, R.wpSafe(C)))); }
     if (sc.rules) out.push(...R.cards(C, sc.rules, { A, B }));
     R.initQs(G);
     const qi = (NB().core || {}).qIntro;
@@ -469,11 +569,12 @@ window.MMG = window.MMG || {};
   };
 
   /* 有“凶器诡计”时，发现尸体的描写不说破凶器 */
-  R.wpSafe = function (C) {
-    if (!C.gen.tricks.some(t => t.cat === 'weapon')) return {};
-    const k = Dg().weaponKind(C);
-    return { WP: ((NB().core || {}).wpNeutral || {})[k] || ((NB().core || {}).wpNeutral || {})._ || '凶器' };
-  };
+  R.weaponNote = C => (R.weaponKnown(C) || R.weaponTrick(C) ? MM.fill(T('bodyWeapon'), C.gen.ctx) : T('bodyWeaponK', { k: R.wpKind(C) }));
+  /* 凶器的种类（发现尸体时只能看出这么多） */
+  R.wpKind = function (C) { const k = Dg().weaponKind(C), W = (NB().core || {}).wpNeutral || {}; return W[k] || W._ || '凶器'; };
+  R.weaponKnown = C => { const c = C.clues.find(x => x.src === 'weapon'); return !!(c && c.found); };
+  R.weaponTrick = C => C.gen.tricks.some(t => t.cat === 'weapon' || t.weapon || t.id === 'firstfinder');
+  R.wpSafe = C => (R.weaponKnown(C) ? {} : { WP: R.wpKind(C) });
 
   /* ================= Game 的扩展 ================= */
   const P = MMG.Game.prototype;
@@ -520,6 +621,8 @@ window.MMG = window.MMG || {};
     updateHud() {
       origHud.call(this);
       const C = this.C;
+      const ap = C.N && (C.N.appts || []).filter(a => a.state === 'asked').sort((a, b) => a.time - b.time)[0];
+      if (ap) { const el = document.getElementById('hudObj'), r = this.world.kit.roomById[ap.room]; if (el) el.textContent = T('narr.appt.obj', { n: C.byPid[ap.pid].name, time: MMG.fmtClock(ap.time), room: r ? r.name : '' }) + (el.textContent ? ' · ' + el.textContent : ''); }
       if (this.phase === 'investigate' && C.N && C.N.qs && C.N.qs.length) {
         const a = C.N.qs.filter(q => q.solved).length;
         const el = document.getElementById('hudObj');
@@ -564,6 +667,7 @@ window.MMG = window.MMG || {};
           p.topics.place = (p.topics.place || 0) + 1;
           await this.ask(p, 'place', D.pick(C, 'loc.' + C.loc.id + '.lore', { who: p, vars: v })); this.spend(2); menu();
         } });
+        this.progressTopics(p, o, menu);
         o.push({ label: T('topics.others'), fn: () => this.aboutOthers(p, menu) });
         o.push({ label: T('topics.chat'), done: (p.topics.chat || 0) >= 3, fn: async () => {
           const n = p.topics.chat = (p.topics.chat || 0) + 1;
@@ -576,18 +680,110 @@ window.MMG = window.MMG || {};
       void back;
       menu();
     },
+    /* 情节推进之后才出现的话题：晚餐上的宣布、别人证言里提到自己的事 */
+    progressTopics(p, o, menu) {
+      const C = this.C, me = (NB().motive || {})[C.gen.motive.id] || {};
+      const aft = C.N.afterOf && C.N.afterOf[p.pid];
+      if (C.N.announced && aft && me.talkAfter) {
+        const [k, i] = aft.split(':'), sc = (me.talkAfter[k] || [])[+i];
+        if (sc) o.push({ label: T('narr.topicAfter', { V: C.V.name }), cls: p.topics.after ? '' : 'ev', done: p.topics.after, fn: async () => {
+          const first = !p.topics.after; p.topics.after = 1;
+          await R.play(this, sc, { S: p }, {}, { keep: true });
+          if (first) { R.know(C, 'after:' + p.pid); this.note(C.V, p, R.resolve(C, sc, { S: p }).filter(x => x.p === p).map(x => x.text).join(' ')); if (k === 'in') { C.N.rumorsHeard = (C.N.rumorsHeard || 0) + 1; R.checkQ(this); } }
+          this.spend(3); menu();
+        } });
+      }
+      (C.N.mentions || []).filter(m => m.about === p.pid && !m.asked).forEach(m => {
+        const by = C.byPid[m.by]; if (!by) return;
+        o.push({ label: T('narr.topicMention', { n: by.name, what: T('narr.mentionWhat.' + m.kind) }), cls: 'ev', fn: async () => {
+          m.asked = true;
+          const t2 = R.tm(C, p).st.find(x => x.slot === 't2');
+          const sc = R.pickOne(C, ((NB().core || {}).factReply || {})[m.kind] || [], 'fr', p.pid) || [];
+          await R.play(this, sc, { S: p }, { t2: t2 ? R.stmtText(C, p, t2) : '' }, { keep: true });
+          this.spend(2); menu();
+        } });
+      });
+    },
+    /* 约见：被害者在初次见面之后约侦探晚餐前单独谈一次 */
+    async victimInvite(p) {
+      const C = this.C, me = (NB().motive || {})[C.gen.motive.id] || {}, core = (NB().core || {}).appt || {};
+      if (!me.private || C.N.appts.some(a => a.kind === 'victim') || this.phase !== 'arrival') return;
+      const limit = (this.nextEventTime ? this.nextEventTime() : C.dinnerTime) - 25;
+      const t = Math.ceil((this.minutes + 45) / 10) * 10;
+      if (t > limit) return;
+      const kit = this.world.kit, room = kit.roomById[C.V.roomId] ? C.V.roomId : C.plan.spawn.gather;
+      const ap = { id: 'victim', kind: 'victim', pid: 'V', room, time: t, state: 'asked' };
+      C.N.appts.push(ap);
+      await UI().waitNext();
+      const rn = room === C.V.roomId ? T('narr.appt.vRoomSelf') : kit.roomById[room].name; // 被害者说自己的房间：“我房里”
+      await R.play(this, core.vInvite || [], {}, { time: MMG.fmtClock(t), room: rn }, { keep: true });
+      UI().toast(T('narr.appt.toast', { n: esc(C.V.name), time: MMG.fmtClock(t), room: esc(kit.roomById[room].name) }), 'clue', 5000);
+    },
+    /* 嫌疑人主动约见：被追问过的谎言 */
+    selfAppoint(p) {
+      const C = this.C, tm = R.tm(C, p);
+      if (!/nervous|warm|chatty|stoic/.test(p.temper || '') || C.N.appts.some(a => a.pid === p.pid)) return null;
+      if (!tm.st.some(x => x.lie && !x.broken)) return null;
+      const kit = this.world.kit, room = kit.roomById[p.roomId] ? p.roomId : C.plan.spawn.gather;
+      const t = Math.ceil((this.minutes + 35) / 5) * 5;
+      const ap = { id: 'self:' + p.pid, kind: 'self', pid: p.pid, room, time: t, state: 'asked' };
+      C.N.appts.push(ap);
+      return ap;
+    },
+    tickAppts(room) {
+      const C = this.C; if (!C.N || !C.N.appts || this.lock) return;
+      const kit = this.world.kit;
+      C.N.appts.forEach(ap => {
+        if (ap.state !== 'asked') return;
+        const p = C.byPid[ap.pid]; if (!p || !p.alive || (ap.kind === 'victim' && this.phase !== 'arrival')) { ap.state = 'gone'; return; }
+        // 时间快到：对方先过去等着
+        if (!ap.walking && this.minutes >= ap.time - 12) { ap.walking = true; p.hold = true; p.busy = false; p.npc.goTo(ap.room, this.spotIn(ap.room, []), n => n.ch.setPose('idle')); }
+        const here = room && room.id === ap.room;
+        const pHere = p.npc.room() && p.npc.room().id === ap.room;
+        if (here && pHere && this.minutes >= ap.time - 12) { ap.state = 'met'; this.queue.push(() => this.meetAppt(ap)); return; }
+        if (this.minutes > ap.time + 25) {
+          ap.state = 'missed'; p.hold = false;
+          if (ap.kind === 'victim') { (C.N.withheld = C.N.withheld || []).includes('private') || C.N.withheld.push('private'); }
+          UI().toast(T('narr.appt.missed', { n: esc(p.name) }), '', 5000);
+          this.logp(T('narr.appt.missed', { n: p.name }));
+          this.updateHud();
+        }
+      });
+    },
+    async meetAppt(ap) {
+      const C = this.C, p = C.byPid[ap.pid], core = (NB().core || {}).appt || {};
+      p.hold = false; p.busy = true;
+      this.talkCam(p); UI().dlgOpen(p, this.portraits[p.pid]);
+      if (ap.kind === 'victim') {
+        const me = (NB().motive || {})[C.gen.motive.id] || {};
+        await R.play(this, core.vWait || [], {}, {}, {});
+        R.know(C, 'private');
+        await R.play(this, me.private || [], {}, {}, { keep: true });
+        this.spend(5);
+      } else {
+        const s0 = R.tm(C, p).st.find(x => x.lie && !x.broken);
+        if (s0) {
+          await R.play(this, R.pickOne(C, core.sOpen, 'so', p.pid) || [], { S: p }, {}, {});
+          // 侦探可能还没找到那样东西：本人先拿出来（或者说出“有人听见了”），记进手账，然后才是坦白
+          await this.volunteerConfess(p, s0);
+        }
+        this.spend(5);
+      }
+      UI().options([{ label: T('topics.bye'), fn: () => this.endTalk(p) }]);
+      this.updateHud();
+    },
     /* 关于{V}的风声：每个人知道其中一条 */
     async rumor(p) {
       const C = this.C, me = (NB().motive || {})[C.gen.motive.id], core = NB().core;
       const i = C.N.rumorOf ? C.N.rumorOf[p.pid] : null;
-      const rum = me && me.rumor && i != null ? me.rumor[i % me.rumor.length] : null;
+      const rum = me && me.rumor && i != null ? rumorText(me.rumor[i % me.rumor.length]) : null;
       if (!rum) { await R.play(this, R.pickOne(C, core.rumorNone, 'rn', p.pid), { S: p }, {}, { keep: true }); return; }
       const lead = R.pickOne(C, core.rumorLead, 'rl', p.pid) || [];
       const t = fill(rum, R.vars(C, { S: p }, p));
       await R.play(this, lead, { S: p }, {}, {});
       UI().speaker(R.spk({ p }));
       await this.line(p, t, T('narr.rumorNote', { V: esc(C.V.name) }));
-      if (!p.rumorDone) { p.rumorDone = 1; C.N.rumorsHeard = (C.N.rumorsHeard || 0) + 1; }
+      if (!p.rumorDone) { p.rumorDone = 1; C.N.rumorsHeard = (C.N.rumorsHeard || 0) + 1; R.know(C, 'rumor' + i); }
       this.note(C.V, p, t);
       R.checkQ(this);
     },
@@ -598,6 +794,7 @@ window.MMG = window.MMG || {};
         p.met = true; UI().dlgName(p);
         await this.line(p, D.pick(C, 'victim.open', { who: p, vars: v }));
         const dv = D.get('det.' + C.gen.detective.id + '.victim'); if (dv) await this.line(p, D.fill(dv, v));
+        await this.victimInvite(p);
         this.updateHud();
       } else await this.line(p, D.pick(C, 'victim.again', { who: p, vars: v, scope: 'person' }));
       const menu = () => {
@@ -610,13 +807,13 @@ window.MMG = window.MMG || {};
           { label: T('topics.vGuests'), fn: () => this.victimGuests(p, menu) },
           { label: T('topics.vImportant'), done: p.topics.imp, fn: async () => {
             p.topics.imp = 1;
-            if (me.vchat && me.vchat[0]) await R.play(this, me.vchat[0], {}, {}, { keep: true });
+            if (me.vchat && me.vchat[0]) { R.know(C, 'vchat0'); await R.play(this, me.vchat[0], {}, {}, { keep: true }); }
             else await this.line(p, D.pick(C, 'motive.' + C.motiveKey + '.hook', { who: p, salt: 'hook', vars: v }));
             this.spend(3); menu();
           } },
           { label: T('topics.vInvite'), done: p.topics.invite, fn: async () => {
             p.topics.invite = 1;
-            if (me.vchat && me.vchat[1]) await R.play(this, me.vchat[1], {}, {}, { keep: true });
+            if (me.vchat && me.vchat[1]) { R.know(C, 'vchat1'); await R.play(this, me.vchat[1], {}, {}, { keep: true }); }
             else await this.line(p, D.fill(D.get('motive.' + C.motiveKey + '.invite') || '', v));
             this.spend(3); menu();
           } },
@@ -634,13 +831,14 @@ window.MMG = window.MMG || {};
       const rel = (p.relOf && p.relOf[o.pid]) || 'none';
       let t;
       if (!o.alive) t = D.pick(C, 'inv.aboutDead', { who: p, salt: o.pid, vars: v });
-      else if (!C.discovered) t = D.seen(C, p, o) + ' ' + D.pick(C, 'rel.' + rel, { who: p, salt: o.pid, vars: v });
+      // 初来乍到的人说不出别人家里的底细，只说自己的印象
+      else if (!C.discovered) t = (R.insider(p) ? D.seen(C, p, o) + ' ' : '') + D.pick(C, 'rel.' + rel, { who: p, salt: o.pid, vars: v });
       else t = D.pick(C, 'relPost.' + rel, { who: p, salt: o.pid, vars: v });
       if (o.alive && p.knowsOf === o.pid) {
         const sec = o.secretIdx >= 0 ? (NB().secret || [])[o.secretIdx] : null;
         const g = sec && sec.gossip ? fill(R.pickOne(C, sec.gossip, 'gs', o.pid), R.vars(C, { S: o }, p)) : D.gossip(C, o);
         if (g) { t += ' ……还有，' + g; this.note(o, p, g); }
-      } else if (o.alive && !C.discovered) this.note(o, p, D.seen(C, p, o));
+      } else if (o.alive && !C.discovered && R.insider(p)) this.note(o, p, D.seen(C, p, o));
       return (p.relSaid[key] = t);
     },
 
@@ -694,6 +892,7 @@ window.MMG = window.MMG || {};
           } });
           o.push({ label: T('topics.vimp', { V: C.V.name }), done: p.topics.vimp, fn: async () => { p.topics.vimp = 1; await this.rumor(p); this.spend(2); menu(); } });
         }
+        this.progressTopics(p, o, menu);
         o.push({ label: T('topics.others'), fn: () => this.aboutOthers(p, menu) });
         o.push({ label: T('topics.noticed'), done: p.topics.noticed && !testi().length && !(tw && tw.state === 'idle'), fn: async () => {
           p.topics.noticed = 1; const t = testi();
@@ -763,6 +962,10 @@ window.MMG = window.MMG || {};
             { label: T('narr.tm.press'), done: s.pressed, fn: async () => {
               if (s.pressed && !s.lie) await R.play(this, ['S:' + R.pickOne(C, core.rePress, 'rp', p.pid)], { S: p }, {}, {});
               else await R.play(this, s.press || [], { S: p }, s.vars, {});
+              if (s.lie && !s.pressed && !s.broken) {
+                const ap = this.selfAppoint(p);
+                if (ap) { const kit = this.world.kit; await R.play(this, R.pickOne(C, ((NB().core || {}).appt || {}).sAsk, 'sa', p.pid) || [], { S: p }, { time: MMG.fmtClock(ap.time), room: ap.room === p.roomId ? T('narr.appt.vRoomSelf') : kit.roomById[ap.room].name }, {}); UI().toast(T('narr.appt.toast', { n: esc(p.name), time: MMG.fmtClock(ap.time), room: esc(kit.roomById[ap.room].name) }), 'clue', 5000); }
+              }
               s.pressed = true; this.spend(2);
               show();
             } },
@@ -821,7 +1024,8 @@ window.MMG = window.MMG || {};
       if (p.ch) { p.ch.setPose('shock'); setTimeout(() => p.ch && p.ch.setPose('idle'), 1500); }
       UI().toast(T('narr.tm.broke', { n: esc(p.name) }), 'clue', 4200);
       if (sec && sec.confess) await R.play(this, sec.confess, { S: p }, {}, {});
-      s.broken = true; p.confessed = true; c.explained = true;
+      s.broken = true; p.confessed = true; if (c) c.explained = true;
+      (C.N.appts || []).forEach(a => { if (a.pid === p.pid && a.state === 'asked') { a.state = 'done'; p.hold = false; } });
       UI().speaker(R.spk({ p }));
       await this.line(p, R.stmtText(C, p, s), T('narr.tm.changed'));
       await UI().waitNext();
@@ -1038,7 +1242,11 @@ window.MMG = window.MMG || {};
         rumorsHeard: C.N.rumorsHeard || 0, qInit: !!C.N.qInit, plantsSeen: C.N.plantsSeen || [], heardTalk: (C.N.heardTalk || []).slice(-40),
         used: [...used(C)],
         tm: C.suspects.filter(p => p.tm).map(p => ({ pid: p.pid, heard: p.tm.heard, rumor: !!p.rumorDone, st: p.tm.st.map(s => ({ b: !!s.broken, pr: !!s.pressed, n: !!s.noted, g: !!s.gapBroken, lead: s.lead || null })) })),
-        stmt: C.clues.filter(c => c.stmt).map(c => ({ no: c.no, id: c.stmtId, gap: c.gap || null, label: c.stmtLabel, of: c.of }))
+        stmt: C.clues.filter(c => c.stmt).map(c => ({ no: c.no, id: c.stmtId, gap: c.gap || null, label: c.stmtLabel, of: c.of })),
+        appts: (C.N.appts || []).map(a => ({ id: a.id, kind: a.kind, pid: a.pid, room: a.room, time: a.time, state: a.state })),
+        knew: C.N.knew || [], withheld: C.N.withheld || [], mentions: C.N.mentions || [], announced: !!C.N.announced,
+        hints: C.N.hints || [], hintKeys: C.N.hintKeys || [], legendTold: !!C.N.legendTold,
+        perk: C.suspects.map(p => [p.pid, !!p.priestDone, !!p.pilfered]).concat(C.people.filter(p => p.autopsied).map(p => [p.pid, 'a']))
       };
       return rec;
     },
@@ -1047,6 +1255,10 @@ window.MMG = window.MMG || {};
       const C = this.C, n = rec.narr; if (!n) return;
       C.N.qs = n.qs || []; C.N.qInit = n.qInit; C.N.rumorsHeard = n.rumorsHeard || 0; C.N.plantsSeen = n.plantsSeen || []; C.N.heardTalk = n.heardTalk || [];
       C._nUsed = new Set(n.used || []);
+      C.N.appts = (n.appts || []).map(a => Object.assign({}, a, { state: a.state === 'asked' ? 'gone' : a.state }));
+      C.N.knew = n.knew || []; C.N.withheld = n.withheld || []; C.N.mentions = n.mentions || []; C.N.announced = !!n.announced;
+      C.N.hints = n.hints || []; C.N.hintKeys = n.hintKeys || []; C.N.legendTold = !!n.legendTold;
+      (n.perk || []).forEach(([pid, a, b]) => { const p = C.byPid[pid]; if (!p) return; if (a === 'a') p.autopsied = true; else { p.priestDone = a; p.pilfered = b; } });
       (n.tm || []).forEach(t => { const p = C.byPid[t.pid]; if (!p) return; const tm = R.tm(C, p); tm.heard = t.heard; p.rumorDone = t.rumor; t.st.forEach((s, i) => { const x = tm.st[i]; if (!x) return; x.broken = s.b; x.pressed = s.pr; x.noted = s.n; x.gapBroken = s.g; x.lead = s.lead; }); });
       (n.stmt || []).forEach(s => { const c = C.clueByNo[s.no]; if (!c) return; Object.assign(c, { stmt: true, stmtId: s.id, gap: s.gap, stmtLabel: s.label, of: s.of, kind: 'testimony', late: true }); });
       this.updateHud();
@@ -1099,8 +1311,8 @@ window.MMG = window.MMG || {};
       if (body && !C.N.bodySeen) { C.N.bodySeen = true; await R.play(this, body, { S: p }, Object.assign({ dead: true }, R.wpSafe(C)), {}); UI().speaker(back); }
       else { await UI().say(T('bodyIntro', { n: p.name }) + ' ' + Dg().bodyText(C, p)); await UI().waitNext(); }
       const dl = Dg().detLine(C, 'body');
-      if (dl) { UI().speaker({ name: C.D.name, role: T('narr.think'), face: this.portraits.D, thought: true }); await UI().say(dl, p === C.V ? esc(MM.fill(T('bodyWeapon'), C.gen.ctx)) : null); await UI().waitNext(); UI().speaker(back); }
-    } else await UI().say(T('bodyIntro', { n: p.name }) + (p === C.V ? ' ' + MM.fill(T('bodyWeapon'), C.gen.ctx) : ''));
+      if (dl) { UI().speaker({ name: C.D.name, role: T('narr.think'), face: this.portraits.D, thought: true }); await UI().say(dl, p === C.V ? esc(R.weaponNote(C)) : null); await UI().waitNext(); UI().speaker(back); }
+    } else await UI().say(T('bodyIntro', { n: p.name }) + (p === C.V ? ' ' + R.weaponNote(C) : ''));
     for (const c of cl) await this.clueScene(c, T('src.body', { n: p.name }), c.src === 'dying' ? T('twist.dmFound') : '你蹲下来，仔细检查……');
     if (!cl.length && p.examined) await UI().say(T('bodyNothing'));
     UI().speaker(back);
@@ -1121,6 +1333,117 @@ window.MMG = window.MMG || {};
     }
     return origPress.call(this, p);
   };
+  /* ================= 侦探的特技：同一条信息不再重复给出；没有新信息时不消耗次数 ================= */
+  const origInsight = P.insight, origPerk = P.dialogPerk;
+  P.insight = function () {
+    const C = this.C, w = this.world, d = this.detId, N = NB().core || {};
+    if (this.phase !== 'investigate' || this.uses <= 0 || MMG.DIALOG_PERKS.has(d)) return origInsight.call(this);
+    const say = (t, cls) => { UI().toast(t, cls || 'clue', 7000); this.logp(T('insightNames.' + d) + ' · ' + t.replace(/<[^>]+>/g, '')); };
+    if (d === 'writer') {
+      // 每次选一处还没被点过的地方；优先换一个房间 / 一件家具；也会指向“还有话没说的人”
+      const kit = w.kit, hinted = C.N.hintKeys || (C.N.hintKeys = []);
+      const keyOf = c => c.pos ? (c.place.room || '') + '|' + (c.spot ? c.spot.label : '') : 'p|' + (c.place.pid || '');
+      const un = C.clues.filter(c => !c.found && !c.hinted && !c.late && (c.pos || /testimony|observe|body/.test(c.place.type)));
+      if (!un.length) { UI().toast(T('insight.foreshadowNone')); return; }
+      const fresh = un.filter(c => !hinted.includes(keyOf(c)));
+      const pool = fresh.length ? fresh : un;
+      const c = pool[Math.floor(Math.random() * pool.length)];
+      if (!this.useOne()) return;
+      c.hinted = true; hinted.push(keyOf(c));
+      let t;
+      if (c.pos) {
+        const where = (((kit.roomById[c.place.room] || {}).name || T('outside')) + (c.spot ? '的' + c.spot.label : '')).replace(/的房间的/, '房间的');
+        const what = (N.shapeHint || {})[c.place.shape] || (N.shapeHint || {})._;
+        t = T(fresh.length ? 'insight.foreshadowWhat' : 'insight.foreshadowMore', { room: where, what });
+      } else {
+        const who = C.byPid[c.place.pid] || C.V;
+        t = T(c.place.type === 'testimony' ? 'insight.foreshadowPerson' : c.place.type === 'observe' ? 'insight.foreshadowLook' : 'insight.foreshadowBody', { n: who.name });
+      }
+      (C.N.hints = C.N.hints || []).push(t);
+      say(esc(t));
+      return;
+    }
+    if (d === 'folklorist') {
+      // 第一次：旧事与动机的线索；之后：一条还没听过的、这一带流传的说法
+      const mc = C.clues.find(c => c.src === 'motive');
+      if (!C.N.legendTold) {
+        if (!this.useOne()) return;
+        C.N.legendTold = true;
+        say(esc(MM.fill(T('insight.legend'), C.gen.ctx)));
+        if (mc && !mc.found) this.findClue(mc, T('insightNames.folklorist'));
+        return;
+      }
+      const me = (NB().motive || {})[C.gen.motive.id] || {};
+      const left = (me.rumor || []).map((r, i) => i).filter(i => !R.knows(C, 'rumor' + i));
+      if (!left.length) { UI().toast(T('insight.legendDone')); return; }
+      if (!this.useOne()) return;
+      const i = left[0], r = me.rumor[i];
+      const t = fill(typeof r === 'object' ? r.t : r, R.vars(C, {}, null));
+      R.know(C, 'rumor' + i); C.N.rumorsHeard = (C.N.rumorsHeard || 0) + 1; this.note(C.V, null, t); R.checkQ(this);
+      say(esc(T('insight.legendMore', { t })));
+      return;
+    }
+    if (d === 'scientist') {
+      const pp = w.player.pos;
+      const near = C.clues.filter(c => c.pos && (c.obj ? c.obj.visible : c.spot) && Math.hypot(c.pos.x - pp.x, c.pos.z - pp.z) < 2.6);
+      if (near.length && near.every(c => c.verdict)) { UI().toast(T('insight.expDone')); return; }
+      return origInsight.call(this);
+    }
+    if (d === 'student') {
+      const room = w.playerRoom;
+      const objs = w.clueObjs.filter(o => o.visible && !o.userData.clue.found && room && MMG.pip(o.position.x, o.position.z, room.poly));
+      const spots = (MMG.search.spots || []).filter(s => s.room === room && s.clues.some(c => !c.found));
+      if (!objs.length && !spots.length) { UI().toast(T('insight.hunchNone')); return; }
+      return origInsight.call(this);
+    }
+    if (d === 'marple') {
+      if (!C.suspects.some(p => p.secret && !p.confessed && p.alive)) { UI().toast(T('insight.gossipNone')); return; }
+      return origInsight.call(this);
+    }
+    return origInsight.call(this);
+  };
+  P.dialogPerk = async function (p) {
+    const C = this.C, d = this.detId;
+    // 同一个人只用一次：再问一遍只复述结果，不消耗次数
+    if (d === 'police' && p.alibiCheck) { await UI().say(T('insight.alibiDone', { n: p.name, r: p.alibiCheck })); return; }
+    if (d === 'priest' && (p.confessed || p.priestDone)) { await UI().say(T('insight.confessDone', { n: p.name })); return; }
+    if (d === 'thief' && p.pilfered) { await UI().say(T('insight.pilferDone', { n: p.name })); return; }
+    if (d === 'priest' && p.secret && !p.isCulprit) {
+      // 神父的告解：和拆穿谎言一样，完整地坦白并改口
+      const s0 = R.tm(C, p).st.find(x => x.lie && !x.broken);
+      if (s0) { if (!this.useOne()) return; p.priestDone = true; await this.volunteerConfess(p, s0); return; }
+    }
+    if (d === 'priest') p.priestDone = true;
+    if (d === 'thief') p.pilfered = true;
+    return origPerk.call(this, p);
+  };
+  /* 自己说出秘密（主动约见 / 神父的告解）：先把那样东西拿出来，再坦白、改口 */
+  P.volunteerConfess = async function (p, s0) {
+    const C = this.C, core = (NB().core || {}).appt || {};
+    const sc = C.clueByNo[p.secretClue];
+    if (sc && !sc.found) {
+      await R.play(this, sc.place && sc.place.type === 'testimony' ? core.sShowHeard : core.sShow, { S: p }, {}, {});
+      await this.clueScene(sc, T('src.testimony', { n: p.name }));
+      await UI().waitNext();
+    }
+    await this.breakLie(p, s0, sc || null);
+  };
+  P.autopsy = async function (p) {
+    const C = this.C, N = NB().core || {};
+    if (p.autopsied) { await UI().say(T('insight.autopsyDone')); UI().options([{ label: T('topics.bye'), fn: () => UI().dlgClose() }]); return; }
+    if (!this.useOne()) return;
+    p.autopsied = true;
+    const ctx = C.gen.ctx, ids = C.gen.tricks.map(t => t.id);
+    let t;
+    if (p !== C.V) t = T('insight.autopsyOther', { n: p.name, t: MMG.fmtClock(p.diedAt != null ? p.diedAt - 20 : this.minutes - 30) });
+    else if (ids.some(id => (N.timeTricks || []).includes(id))) t = T('insight.autopsy', { t1: ctx.T1, t2: ctx.T2 });
+    else if (ids.includes('timelag')) t = T('insight.autopsyLag', { t1: ctx.T1, t2: ctx.T2 });
+    else t = T('insight.autopsyPlain', { t1: ctx.T1, k: R.wpKind(C) });
+    await UI().say(t);
+    this.logp(T('insightNames.coroner') + ' · ' + t);
+    UI().options([{ label: T('topics.bye'), fn: () => UI().dlgClose() }]);
+  };
+
   /* 助手的菜单加上“整理一下思路” */
   const origWatson = P.talkWatson;
   P.talkWatson = async function (p) {
@@ -1229,11 +1552,12 @@ window.MMG = window.MMG || {};
       let r = Math.random() * tot, pick = pools[0];
       for (const x of pools) { r -= x[2]; if (r <= 0) { pick = x; break; } }
       const u = used(C);
-      const avail = pick[1].map((x, i) => i).filter(i => !u.has('talk.' + pick[0] + '#' + i));
+      const okFor = sc => { const m = typeof sc[0] === 'string' && /^#/.test(sc[0]) ? sc[0] : ''; return m === '#both' ? R.insider(a) && R.insider(b) : m === '#in' ? R.insider(a) : m === '#guest' ? !R.resident(a) && !R.resident(b) : true; };
+      const avail = pick[1].map((x, i) => i).filter(i => !u.has('talk.' + pick[0] + '#' + i) && okFor(pick[1][i]));
       if (!avail.length) continue;
       const idx = avail[Math.floor(Math.random() * avail.length)];
       u.add('talk.' + pick[0] + '#' + idx);
-      const items = R.resolve(C, pick[1][idx], { A: a, B: b }).filter(x => x.p);
+      const items = R.resolve(C, pick[1][idx].filter(x => !/^#/.test(x)), { A: a, B: b }).filter(x => x.p);
       if (!items.length) break;
       G._convo = { items, i: 0, at: now, ppl: [a, b] };
       const log = items.map(x => x.p.name + '：“' + x.text + '”').join(' ');
@@ -1259,6 +1583,7 @@ window.MMG = window.MMG || {};
   P.tick = function (dt) {
     origTick.call(this, dt);
     const C = this.C, w = this.world;
+    if (C && C.N && w && !UI().dlgActive && !UI().cineActive && !UI().modalOpen && /arrival|day|investigate/.test(this.phase)) this.tickAppts(w.playerRoom);
     if (!C || !C.N || C.discovered || !w || !w.playerRoom || this.lock || UI().dlgActive || UI().cineActive) return;
     if (w.playerRoom.id !== C.crimeRoom.id) return;
     const pl = (C.N.plants || []).find(x => /^>/.test(x.beat) && !C.N.plantsSeen.includes(x.id));

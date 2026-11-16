@@ -583,7 +583,8 @@ window.MMG = window.MMG || {};
       const think = () => {
         if (!C.discovered) {
           const met = C.suspects.filter(o => o.met && o.alive);
-          if (met.length && Math.random() < .7) { const o = met[Math.floor(Math.random() * met.length)]; return D.watson(C, 'guest', Object.assign(D.ov(o), { seen: D.seen(C, C.W, o) })); }
+          // 刚到半天：助手只说今天看到的，不说这家里的事
+          if (met.length && Math.random() < .7 && MMG.narr) { const o = met[Math.floor(Math.random() * met.length)]; const N = MMG.LINES.zh.N.core; const b = MMG.narr.pickOne(C, N.wGuest, 'wg', o.pid); return MMG.narr.resolve(C, [b], { O: o }).map(x => x.text).join(''); }
           return D.watson(C, 'arrive');
         }
         if (!this.foundN) return D.watson(C, 'think0');
@@ -591,10 +592,9 @@ window.MMG = window.MMG || {};
         return D.watson(C, 'think', { n: this.foundN, hot: h ? short(h.text) : '' });
       };
       const menu = () => {
-        const o = [
-          { label: T('topics.w_think'), fn: async () => { await this.line(p, think()); menu(); } },
-          { label: T('topics.w_hint'), fn: async () => { await this.line(p, this.watsonHint()); menu(); } },
-          { label: T('topics.w_theory'), fn: async () => {
+        const o = [{ label: T('topics.w_think'), fn: async () => { await this.line(p, think()); menu(); } }];
+        // 提示与推理：命案发生之后才有意义
+        if (C.discovered) o.push({ label: T('topics.w_hint'), fn: async () => { await this.line(p, this.watsonHint()); menu(); } }, { label: T('topics.w_theory'), fn: async () => {
             const fs = C.gen.falseSolutions;
             if (C.discovered && fs && fs.length && this.foundN >= 3) { const f = fs[0]; await this.line(p, T('watson.falseSol', { O: f.accused, why: f.reason })); }
             else if (C.discovered && this.foundN >= 4) {
@@ -603,12 +603,9 @@ window.MMG = window.MMG || {};
               await this.line(p, c ? D.watson(C, 'theory', Object.assign(D.ov(C.byPid[c.who]), { no: c.no })) : D.watson(C, 'theoryNone'));
             } else await this.line(p, D.watson(C, 'theoryNone'));
             menu();
-          } },
-          { label: T('topics.w_chat'), fn: async () => { await this.line(p, D.watson(C, 'banter')); menu(); } }
-        ];
-        if (this.phase === 'day' && !this.vRetired) o.push({ label: T('timeSkip.waitAfternoon'), fn: () => { this.endTalk(p); this.minutes = Math.max(this.minutes, C.day2.retire - 2); } });
-        if (this.phase === 'arrival' && C.V.met) o.push({ label: T('timeSkip.wait'), fn: () => { this.endTalk(p); this.minutes = Math.min(this.nextEventTime(), this.minutes + 30); } });
-        if (this.phase === 'investigate' && C.schedule === 'multi' && !C.secondDone && this.foundN >= Math.ceil(this.clueTotal() * .3)) o.push({ label: T('timeSkip.night'), fn: () => { this.endTalk(p); this.minutes = Math.max(this.minutes, C.night2); } });
+          } });
+        o.push({ label: T('topics.w_chat'), fn: async () => { await this.line(p, D.watson(C, 'banter')); menu(); } });
+        // 快进时间的按钮在侧边栏（Game.waitSkip）
         o.push({ label: T('topics.bye'), fn: () => this.endTalk(p) });
         UI().options(o);
       };

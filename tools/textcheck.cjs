@@ -18,7 +18,7 @@ const quiet = args.includes('--quiet');
 const VARS = new Set(('V D W S A B C O X Vsan Ssan Asan Bsan Csan Wsan Dsan Osan Vgiven Sgiven Agiven Bgiven Cgiven Wgiven ' +
   'Vhe Vhim Vhis She Shim Shis Ahe Ahim Ahis Bhe Bhim Bhis Che Chim Chis Whe Whim Whis Dhe Dhim Dhis Ohe Ohim Ohis ' +
   'Vcall Dcall Wcall Vrole Srole Arole Brole Crole Orole P PF R R2 T1 T2 WP N PAST GROUND S1 S2 era np common room myroom ' +
-  'tonight ago after fact place time other othersan gap recap Droom V2 V2san V2he V2him V2his Vfam Sfam Afam Bfam Cfam Wfam Dfam Ofam').split(/\s+/));
+  'tonight ago after fact place time other othersan gap recap Droom WPK V2 V2san V2he V2him V2his Vfam Sfam Afam Bfam Cfam Wfam Dfam Ofam').split(/\s+/));
 const BANNED = ['仿佛', '某种', '一丝', '空气中', '弥漫着', '嘴角勾起', '勾起一抹', '眼神中闪过', '眼中闪过', '沉默了片刻', '意味深长', '命运', '宿命', '五味杂陈', '不禁', '缓缓地', '深邃'];
 const errs = [], warns = [];
 const E = (where, msg) => errs.push(where + ': ' + msg);
@@ -30,6 +30,8 @@ function checkText(where, s, o = {}) {
   stats.lines++; stats.chars += s.length;
   (s.match(/\{(\w+)\}/g) || []).forEach(m => { const k = m.slice(1, -1); if (!VARS.has(k)) E(where, 'unknown placeholder ' + m); if (k === 'C' && !o.allowC && !o.allowCX) E(where, '{C} not allowed here'); });
   if (/\{C[a-z]/.test(s) && !o.allowC && !o.allowCX) E(where, 'culprit pronoun not allowed here');
+  if (/\{\w+his\}(的|自己)/.test(s)) Wn(where, '{Xhis} followed by 的/自己: ' + s.slice(0, 40));
+  if (/(^|[^老])(老爷|夫人)[，。？！]/.test(s) && !/\{/.test('')) { /* 只提示，不算错（可能是称呼某位夫人） */ }
   BANNED.forEach(b => { if (s.includes(b)) Wn(where, 'banned phrase 「' + b + '」 in: ' + s.slice(0, 40)); });
   if ((s.match(/——/g) || []).length > 1) Wn(where, 'more than one —— : ' + s.slice(0, 40));
   if ((s.match(/……/g) || []).length > 2) Wn(where, 'too many …… : ' + s.slice(0, 40));
@@ -37,10 +39,17 @@ function checkText(where, s, o = {}) {
 }
 function checkBeats(where, arr, o = {}) {
   if (!Array.isArray(arr)) { E(where, 'scene must be an array'); return; }
+  if (o.marker && typeof arr[0] === 'string' && /^#/.test(arr[0])) { if (!/^#(in|both|guest)$/.test(arr[0])) E(where, 'bad marker ' + arr[0]); arr = arr.slice(1); }
   if (o.min && arr.length < o.min) Wn(where, `only ${arr.length} beats (want ≥ ${o.min})`);
-  arr.forEach((b, i) => {
+  arr.forEach((b0, i) => {
+    let b = b0;
     const w = where + '[' + i + ']';
     if (typeof b !== 'string') { E(w, 'beat not a string'); return; }
+    const cm = b.match(/^\[([^\]]+)\]/);
+    if (cm) {
+      cm[1].split(',').map(x => x.trim()).forEach(c => { if (!/^(night|day|pre|post|loc:[a-z|]+|!?knew:[A-Za-z0-9_.]+|\+[A-Za-z0-9_.]+)$/.test(c)) E(w, 'bad condition [' + c + ']'); });
+      b = b.slice(cm[0].length);
+    }
     const m = b.match(/^(>|([DWVSABCO]):|@[^:：]{1,6}:)/);
     if (!m) { E(w, 'bad prefix: ' + b.slice(0, 20)); return; }
     if (m[2] === 'C' && !o.allowC) E(w, 'C: speaker not allowed here');
@@ -66,7 +75,12 @@ const banks = {
       req(w, e, ['q', 'plant', 'inc', 'clue', 'tell', 'ded', 'told', 'tellUse']);
       checkText(w + '.q', e.q);
       checkBeats(w + '.plant', e.plant || [], { speakers: ['A'] });
-      checkBeats(w + '.inc', e.inc || [], { min: 4, allowCX: true, speakers: ['A', 'B', 'S', 'W', 'D', 'O'] });
+      checkBeats(w + '.inc', e.inc || [], { min: 3, allowCX: true, speakers: ['A', 'B', 'S', 'W', 'D', 'O'] });
+      if (e.incAt != null && !['entry', 'after'].includes(e.incAt)) E(w, 'bad incAt');
+      if (e.incAt == null) Wn(w, 'no incAt');
+      if (e.incLater) checkBeats(w + '.incLater', e.incLater, { allowCX: true, speakers: ['A', 'B', 'S', 'W', 'D', 'O'] });
+      ['q', 'plant', 'inc', 'incLater'].forEach(k => { if (JSON.stringify(e[k] || '').includes('{WP}')) Wn(w + '.' + k, '{WP} before the weapon is found — use {WPK}'); });
+      (e.clue || []).concat(e.tell || []).forEach((c, i) => { if (JSON.stringify(c || '').includes('{WP}')) Wn(w + '.clue' + i, '{WP} in a clue write-up — use {WPK} unless the clue is the weapon'); });
       if (!Array.isArray(e.clue) || e.clue.length !== (t.clues || []).length) E(w, `clue must have ${(t.clues || []).length} write-ups`);
       (e.clue || []).forEach((c, i) => checkWU(w + '.clue' + i, c));
       checkWU(w + '.tell', e.tell);
@@ -102,7 +116,18 @@ const banks = {
       checkText(w + '.q', e.q); checkText(w + '.letter', e.letter, { max: 420 });
       checkBeats(w + '.announce', e.announce || [], { min: 8, speakers: ['V', 'A', 'B', 'W', 'D', '>'] });
       (e.vchat || []).forEach((s, i) => checkBeats(w + '.vchat' + i, s, { min: 4, speakers: ['V', 'D', 'W'] }));
-      (e.rumor || []).forEach((r, i) => checkText(w + '.rumor' + i, r));
+      (e.rumor || []).forEach((r, i) => {
+        if (typeof r === 'string') { Wn(w + '.rumor' + i, 'rumor should be {t, by}'); checkText(w + '.rumor' + i, r); return; }
+        if (!r || !['in', 'any'].includes(r.by)) E(w + '.rumor' + i, 'rumor.by must be in|any');
+        checkText(w + '.rumor' + i, r && r.t);
+      });
+      if ((e.rumor || []).filter(r => r && r.by === 'any').length < 2) Wn(w, 'fewer than 2 rumors by:any');
+      if (!e.talkAfter) Wn(w, 'missing talkAfter'); else {
+        (e.talkAfter.in || []).forEach((sc, i) => checkBeats(w + '.talkAfter.in' + i, sc, { min: 3, speakers: ['S', 'D', 'W'] }));
+        (e.talkAfter.out || []).forEach((sc, i) => checkBeats(w + '.talkAfter.out' + i, sc, { min: 3, speakers: ['S', 'D', 'W'] }));
+      }
+      if (!e.private) Wn(w, 'missing private'); else checkBeats(w + '.private', e.private, { min: 6, speakers: ['V', 'D', 'W'] });
+      if (e.privateMissed) checkBeats(w + '.privateMissed', e.privateMissed, { speakers: ['V', 'D', 'W', 'A', 'B'] });
       checkWU(w + '.hint', e.hint);
       checkBeats(w + '.explain', e.explain || [], { allowC: true, min: 4 });
       checkBeats(w + '.confess', e.confess || [], { allowC: true, min: 10 });
@@ -140,14 +165,14 @@ const banks = {
     'trust distrust rival fond pity fear old none'.split(' ').forEach(r => ['pre', 'post'].forEach(ph => {
       const arr = ((T.rel || {})[r] || {})[ph]; const w = 'talk.rel.' + r + '.' + ph;
       if (!Array.isArray(arr) || !arr.length) { E(w, 'missing'); return; }
-      arr.forEach((s, i) => checkBeats(w + i, s, { min: 3, speakers: ['A', 'B'] }));
+      arr.forEach((s, i) => checkBeats(w + i, s, { min: 3, speakers: ['A', 'B'], marker: true }));
     }));
     ['island', 'snow', 'yakata', 'village', 'onsen'].forEach(l => {
-      const a = (T.loc || {})[l]; if (!a) E('talk.loc.' + l, 'missing'); else a.forEach((s, i) => checkBeats('talk.loc.' + l + i, s, { min: 3, speakers: ['A', 'B'] }));
-      const c = (T.closure || {})[l]; if (!c) E('talk.closure.' + l, 'missing'); else c.forEach((s, i) => checkBeats('talk.closure.' + l + i, s, { min: 3, speakers: ['A', 'B'] }));
+      const a = (T.loc || {})[l]; if (!a) E('talk.loc.' + l, 'missing'); else a.forEach((s, i) => checkBeats('talk.loc.' + l + i, s, { min: 3, speakers: ['A', 'B'], marker: true }));
+      const c = (T.closure || {})[l]; if (!c) E('talk.closure.' + l, 'missing'); else c.forEach((s, i) => checkBeats('talk.closure.' + l + i, s, { min: 3, speakers: ['A', 'B'], marker: true }));
     });
-    ['taisho', 'showa', 'postwar'].forEach(e => { const a = (T.era || {})[e]; if (!a) E('talk.era.' + e, 'missing'); else a.forEach((s, i) => checkBeats('talk.era.' + e + i, s, { min: 3, speakers: ['A', 'B'] })); });
-    ['pre', 'post'].forEach(ph => { const a = (T.victim || {})[ph]; if (!a) E('talk.victim.' + ph, 'missing'); else a.forEach((s, i) => checkBeats('talk.victim.' + ph + i, s, { min: 3, speakers: ['A', 'B'] })); });
+    ['taisho', 'showa', 'postwar'].forEach(e => { const a = (T.era || {})[e]; if (!a) E('talk.era.' + e, 'missing'); else a.forEach((s, i) => checkBeats('talk.era.' + e + i, s, { min: 3, speakers: ['A', 'B'], marker: true })); });
+    ['pre', 'post'].forEach(ph => { const a = (T.victim || {})[ph]; if (!a) E('talk.victim.' + ph, 'missing'); else a.forEach((s, i) => checkBeats('talk.victim.' + ph + i, s, { min: 3, speakers: ['A', 'B'], marker: true })); });
   },
   scene() {
     const S2 = N.scene || {};

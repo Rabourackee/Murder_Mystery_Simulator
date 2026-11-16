@@ -24,8 +24,13 @@ function run(loc, det, seed, dump) {
   take('event', () => R.eventCards(G, MMG.dlg.dinnerCards(G, { name: '餐厅', kind: 'dining' }, '19:00')));
   take('closure', () => R.closureCards(G) || []);
   take('recap', () => R.recapCards(G));
+  const N = MMG.LINES.zh.N, me = (N.motive || {})[C.gen.motive.id] || {};
+  take('private', () => R.cards(C, (N.core.appt.vInvite || []).concat(N.core.appt.vWait || [], me.private || [], me.privateMissed || []), {}, { time: '16:00', room: '书房' }));
   C.discovered = true;
   take('discovery', () => R.discoveryCards(G));
+  take('talkAfter', () => C.suspects.flatMap(p => { const a = C.N.afterOf && C.N.afterOf[p.pid]; if (!a || !me.talkAfter) return []; const [k, i] = a.split(':'); return R.cards(C, (me.talkAfter[k] || [])[+i] || [], { S: p }); }));
+  take('selfAppt', () => C.suspects.flatMap(p => R.cards(C, [].concat(...(N.core.appt.sAsk || []), ...(N.core.appt.sOpen || [])), { S: p }, { time: '16:00', room: '书房' })));
+  take('factReply', () => C.suspects.flatMap(p => R.cards(C, [].concat(...(N.core.factReply.lamp || []), ...(N.core.factReply.pair || [])), { S: p }, { t2: '……' })));
   take('invest', () => R.investCards(G));
   C.suspects.forEach(p => {
     try {

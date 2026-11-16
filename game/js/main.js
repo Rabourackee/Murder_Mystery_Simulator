@@ -94,6 +94,7 @@ window.MMG = window.MMG || {};
         if (e.code === 'KeyM') ui.bigMap();
         if (e.code === 'KeyE' || e.code === 'Space') { e.preventDefault(); this.interact(); }
         if (e.code === 'KeyQ') this.insight();
+        if (e.code === 'KeyT') this.waitSkip();
         if (e.code === 'KeyV') this.toggleView();
         if (e.code === 'KeyN') this.toggleMusic();
       });
@@ -101,6 +102,7 @@ window.MMG = window.MMG || {};
       $('btnMap').onclick = () => UI().bigMap();
       $('btnInsight').onclick = () => this.insight();
       $('btnAccuse').onclick = () => this.beginDeduction();
+      $('btnWait').onclick = () => this.waitSkip();
       $('btnMenu').onclick = () => this.pauseMenu(); // 视角与音乐的开关在暂停菜单里（V / N 键照旧可用）
       // 第一人称时按 Esc，浏览器会先解除鼠标锁定（不一定产生按键事件）：此时打开暂停菜单
       document.addEventListener('pointerlockchange', () => {
@@ -229,8 +231,9 @@ window.MMG = window.MMG || {};
       const fp = w.view === 'fp';
       $('crosshair').classList.toggle('hidden', !(fp && w.controlsOn));
       $('lockHint').classList.toggle('hidden', !(fp && w.controlsOn && !w.locked));
-      if (!busy && !this.lock) {
-        // 时钟：到达 / 白昼每 2.5 秒一分钟，调查每 5 秒一分钟；主要靠问话、搜查推动时间
+      // 时钟：到达 / 白昼每 2.5 秒一分钟，调查每 5 秒一分钟。和人说话时时钟照走（过场与菜单里暂停）
+      const talking = UI().dlgActive && !UI().cineActive && !UI().modalOpen;
+      if ((!busy || talking) && !this.lock) {
         const rate = this.phase === 'arrival' || this.phase === 'day' ? 1 / 2.5 : this.phase === 'investigate' ? 1 / 5 : 0;
         this.minutes += dt * rate;
       }
@@ -241,7 +244,12 @@ window.MMG = window.MMG || {};
       const rn = room ? room.name : T('outside');
       if (this._rn !== rn) { this._rn = rn; UI().hud({ room: esc(rn) }); }
       this._hudT = (this._hudT || 0) - dt;
-      if (this._hudT <= 0) { this._hudT = .5; UI().hud({ clock: MMG.fmtDay(this.minutes) }); }
+      if (this._hudT <= 0) {
+        this._hudT = .5; UI().hud({ clock: MMG.fmtDay(this.minutes) });
+        const wk = this.waitKind();
+        $('btnWait').classList.toggle('hidden', !wk);
+        if (wk) $('waitName').textContent = T('timeSkip.' + wk);
+      }
       // 交互提示
       this.target = busy ? null : this.findTarget();
       UI().prompt(this.target ? this.target.label : null);
@@ -396,6 +404,8 @@ window.MMG = window.MMG || {};
       w.cineCam({ from, to, look: new THREE.Vector3(b.x, b.y + p.ch.height * .88, b.z), lookFrom: w.cam.target.clone(), dur: .7, focus: b });
     }
     endTalk(p) {
+      // 最后一句还没读完：先等玩家点一下再关掉对话框
+      if (UI()._unread && UI().dlgActive && !UI().ff) { UI().waitNext().then(() => this.endTalk(p)); return; }
       UI().dlgClose();
       if (p) { p.busy = false; if (p.npc) p.npc.lookAt = this.world.player.pos; }
       const b = p && p.ch ? p.ch.root.position : null;
@@ -460,7 +470,23 @@ window.MMG = window.MMG || {};
       if (c.spot) return `${r ? r.name : ''}的${c.spot.label}……我们是不是还没仔细翻过？`;
       return T('watson.hint', { room: r ? r.name : T('outside') });
     }
-    spend(m) { this.minutes += m; }
+    spend(m) { this.minutes += UI().dlgActive ? m * .5 : m; } // 对话中时钟本来就在走，额外消耗减半
+    /* 侧边栏：快进时间（到达：30 分钟 / 白昼：到午后 / 多日调查：到入夜） */
+    waitKind() {
+      const C = this.C; if (!C || this.lock || UI().cineActive || UI().dlgActive) return null;
+      if (this.phase === 'day' && !this.vRetired) return 'waitAfternoon';
+      if (this.phase === 'arrival' && C.V.met) return 'wait';
+      if (this.phase === 'investigate' && C.schedule === 'multi' && !C.secondDone && this.foundN >= Math.ceil(this.clueTotal() * .3)) return 'night';
+      return null;
+    }
+    waitSkip() {
+      const k = this.waitKind(), C = this.C; if (!k) return;
+      if (k === 'wait') this.minutes = Math.min(this.nextEventTime(), this.minutes + 30);
+      else if (k === 'waitAfternoon') this.minutes = Math.max(this.minutes, C.day2.retire - 2);
+      else this.minutes = Math.max(this.minutes, C.night2);
+      UI().toast(k === 'wait' ? T('timeSkip.toast') : k === 'night' ? T('timeSkip.nightToast') : T('timeSkip.afternoonToast', { common: (C.plan.commons[0] || {}).name || '' }));
+      this.updateHud();
+    }
 
     /* ================= 调查 ================= */
     findClue(c, src) {
@@ -878,7 +904,7 @@ window.MMG = window.MMG || {};
     /* ================= 杀人（幕后） ================= */
     killPerson(p, roomId, o) {
       const kit = this.world.kit, r = kit.roomById[roomId] || kit.roomById[this.C.plan.spawn.gather];
-      p.alive = false; p.busy = false; p.hold = false; p.npc.path = []; p.npc.follow = null;
+      p.alive = false; p.diedAt = this.minutes; p.busy = false; p.hold = false; p.npc.path = []; p.npc.follow = null;
       const s = this.spotIn(r.id, []);
       p.npc.place(s[0], s[1], Math.random() * 6, r.y); p.npc.lookAt = null; p.npc.follow = null; p.npc.path = []; p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(s[0], r.y + .013, s[1]); kit.dyn(blood, 'fx');

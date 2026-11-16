@@ -14,7 +14,8 @@ window.MMG = window.MMG || {};
   /* ---------- 各类别的全部要素（每次现算：生成器与舞台脚本都已载入） ---------- */
   function tricks() {
     const cats = MMG.GAME_CATS || [], bad = MMG.BAD_CORE || new Set();
-    return MM.TRICKS.filter(t => cats.includes(t.cat) && !bad.has(t.id) && t.culprit !== 'detective' && t.culprit !== 'watson');
+    const no = MMG.NO_TRICK || new Set();
+    return MM.TRICKS.filter(t => cats.includes(t.cat) && !bad.has(t.id) && !no.has(t.id) && t.culprit !== 'detective' && t.culprit !== 'watson');
   }
   // 凶器名去掉开头的量词（“一把”“一尊”……），卡片上短一些
   const shortW = n => String(n).replace(/^一(把|尊|根|支|只|条|种)/, '');
@@ -22,7 +23,7 @@ window.MMG = window.MMG || {};
     const G = (MM.STR && MM.STR.zh && MM.STR.zh.gen) || {};
     const tr = tricks();
     const catName = id => { const c = MM.TRICK_CATS.find(x => x.id === id); return c ? c.name : id; };
-    const roles = [...MM.ROLES.map(r => r.r), ...(G.childAlts || []).map(a => a.role), G.officialRole, G.victimRole].filter(Boolean);
+    const roles = [...MM.ROLES.map(r => r.r), ...(G.childAlts || []).map(a => a.role), G.victimRole].filter(Boolean); // 调查官员不会是凶手（见 story.js NO_TRICK）
     const weapons = [...new Set([...MM.WEAPONS.map(w => w.n), ...tr.filter(t => t.weapon).map(t => t.weapon)])];
     return {
       loc: (MMG.LOC_ORDER || Object.keys(MMG.LOC)).map(id => ({ id, name: MMG.LOC[id].name })),

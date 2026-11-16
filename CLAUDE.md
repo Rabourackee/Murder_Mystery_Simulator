@@ -194,7 +194,38 @@ The owner's brief for this layer: Ace Attorney-scale text; no random-feeling lin
   7. Choose the motive, then `explain`; then the confession, twists, aftermath and epilogue.
   - Scoring is as before; a second-try culprit loses 1 point, and S needs credibility ≥ 3.
   - Bystanders A/B are never the culprit.
-- **Save**: `saveState` adds `rec.narr` (questions, rumors, statement states, testimony cards, used-line set). `applySave` restores it.
+- **Save**: `saveState` adds `rec.narr`: questions, rumors, statement states, testimony cards, the used-line set, appointments, knowledge and mentions. `applySave` restores it.
+
+Round 2 (owner's play-test feedback; same weight as the rules above):
+- **Fit to the location** (`MMG.FIT` in `story.js`): some tricks, flavours and motives only appear where they make sense. Folk horror only in the village; the architecture trick only in the yakata; the rhyme (`mitate`) only in the village and the onsen; the curse motive only in the village and the onsen; and so on. Cases that break this are re-rolled. A flavour premise is cut from the prologue unless the case uses it (clan always, folk only with the curse motive).
+- **Situation and knowledge** (`docs/narrative.md` §6):
+  - No line may assume a place, time or action that might not hold.
+  - Watson knows nothing about the household before the investigation.
+  - Newcomers (`R.insider` is false: journalist, photographer, cousin, junior, editor, perfumer, official) only know public things. Rumors are `{t, by: 'in'|'any'}` and are handed out to match. Talk conversations marked `'#in'` / `'#both'` need insider speakers.
+  - Beats can carry conditions: `[night] [day] [pre] [post] [loc:…] [knew:key] [!knew:key] [+key]`. Skipped `+key` beats go to `C.N.withheld` ("the detective was not told this"). Shown ones go to `C.N.knew`.
+  - Engine keys: `announce`, `vchat0`, `vchat1`, `private`, `rumor0`–`3`, `body`, `after:<pid>`.
+- **Discovery order**:
+  1. The finder's scene.
+  2. Entry-type trick scenes (`incAt: 'entry'`: locked rooms and the vanish) *or* the generic gathering.
+  3. Reactions.
+  4. The body examination.
+  5. `after`-type trick scenes (no re-description of the body).
+  6. The weapon line.
+  7. `incLater`.
+  8. At the start of the investigation: the rules and the question list.
+- **The weapon** is unknown at the discovery: only its kind (`{WPK}`, `R.wpKind`). Outside weapon-trick cases, the real weapon is a findable clue (`src: 'weapon'`, write-ups in `core.weapon`), with its own question.
+- **New topics after events**:
+  - "{V}在晚餐上说的那件事" (`motive.talkAfter`): insiders give a new fact, newcomers their impressions.
+  - "{n}说的那件事" lets you ask someone what another person's lead said about them (`C.N.mentions`, `core.factReply`).
+- **Appointments** (`C.N.appts`, `tickAppts`, `meetAppt`; HUD objective shown):
+  - The victim invites the detective to a private talk before the event or dinner (`motive.private`). If you miss it, the knowledge is withheld and `privateMissed` plays at dinner.
+  - A suspect whose lie you pressed without breaking it (nervous / warm / chatty / stoic tempers) asks to meet in their room about 35 minutes later and confesses there.
+  - The existing witness meeting (口封じ) is unchanged.
+- **Typing**: all speech, in the dialogue box and the cutscene cards, types character by character, with a pause after punctuation. A click finishes the line. Speed (`localStorage mmg.textSpeed`: slow / normal / fast / instant) is set in 设置 and the pause menu. A finished line nobody clicked past always waits before the next line, or before the box closes.
+- **Clock and HUD**:
+  - The clock keeps running during conversations (`spend()` costs are halved there) and stops only in cutscenes and menus.
+  - Time skips are a sidebar button (`btnWait`, key `T`, `Game.waitSkip`), not a Watson topic.
+  - Watson's hint and theory topics appear only after the murder.
 
 ### Dialogue engine (`dialogue.js` + `text/zh-*.js`)
 
@@ -272,6 +303,12 @@ Unimplemented generator settings (train, ship, club, lab, mansion, theater, temp
   - folklorist 传承: hear the backstory and get the motive clue.
   - thief 妙手: lift a clue from a person.
   - police, priest and thief are used inside dialogue.
+  - **No repeats** (`narrative.js` overrides `insight`, `dialogPerk`, `autopsy`): an ability never spends a charge to repeat information.
+    - **Writer:** points each time to a new room, piece of furniture or person, and says what kind of thing to look for (`core.shapeHint`). The hints are listed under 伏笔 in the 疑点 tab.
+    - **Folklorist:** first use gives the legend and the motive clue; later uses give one unheard motive rumor each.
+    - **Coroner:** autopsies each body once. It reports a shifted time of death only for `core.timeTricks` (clock, deathtime, recording, swapvictim), with a separate line for timelag; otherwise it confirms the estimate. Later bodies use `p.diedAt`.
+    - **Police, priest, thief:** once per person; the priest's confession goes through the full confession and correction (`volunteerConfess`).
+    - **Scientist, student, marple:** don't spend a charge when there's nothing new.
 - Indoors, `uCutOn` trims near-side walls above floor + 1.25 m so the camera looks down into the room like a floor plan (見取り図). Roofs hide while the player is indoors.
 
 ---

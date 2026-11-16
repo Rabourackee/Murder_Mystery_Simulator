@@ -80,7 +80,7 @@ Speaker-relative: `{Vcall}` = how *the current speaker* addresses or refers to t
 `{Dcall}` = how people address the detective (侦探先生, 警部…); `{Wcall}` = how Watson addresses the detective.
 Roles: `{Vrole} {Srole} {Arole} {Brole} {Crole}`.
 Case: `{P}` short place name (白亚馆), `{PF}` full (黑鸦岛上的白亚馆), `{R}` crime room, `{R2}` second scene,
-`{T1}` time of death (e.g. 凌晨两点半), `{T2}` an earlier time (the noise), `{WP}` weapon (一根钢琴琴弦),
+`{T1}` time of death (e.g. 凌晨两点半), `{T2}` an earlier time (the noise), `{WP}` weapon (一根钢琴琴弦) — only once it has been found or in the solution; at the discovery use `{WPK}`, the weapon's kind only (一件沉重的钝器, 一根细绳一类的东西),
 `{N}` years, `{PAST}` the old incident (一桩被压下来的医疗事故), `{X}` in a trick clue text is the generator's
 special object (大厅里的落地摆钟) — inside `inc` it is the innocent name instead, as stated above,
 `{GROUND}` ground type, `{S1} {S2}` names the generator uses in trick setups,
@@ -240,3 +240,69 @@ scene: {
 `node tools/textcheck.cjs` loads every script with a DOM stub and checks the banks: required keys, beat prefixes,
 unknown placeholders, banned phrases and line lengths. `node tools/textcheck.cjs --bank trick` checks one bank.
 Fix everything it reports.
+
+---
+
+## 6. Round 2: situation, knowledge and progression rules
+
+The owner play-tested and found logic errors. These rules apply to **every** bank.
+
+### 6.1 Situation: no assumed place, time or action
+A line may only describe what is true wherever and whenever it can play. The first talk with the host
+happens wherever the player walks up (porch, hall, a corridor, outdoors), at any time of the afternoon:
+✗「你在看那幅画？」 ✗「你手里那本书……」 ✗「这间屋子的窗户朝北」 (said in any room) ✗「天黑了」 (may be 3 pm).
+Write it neutral, or put the condition in front of the beat:
+
+| condition | plays only when |
+|---|---|
+| `[night]` / `[day]` | the clock is 18:30–06:00 / 06:00–18:30 |
+| `[pre]` / `[post]` | before / after the body is found |
+| `[loc:island]`, `[loc:village\|onsen]` | at that location |
+| `[knew:key]` / `[!knew:key]` | the detective has / has not learned `key` |
+| `[+key]` | (marker) this beat tells the detective `key`; if the beat is skipped by its other conditions, `key` is recorded as withheld |
+
+Several conditions: `[day,pre]S:…`. The condition goes before the speaker prefix.
+Prefer neutral writing; use conditions only where the line is worth keeping.
+
+### 6.2 Knowledge: who can know what
+- **Watson arrives with the detective and knows nothing about the household** beyond what is visible
+  (clothes, hands, luggage, how people behave) and what was just said in front of them. ✗「听说她在这里做了快三十年」
+  ✓「（小声）{She}一直站在门边，没坐过。」
+- **Newcomers don't know inside details.** A guest who arrived today, a journalist, a photographer, a distant
+  cousin who appeared two months ago, a junior, an editor, a perfumer: they know only public things (what the
+  papers printed, what the host said at the door, what they saw today). Family, servants, secretary, lawyer,
+  doctor, old friend, partner, tutor, the old lady and the child know the household.
+- The detective knows only what the player has seen. Solution lines (`explain`, `confess`, `told`, `ded`) may
+  state things the detective *found out* (clues, rumors) — if a line relies on something only a private talk
+  revealed, prefix it `[knew:vchat0]`, `[knew:vchat1]` or `[knew:private]`, or rewrite it to stand alone.
+
+Knowledge keys the engine records: `announce` (dinner announcement seen), `vchat0` / `vchat1` (the two private
+talks with the victim), `private` (the private appointment with the victim, §6.4), `rumor0`…`rumor3`, `body`.
+
+### 6.3 Grammar and address
+- `{Vhis}` already contains 的: write `{Vhis}书房`, never `{Vhis}的书房` or `{Vhis}自己` (use `{Vhe}自己`).
+- Nobody addresses the victim with a fixed 老爷 / 夫人 / 先生: use `{Vcall}` (speaker-relative) or `{Vsan}`.
+- `{WP}` (the exact weapon) only in the solution, or after the weapon has been found. At the discovery the
+  weapon is unknown: use `{WPK}` (only its kind: 一件沉重的钝器 / 某种细而尖的东西 / 一根细绳一类的东西 / 某种毒物 / 一把枪).
+
+### 6.4 New fields
+- `N.trick[id]`:
+  - `incAt: 'entry' | 'after'` — `entry` for tricks whose setup is *how the room was entered* (locked rooms, the vanish):
+    `inc` then plays instead of the "everyone rushes in" scene and must end as people first see the body, **without**
+    describing the body itself. `after` (all others): `inc` plays **after** the body has been examined, so it must
+    not re-establish where or how the body lies — refer to it as already seen and go straight to what is new
+    (the pose matching the rhyme, the stranger someone saw, the note on the desk).
+  - `incLater` (optional): beats that happen later, after everyone has gathered (people called to the hall, tea
+    brought in, an argument). Move such beats out of `inc` into here.
+- `N.motive[id]`:
+  - `rumor` entries become objects: `{ t: '…', by: 'in' | 'any' }`. `in` = only someone inside the household could
+    know it; `any` = something a newcomer could plausibly have heard or seen (phrase it with its source:
+    「报上登过……」「刚才在门口听见……」).
+  - `talkAfter: { in: [[S/D beats] ×4], out: [[S/D beats] ×3] }` — a new topic that unlocks after the dinner
+    announcement (in the day phase or the investigation): 「{V}在晚餐上说的那件事」. `in` conversations are for
+    household insiders, each giving one *new* concrete fact connected to the announcement; `out` are newcomers'
+    reactions (what they noticed at the table, who went pale), no inside facts. 3–6 beats each.
+  - `private: [V/D beats, 8–12]` — the victim invites the detective to a private talk at a set time in the
+    victim's room before the dinner. Here the victim shows or tells one thing nobody else knows (give it `[+private]`
+    on the key beat). Must not name the culprit.
+  - `privateMissed: ['V:…', …]` — 1–2 beats at dinner if the detective didn't come.

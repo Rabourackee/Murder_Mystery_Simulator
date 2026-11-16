@@ -11,7 +11,26 @@ window.MMG = window.MMG || {};
   const GAME_CATS = ['locked', 'alibi', 'identity', 'weapon', 'psych', 'scene'];
   const GAME_FLAVORS = ['multi', 'latequeen', 'folk', 'clan', 'grotesque', 'daily', 'romance', 'comedy', 'meta', 'hardboiled'];
   const BAD_CORE = new Set(['detective']);
+  // 游戏里永远不用的诡计：调查官员即凶手（舞台是封闭的，警察赶不过来）
+  const NO_TRICK = new Set(['official']);
+  MMG.NO_TRICK = NO_TRICK;
   Object.assign(MMG, { GAME_CATS, GAME_FLAVORS, BAD_CORE }); // 事件档案的“成就”要用来列出全部可能的诡计与风味
+
+  /* 与舞台是否相称：有些诡计、风味、动机只属于某几个舞台（例如民俗怪谈只在深山的日式旧家，建筑机关只在奇异的「馆」）。
+   * 不在表里的，五个舞台都可以。 */
+  const FIT = {
+    trick: {
+      architecture: ['yakata'], passage: ['yakata', 'island', 'village'],
+      mitate: ['village', 'onsen'], nonhuman: ['village', 'island'], swapvictim: ['village', 'onsen'], timetable: ['village', 'onsen'],
+      lamb: ['snow', 'island', 'yakata'], snowprint: ['snow', 'onsen', 'village', 'island']
+    },
+    flavor: { folk: ['village'], clan: ['island', 'yakata', 'village'] },
+    motive: { curse: ['village', 'onsen'] }
+  };
+  const fits = (kind, id, loc) => !FIT[kind][id] || FIT[kind][id].includes(loc);
+  MMG.FIT = FIT; MMG.fits = fits;
+  /* 序章里只留下和这起案子有关的风味设定（民俗传说只在“传说的成全”时提；家谱的风味有线索，保留） */
+  const PREMISE_KEEP = { clan: () => true, folk: g => g.motive.id === 'curse' };
 
   /* 诡计组合是否说得通：
    *  - 全员共犯（culprit = all）时，其它诡计的文字里不能再出现“{C}”“{S1}”这种单个凶手 / 共犯（否则会写出“在场的每一个人被某某误伤”）
@@ -20,6 +39,8 @@ window.MMG = window.MMG || {};
   function incoherent(g) {
 
     if (g.culpritRule === 'all' && g.tricks.some(t => t.id !== 'allcrime' && /\{(C|S1|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
+    // 被害者自己就是凶手（死而复生）时，其他诡计里不能再有一个动手的 {C}
+    if (g.culpritRule === 'victim' && g.tricks.some(t => t.id !== 'deadalive' && /\{(C|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
     if (g.ctx && g.ctx.S1 && g.ctx.S1 === g.ctx.C && g.tricks.some(t => { const s = trickText(t.id); return s.includes('{S1}') && s.includes('{C}'); })) return true;
     return false;
   }
@@ -70,12 +91,13 @@ window.MMG = window.MMG || {};
     let seed = seedIn || MM.newSeed();
     let gen, tries = 0;
     const rngF = MMG.rng(seed + '|game');
-    const flavor = rngF.chance(.55) ? rngF.pick(GAME_FLAVORS) : null;
+    const flavor = rngF.chance(.55) ? rngF.pick(GAME_FLAVORS.filter(f => fits('flavor', f, locId))) : null;
     do {
       const s = tries ? seed + '~' + tries : seed;
       gen = MM.generate({ seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false });
       tries++;
-    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen)) && tries < 30);
+    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen) ||
+      gen.tricks.some(t => !fits('trick', t.id, locId) || NO_TRICK.has(t.id)) || !fits('motive', gen.motive.id, locId)) && tries < 60);
     const rng = MMG.rng(seed + '|world');
     const era = MMG.ERAS[rng.pick(['taisho', 'showa', 'showa', 'postwar'])];
     const C = { seed, gen, loc, era, rng, flavor };
@@ -390,7 +412,9 @@ window.MMG = window.MMG || {};
     // 午后抵达（13:40–14:50），天黑之前有足够的时间认识每一个人、在宅子里走一走
     C.arriveTime = 13 * 60 + 40 + MMG.rng(C.seed + '|arrive').int(8) * 10;
     C.dinnerTime = 19 * 60;
-    const pro = g.chapters[0].paras.slice();
+    // 与案情无关的风味前提不写进序章
+    const drop = new Set((g.flavors || []).filter(fl => fl.premise && !(PREMISE_KEEP[fl.id] && PREMISE_KEEP[fl.id](g))).map(fl => MM.fill(fl.premise, ctx)));
+    const pro = g.chapters[0].paras.filter(p => !drop.has(p));
     const set = MM.SETTINGS.find(s => s.id === C.loc.id);
     const ci = pro.findIndex(p => set.closure.some(c => p.indexOf(c) >= 0) || /^当晚/.test(p));
     C.closurePara = ci >= 0 ? pro.splice(ci, 1)[0] : '';

@@ -68,15 +68,16 @@ MMG.STR.zh = {
     continue: '继续调查',
     picked: '选定', // 选择页里选中的卡片盖的小印
     newCase: '新的案件', newCaseSub: '选择舞台与侦探，度过那一夜', archive: '事件档案', archiveSub: '翻阅结过的案件与收集的成就', archiveNone: '还没有结案的记录。去解决你的第一个案件吧。',
-    howto: '操作说明', howtoSub: '如何调查，如何推理', settings: '设置', settingsSub: '语言、音乐、视角与灵敏度', lang: '语言 / Language', langSoon: '英文版即将推出',
+    howto: '操作说明', howtoSub: '如何调查，如何推理', settings: '设置', settingsSub: '语言、文字速度、音乐与视角', lang: '语言 / Language', langSoon: '英文版即将推出',
     back: '← 返回',
     foot: '大正十四年 · 昭和七年 · 昭和二十八年\n五个舞台 · 十位侦探 · 无数种诡计的组合\n建议佩戴耳机', // 三行（.front-foot 用 pre-line）
+    textSpeed: '文字速度', ts: { slow: '慢', normal: '标准', fast: '快', instant: '整句' },
     musicVol: '音乐音量', sfxVol: '音效音量', view: '默认视角', sens: '鼠标灵敏度', ao: '环境光遮蔽（较慢的电脑可关闭）', musicOn: '背景音乐', on: '开', off: '关',
     rank: '评价', culprit: '凶手', when: '结案', replay: '用同一编号重玩', clear: '清除档案',
     howto1: '<h3>一夜的经过</h3><p>你作为侦探受邀来到宅邸。先与主人和客人们打招呼、在晚餐前四处走走——<b>此时还没有发生任何事</b>。晚餐之后，暴风雪（或暴雨）切断了与外界的联系。案件可能在深夜发生，也可能在第二天的白天，甚至跨越好几天。</p>',
-    howto2: '<h3>调查</h3><p><b>搜查环境</b>：对准抽屉、衣柜、旅行箱、书架、暖炉的灰、门把手、窗户的插销按 <kbd>E</kbd>（或左键）。有些东西藏得很深，需要“仔细搜查”。<br><b>询问</b>：不在场证明、对死者的看法、注意到的事。<br><b>出示证物</b>：当事人会给出说法，并说出能证明的人——去问那个人，就知道是真话还是谎言。</p>',
-    howto3: '<h3>小心</h3><p>你的一举一动都可能被凶手看在眼里。在凶手面前与证人交谈、或者错过约定的时间，都可能让下一个人死去。</p><h3>解决篇</h3><p>线索足够之后，召集众人，指出<b>凶手、决定性证据、手法与动机</b>。凶手 2 分，其余各 1 分。</p>',
-    howto4: '<h3>按键</h3><p><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 奔跑　<kbd>鼠标</kbd> 环视（点击画面锁定，<kbd>Esc</kbd> 释放）<br><kbd>E</kbd>/左键 交谈·调查·搜查　<kbd>Tab</kbd> 手账　<kbd>M</kbd> 见取图（点击房间可设定目的地）<br><kbd>Q</kbd> 侦探的特技　<kbd>V</kbd> 第一人称 / 俯瞰　<kbd>N</kbd> 音乐开关</p>'
+    howto2: '<h3>调查</h3><p><b>搜查环境</b>：对准抽屉、衣柜、旅行箱、书架、暖炉的灰、门把手、窗户的插销按 <kbd>E</kbd>（或左键）。有些东西藏得很深，需要“仔细搜查”。凶器一开始只看得出种类，要找到才知道是什么。<br><b>证言</b>：请每个人把那一天的经过讲一遍。每一句都可以<b>追问</b>；觉得哪一句和证物对不上，就在那一句上<b>出示证物</b>。被拆穿的人会改口，往往还会说出新的事情——新的证言也能拿去出示。<br><b>疑点</b>：手账里记着还没弄明白的事，找到相应的证物、听到相应的话，疑点就会有眉目。</p>',
+    howto3: '<h3>小心</h3><p>时间在走，说话的时候也一样。有人会约你某个时刻到某个地方单独谈——错过了，那些话你就再也听不到；在凶手面前与证人交谈，甚至可能让下一个人死去。侧边栏的“等待”按钮可以让时间快进。</p><h3>解决篇</h3><p>线索足够之后召集众人：先指出<b>凶手</b>，再一步一步拿出证物证明<b>手法</b>，最后用<b>决定性证据</b>与<b>动机</b>让对方无话可说。说错会失去信用。</p>',
+    howto4: '<h3>按键</h3><p><kbd>WASD</kbd> 移动　<kbd>Shift</kbd> 奔跑　<kbd>鼠标</kbd> 环视（点击画面锁定，<kbd>Esc</kbd> 释放）<br><kbd>E</kbd>/左键 交谈·调查·搜查　<kbd>Tab</kbd> 手账　<kbd>M</kbd> 见取图（点击房间可设定目的地）<br><kbd>Q</kbd> 侦探的特技　<kbd>T</kbd> 等待（快进时间）　<kbd>V</kbd> 第一人称 / 俯瞰　<kbd>N</kbd> 音乐开关</p>'
   },
   search: {
     deep: '仔细搜查（约 5 分钟）', leave: '离开', look: '你仔细看了看{n}。', found: '你在{n}里发现了一样东西——', deepFound: '……底板下面有夹层。里面藏着东西！',
@@ -92,7 +93,7 @@ MMG.STR.zh = {
     frameTitle: '染血的手帕', frameW: '{Wcall}……这下{n}可解释不清了。大家都在说，应该先把{n}关起来。', frameLock: '众人不顾{n}的抗议，把{n}关进了{room}。门从外面闩上了。',
     frameFree: '{n}一直被关在{room}里——那么这次的凶手不可能是{n}。门闩被拉开了。', frameCleared: '手帕的来历已经弄清。{n}被放了出来。', confined: '（被关在这里）'
   },
-  timeSkip: { night: '今天先到这里吧（等到入夜）', wait: '等一会儿（快进三十分钟）', waitAfternoon: '等到午后（快进）' },
+  timeSkip: { night: '等到入夜', wait: '等待 30 分钟', waitAfternoon: '等到午后', toast: '时间过去了一会儿……', nightToast: '你决定今天先到这里。', afternoonToast: '你在{common}坐了一阵，不知不觉已是午后。' },
   map2: { legend: '图例', you: '你', crime: '现场', unknown: '未探索', people: '人物', goTo: '点击房间设为目的地', dest: '目的地：{r}', arrived: '已到达 {r}', clear: '清除目的地', rooms: '房间一览', owner: '{n}的房间', floorN: '{n}楼', basement: '地下', here: '你在这里' },
   next: '点击 / 空格 继续',
   topics: {
@@ -120,6 +121,7 @@ MMG.STR.zh = {
   observeLead: '你不动声色地打量着{n}……',
   youAsk: '——「{q}」',
   bodyWeapon: '经初步检验，致命的凶器被认定为{WP}。',
+  bodyWeaponK: '致命伤是{k}造成的。凶器还没有找到。',
   bodyIntro: '{n}倒在那里，已经没有了呼吸。',
   bodyNothing: '再看下去，也看不出更多东西了。',
   clueFound: '发现线索 No.{no}',
@@ -169,6 +171,21 @@ MMG.STR.zh = {
     hunch: '你感到了某种异样……',
     hunchNone: '这个房间里，已经没有遗漏了。',
     foreshadow: '“如果这是我的小说，那么伏笔就埋在{room}。”',
+    foreshadowWhat: '“如果这是我的小说，那么伏笔就埋在{room}——{what}。”',
+    foreshadowMore: '“{room}里还埋着别的伏笔。这一处是{what}。”',
+    foreshadowPerson: '“如果这是我的小说，{n}这个人物还有一句台词没说出口。”',
+    foreshadowLook: '“如果这是我的小说，{n}身上有一处细节，作者特意写了两遍。”',
+    foreshadowBody: '“如果这是我的小说，{n}的遗体上还有一处描写，被读者跳过去了。”',
+    autopsyPlain: '死亡推定时间：{t1}前后，与发现时众人的推测一致。致命伤只有一处，是{k}造成的。',
+    autopsyLag: '致命伤是在{t2}前后受的——可人并没有当场死去，真正断气是在{t1}前后。',
+    autopsyOther: '{n}的死亡推定时间：{t}前后。',
+    autopsyDone: '这具遗体已经验过了。',
+    alibiDone: '{n}的不在场证明已经核对过了：{r}',
+    confessDone: '{n}已经向你坦白过了。',
+    pilferDone: '{n}身上已经没有什么可摸的了。',
+    expDone: '附近的东西都已经做过实验了。',
+    legendMore: '当地流传的说法：{t}',
+    legendDone: '这一带的旧事，你已经都听过了。',
     foreshadowNone: '所有的伏笔都已经回收了。',
     legend: '{N}年前的{PAST}……{P}的人们至今不愿提起。而那件事，与{V}有关。',
     pilfer: '你从{n}身上悄悄摸到了一样东西。',
@@ -236,7 +253,10 @@ MMG.STR.zh.narr = {
     cred: '信用', title: '解决篇', pick: '出示证物', noEv: '（我没有证据）', credToast: '信用 −{n}',
     lost: '推理崩溃', stepMethod: '手法', stepProof: '证明', stepCulprit: '凶手', stepEvidence: '决定性证据', stepMotive: '动机'
   },
-  rumorNote: '关于{V}的风声', planted: '见闻'
+  rumorNote: '关于{V}的风声', planted: '见闻', hints: '伏笔',
+  topicAfter: '{V}在晚餐上说的那件事', topicAfterNote: '晚餐之后的风声',
+  topicMention: '{n}说的那件事（{what}）', mentionWhat: { lamp: '你房里的灯', pair: '那时候你们在一起' },
+  appt: { vRoomSelf: '我房里', obj: '{n}约你 {time} 到{room}', toast: '{n}约你 {time} 到{room}去', missed: '你错过了与{n}的约定。', withheld: '（这件事侦探没有得知）' }
 };
 
 MMG.T = function (key, vars) {
