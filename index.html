@@ -113,6 +113,15 @@
     </div>
   </section>
 
+  <!-- 继续调查：多个存档时选一个 -->
+  <section class="screen" id="scrSaves">
+    <div class="title-inner narrow">
+      <header class="scr-head"><button class="back" data-go="scrFront" data-t="home.back"></button><h2 data-t="home.continue"></h2></header>
+      <p class="scr-note" data-t="home.savesSub"></p>
+      <div id="savesList"></div>
+    </div>
+  </section>
+
   <!-- 事件档案 -->
   <section class="screen" id="scrArchive">
     <div class="title-inner narrow">
@@ -201,6 +210,7 @@
 <script src="game/js/text/zh-n-talk.js"></script>
 <script src="game/js/text/zh-n-scene.js"></script>
 <script src="game/js/narrative.js"></script>
+<script src="game/js/fun.js"></script>
 
 <!-- three.js 以 ES 模块从 CDN 载入；游戏本身是普通脚本，因此从 file:// 打开也能运行 -->
 <script type="importmap">

@@ -1231,7 +1231,7 @@ MMG.LOC = MMG.LOC || {};
       seats.push(...P.diningSet(f, { n: Math.ceil(n / 2) + 1 }));
       P.rug(kit.f.sub(s * 2.9, 0, 6.3, PI / 2), { w: 5.4, d: 2.8, mat: 'carpetRed' });
       const c = kit.f.sub(s * 2.9, 0, 6.3); MMG.L.fac.rod(c, [0, room.h, 0], [0, 5.4, 0], .012, 'brass'); P.chandelier(c, 5.4, { r: .9, i: 12, range: 14 });
-      const ck = kit.f.sub(s * 3.6, 0, .35); const clk = P.grandClock(ck, { hh: s > 0 ? 3 : 8, mm: s > 0 ? 10 : 50 }); if (s > 0) ctx.clock = clk;
+      const ck = kit.f.sub(s * 3.6, 0, .35); const clk = P.grandClock(ck, { hh: s > 0 ? 3 : 8, mm: s > 0 ? 10 : 50, mirror: s < 0 }); // 镜像那一侧的钟反着走 if (s > 0) ctx.clock = clk;
       if (ctx.yk && ctx.yk.variant === 'mirror') P.mirror(kit.f.sub(s * 1.9, 0, .1), { w: .8, h: 2.0, y: .4 });
       const pl = kit.f.sub(s * 5.6, 0, 11.4, PI); P.plant(pl);
     });

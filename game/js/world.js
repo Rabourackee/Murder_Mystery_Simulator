@@ -6,7 +6,7 @@ window.MMG = window.MMG || {};
   const LIGHT_POOL = 10;
   // 像素风：每个渲染像素占 PIXEL×PIXEL 个 CSS 像素（最近邻放大）。1 = 原来的全分辨率（含高 DPI）。
   // 帧缓冲、GTAO、泛光都随之缩小，填充率约降为 1/PIXEL²。运行时可用 world.setPixel(n) 调整。
-  const PIXEL = 4;
+  const PIXEL = 3;
   // 超采样：场景先按像素格 SS 倍的分辨率渲染，最后由 BoxDown 把每格 SS×SS 个样本取平均（色调映射之后，sRGB 空间）。
   // 不超采样时每格只取一个点：灯泡、细线脚、墙角的缝会随走动忽隐忽现（灯在闪、墙上出现黑点）。1–4；1 = 关闭。
   // 运行时可用 world.setPixel(n, ss) 调整。
@@ -892,7 +892,7 @@ window.MMG = window.MMG || {};
         // 第一人称：眼睛高度 + 走路时轻微的上下晃动
         c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 22);
         const pl = this.player, p = pl.ch.root.position;
-        const eye = (pl.ch.height || 1.75) * .935;
+        const eye = (pl.ch.height || 1.75) * .935 - (pl.eyeDrop || 0); // 坐下 / 跪坐时眼睛低一些（fun.js）
         if (pl.moving) c.bob += dt * (pl.ch.pose === 'run' ? 13 : 8.5); else c.bob += (Math.round(c.bob / PI) * PI - c.bob) * Math.min(1, dt * 6);
         const by = Math.abs(Math.sin(c.bob)) * (pl.ch.pose === 'run' ? .05 : .028), bx = Math.cos(c.bob) * .018;
         // 像素风 + 对齐时：晃动不移动眼睛（位移会让近处的像素爬行），改成视线的轻微点头（转向会整格对齐）
@@ -994,7 +994,7 @@ window.MMG = window.MMG || {};
       const p = this.player.pos, dx = x - p.x, dz = z - p.z;
       this.player.face = Math.atan2(dx, dz);
       this.cam.yaw = this.cam.tYaw = this.player.face + PI;
-      if (y != null) { const eye = p.y + (this.player.ch.height || 1.75) * .935; this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
+      if (y != null) { const eye = p.y + (this.player.ch.height || 1.75) * .935 - (this.player.eyeDrop || 0); this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
       else this.cam.fpPitch = -.08;
     }
     /* 在若干位置闪光片刻（直觉、伏笔等特技） */
@@ -1219,8 +1219,15 @@ window.MMG = window.MMG || {};
         const nx = p.x + mx * s, nz = p.z + mz * s;
         const q = new THREE.Vector3(nx, 0, nz);
         kit.collide(q, .28, p.y);
-        if (!kit.walkable || kit.walkable(q.x, q.z)) { p.x = q.x; p.z = q.z; }
-        else if (kit.walkable(q.x, p.z)) p.x = q.x; else if (kit.walkable(p.x, q.z)) p.z = q.z;
+        // 楼梯只能从楼梯口上下：在楼梯上或走上楼梯时，一步里地板高度变化超过 0.6m（从侧面爬上去、从半空跳下去）就走不过去
+        const here = kit.roomAt(p.x, p.z, p.y + .3);
+        const okH = (x, z) => {
+          if (!(here && here.ramp)) { const r2 = kit.roomAt(x, z, p.y + .3); if (!(r2 && r2.ramp)) return true; }
+          return Math.abs(kit.heightAt(x, z, p.y + .3) - p.y) < .6;
+        };
+        const ok = (x, z) => (!kit.walkable || kit.walkable(x, z)) && okH(x, z);
+        if (ok(q.x, q.z)) { p.x = q.x; p.z = q.z; }
+        else if (ok(q.x, p.z)) p.x = q.x; else if (ok(p.x, q.z)) p.z = q.z;
         this.face = lerpAngle(this.face, Math.atan2(mx, mz), Math.min(1, dt * 12));
         this.ch.speed = run ? 4.2 : 1.9;
         this.ch.setPose(run ? 'run' : 'walk');
@@ -1391,7 +1398,6 @@ window.MMG = window.MMG || {};
       const pr = w.playerRoom, lv = level != null ? level : (pr && !pr.outdoor ? (pr.ramp ? nearestLevel(kit, w.player.pos.y) : pr.level || 0) : 0);
       this.level = lv;
       const onLv = r => (r.level || 0) === lv || (r.ramp && lv > 0) || (r.outdoor && lv === 0);
-      const lvY = (kit.rooms.find(r => !r.outdoor && !r.ramp && (r.level || 0) === lv) || { y: 0 }).y;
       kit.rooms.forEach(r => {
         if (!onLv(r)) return;
         if (r.outdoor && !r.floor) return;
@@ -1433,8 +1439,10 @@ window.MMG = window.MMG || {};
         else if (cl.hinted) { x.strokeStyle = '#b0281d'; x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
       });
       // 人
+      // 人按楼层画：只画站在这一层（所在房间的楼层；楼梯上取最近的一层；屋外算一楼）的人
+      const lvOf = q => { const r = kit.roomAt(q.x, q.z, q.y + .3); if (!r || r.outdoor) return 0; return r.ramp ? nearestLevel(kit, q.y) : (r.level || 0); };
       Object.values(w.chars).forEach(ch => {
-        if (Math.abs(ch.root.position.y - lvY) > 2.4 && !(lv === 0 && ch.root.position.y < 1.5)) return;
+        if (lvOf(ch.root.position) !== lv) return;
         const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
         x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
         x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();

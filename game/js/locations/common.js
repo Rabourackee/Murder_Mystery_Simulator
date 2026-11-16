@@ -50,6 +50,7 @@ window.MMG = window.MMG || {};
   const hsh = (f, a) => { const e = f.m.elements; return K.hash(e[12] + (a || 0), e[13], e[14]); };
   const D = MMG.D = {};
   D.teaSet = (f, jp) => {
+    MMG.useSpot && MMG.useSpot(f, 'drink', { y: .08, r: .2, data: { drink: 'tea' } });
     if (jp) { // 急须、汤吞、茶托、漆盆
       f.geom(K.extGeo(K.rrect(.34, .24, .03, 2), .012, 0), 'blackLacquer', 0, .006, 0, { local: true, rx: -PI / 2 });
       turned(f, [[0, 0], [.7, 0], [.95, .25], [1, .55], [.85, .8], [.55, .9], [.6, .95], [.2, 1], [0, 1]], .055, .09, 'celadon', -.04, .012, 0, { seg: 12 });
@@ -95,6 +96,7 @@ window.MMG = window.MMG || {};
   D.candle = f => { turned(f, [[0, 0], [1, 0], [.95, .3], [.25, .5], [.3, 1], [0, 1]], .05, .03, 'brass', 0, 0, 0, { seg: 12 }); K.tor(f, .018, .004, 'brass', .055, .02, 0, { seg: 8 }); f.cyl(.016, .018, .14, 'white', 0, .03, 0, { seg: 8 }); f.sphere(.008, 'white', .012, .14, 0, { sy: 2, seg: 4, seg2: 3 }); f.sphere(.01, 'fire', 0, .185, 0, { cast: false, sy: 1.9, seg: 6, seg2: 4 }); };
   /* 电话：大正的壁挂手摇式、昭和初的烛台式、战后的拨号式 */
   D.phone = (f, era) => {
+    MMG.useSpot && MMG.useSpot(f, 'phone', { y: era.phone === 'wall' ? .2 : .12, z: .05, r: .22 });
     if (era.phone === 'wall') {
       wb(f, .22, .38, .12, 'oakFurn', 0, 0, 0); mould(f, .18, .2, .012, .006, 'oakFurn', 0, .04, .06, 1);
       wb(f, .24, .03, .14, 'oakFurn', 0, .38, 0); wb(f, .24, .03, .16, 'oakFurn', 0, -.03, 0);
@@ -117,6 +119,7 @@ window.MMG = window.MMG || {};
     }
   };
   D.gramophone = f => {
+    MMG.useSpot && MMG.useSpot(f, 'phono', { y: .25, r: .25 });
     wb(f, .36, .16, .36, 'mahogany', 0, 0, 0); mould(f, .32, .12, .012, .005, 'mahogany', 0, .02, .18, 1);
     f.cyl(.15, .15, .012, 'baize', 0, .16, 0, { seg: 20 }); f.cyl(.14, .14, .004, 'black', 0, .172, 0, { seg: 20 }); f.cyl(.035, .035, .005, 'redCloth', 0, .176, 0, { seg: 10 });
     // 喇叭装在机箱后角的支架上，向上、向前张开，越过唱片朝着房间（以前朝后指进墙里）；唱臂从喇叭根部伸到唱片上
@@ -199,7 +202,7 @@ window.MMG = window.MMG || {};
     wb(f, .34, .04, .12, 'walnut', 0, y0 - .04, 0); ex(f, [[-.12, 0], [.12, 0], [0, -.08]], .05, 'walnut', 0, y0 - .04, .03);
     const fm = MMG.localMat('clockFaceA', MMG.tex('clockFace', { arabic: true }), { roughness: .6 });
     const fg = new THREE.CircleGeometry(.1, 24); f.geom(fg, fm, 0, y0 + .6, .062, { local: true, cast: false }); K.tor(f, .1, .006, 'brass', 0, y0 + .6, .063, { seg: 20 });
-    wb(f, .004, .08, .004, 'black', .02, y0 + .6, .066, { rz: -.8 }); wb(f, .004, .055, .004, 'black', 0, y0 + .6, .067, { rz: .5 });
+    MMG.clockHands(f, 0, y0 + .6, .066, { hl: .055, ml: .08, hw: .005, mw: .004 }); // 指针跟着游戏时间走（fun.js）
     f.cyl(.004, .004, .3, 'brass', 0, y0 + .18, .03, { seg: 4 }); f.cyl(.045, .045, .008, 'brass', 0, y0 + .14, .03, { rx: PI / 2, seg: 14 });
   };
   D.photo = f => {
@@ -231,7 +234,7 @@ window.MMG = window.MMG || {};
   };
   D.slippers = (f, n = 4) => { for (let k = 0; k < n; k++) [-1, 1].forEach(s => { const x = k * .26 + s * .055, m = k % 2 ? 'clothIndigo' : 'velvetRed'; cushion(f, .09, .25, .025, 'leather', x, 0, 0, { r: .04 }); lt(f, [[.0, 0], [.045, 0], [.045, .05], [0, .05]], m, x, .02, .06, { rz: PI / 2, sz: .7, seg: 8 }); }); };
   D.zori = (f, n = 3) => { for (let k = 0; k < n; k++) [-1, 1].forEach(s => { const x = k * .25 + s * .055; cushion(f, .09, .23, .03, 'hinoki', x, 0, 0, { r: .04 }); K.sw(f, [[x - .035, .03, .03, .005], [x, .05, -.07, .006], [x + .035, .03, .03, .005]], k % 2 ? 'redCloth' : 'black', { seg: 4 }); }); };
-  D.sakeSet = f => { turned(f, [[0, 0], [.8, 0], [1, .35], [.7, .7], [.35, .85], [.4, 1], [0, 1]], .045, .17, 'blueWhite', 0, 0, 0, { seg: 12 }); [[.08, .03], [-.07, .05]].forEach(([x, z]) => turned(f, TURN.cup, .025, .025, 'porcelain', x, 0, z, { seg: 10 })); };
+  D.sakeSet = f => { MMG.useSpot && MMG.useSpot(f, 'drink', { y: .08, r: .16, data: { drink: 'sake' } }); turned(f, [[0, 0], [.8, 0], [1, .35], [.7, .7], [.35, .85], [.4, 1], [0, 1]], .045, .17, 'blueWhite', 0, 0, 0, { seg: 12 }); [[.08, .03], [-.07, .05]].forEach(([x, z]) => turned(f, TURN.cup, .025, .025, 'porcelain', x, 0, z, { seg: 10 })); };
   D.daruma = f => { f.sphere(.11, 'redLacquer', 0, .11, 0, { sy: 1.1, seg: 14, seg2: 10 }); f.sphere(.065, 'enamelWhite', 0, .15, .065, { sz: .45, seg: 10, seg2: 8 }); f.sphere(.012, 'black', .025, .155, .095, { seg: 6 }); f.sphere(.012, 'white', -.025, .155, .095, { seg: 6 }); wb(f, .05, .006, .004, 'black', 0, .18, .09); wb(f, .03, .02, .004, 'gold', 0, .07, .107); };
   D.maneki = f => { f.sphere(.08, 'enamelWhite', 0, .08, 0, { sy: 1.1, seg: 10, seg2: 8 }); f.sphere(.065, 'enamelWhite', 0, .22, 0, { seg: 10, seg2: 8 }); K.sw(f, [[.05, .14, .02, .018], [.07, .24, .04, .016], [.06, .29, .05, .018]], 'enamelWhite', { seg: 6 }); wb(f, .09, .02, .02, 'redCloth', 0, .15, .05); f.sphere(.015, 'gold', 0, .14, .07, { seg: 6 }); wb(f, .05, .04, .01, 'gold', 0, .03, .08); [-1, 1].forEach(s => { f.cone(.022, .04, 'enamelWhite', s * .04, .27, 0, { seg: 4 }); f.sphere(.007, 'black', s * .022, .23, .058, { seg: 4, seg2: 3 }); }); };
   D.kokeshi = f => { turned(f, [[0, 0], [.85, 0], [1, .1], [.85, .5], [.75, .9], [.5, 1], [0, 1]], .035, .17, 'kiri', 0, 0, 0, { seg: 10 }); f.sphere(.045, 'kiri', 0, .21, 0, { seg: 10, seg2: 8 }); f.sphere(.046, 'black', 0, .225, -.008, { sy: .8, seg: 10, seg2: 6 }); for (let k = 0; k < 3; k++) K.tor(f, .032 - k * .002, .004, k % 2 ? 'redCloth' : '#3a6a3a', 0, .05 + k * .04, 0, { rx: PI / 2, seg: 10 }); };
@@ -315,8 +318,8 @@ window.MMG = window.MMG || {};
   D.blueprint = f => { wb(f, .6, .004, .45, 'clothBlue', 0, 0, 0, { ry: .1 }); for (let k = 0; k < 6; k++) wb(f, .5, .001, .004, 'white', 0, .004, -.18 + k * .07, { ry: .1 }); for (let k = 0; k < 4; k++) wb(f, .004, .001, .38, 'white', -.2 + k * .13, .004, 0, { ry: .1 }); f.cyl(.025, .025, .45, 'clothBlue', -.32, .0, 0, { rx: PI / 2, seg: 8 }); };
   D.gears = f => { [[0, 0, .1], [.12, .04, .06], [-.08, .06, .05]].forEach(([x, z, r]) => { f.cyl(r, r, .015, 'brass', x, 0, z, { seg: 12 }); const n = Math.round(r * 120); for (let k = 0; k < n; k++) { const a = k / n * TAU; wb(f, .012, .015, .01, 'brass', x + Math.cos(a) * r, 0, z + Math.sin(a) * r, { ry: -a }); } f.cyl(.008, .008, .03, 'iron', x, 0, z, { seg: 6 }); }); };
   D.cards = f => { for (let k = 0; k < 6; k++) wb(f, .06, .003, .09, k % 2 ? 'white' : 'paper', k * .03, k * .001, (k % 3) * .02, { ry: k * .4 }); };
-  D.decanter = f => { f = f.sub(0, .005, 0); turned(f, [[0, 0], [.85, 0], [1, .15], [.95, .4], [.35, .6], [.3, .85], [.4, .88], [.35, .9], [0, .9]], .07, .24, 'glass', 0, 0, 0, { seg: 12 }); f.sphere(.025, 'glass', 0, .245, 0, { seg: 8, seg2: 6 }); turned(f, [[0, 0], [.6, 0], [.7, .5], [.3, .6], [.2, .1]], .045, .06, '#5a1818', 0, .005, 0, { seg: 10 }); turned(f, TURN.wine, .03, .09, 'glass', .12, 0, .02, { seg: 10 }); };
-  D.barCart = f => { f.block(.7, .4); wb(f, .7, .025, .4, 'mahogany', 0, .3, 0); wb(f, .7, .02, .4, 'mahogany', 0, .72, 0); pl(f, .66, .36, 'mirror', 0, .742, 0, { rx: -PI / 2, y: 0 }); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.cyl(.012, .012, .82, 'brass', a * .33, .05, b * .18, { seg: 6 }); }); [-1, 1].forEach(a => { f.cyl(.05, .05, .015, 'black', a * .33, .05, .18 - .0075, { rx: PI / 2, seg: 10 }); }); K.sw(f, [[-.33, .85, -.18, .01], [-.33, .9, -.1, .01], [-.33, .9, .1, .01], [-.33, .85, .18, .01]], 'brass', { seg: 5 }); D.decanter(f.sub(-.15, .74, 0)); turned(f, TURN.bottle, .04, .28, 'plantDark', .2, .74, .05, { seg: 8 }); turned(f, TURN.bottle, .035, .25, '#7a5a20', .1, .32, .05, { seg: 8 }); };
+  D.decanter = f => { MMG.useSpot && MMG.useSpot(f, 'drink', { y: .14, r: .18, data: { drink: 'spirit' } }); f = f.sub(0, .005, 0); turned(f, [[0, 0], [.85, 0], [1, .15], [.95, .4], [.35, .6], [.3, .85], [.4, .88], [.35, .9], [0, .9]], .07, .24, 'glass', 0, 0, 0, { seg: 12 }); f.sphere(.025, 'glass', 0, .245, 0, { seg: 8, seg2: 6 }); turned(f, [[0, 0], [.6, 0], [.7, .5], [.3, .6], [.2, .1]], .045, .06, '#5a1818', 0, .005, 0, { seg: 10 }); turned(f, TURN.wine, .03, .09, 'glass', .12, 0, .02, { seg: 10 }); };
+  D.barCart = f => { f.block(.7, .4); MMG.useSpot && MMG.useSpot(f, 'drink', { y: .8, r: .3, data: { drink: 'spirit' } }); wb(f, .7, .025, .4, 'mahogany', 0, .3, 0); wb(f, .7, .02, .4, 'mahogany', 0, .72, 0); pl(f, .66, .36, 'mirror', 0, .742, 0, { rx: -PI / 2, y: 0 }); [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.cyl(.012, .012, .82, 'brass', a * .33, .05, b * .18, { seg: 6 }); }); [-1, 1].forEach(a => { f.cyl(.05, .05, .015, 'black', a * .33, .05, .18 - .0075, { rx: PI / 2, seg: 10 }); }); K.sw(f, [[-.33, .85, -.18, .01], [-.33, .9, -.1, .01], [-.33, .9, .1, .01], [-.33, .85, .18, .01]], 'brass', { seg: 5 }); D.decanter(f.sub(-.15, .74, 0)); turned(f, TURN.bottle, .04, .28, 'plantDark', .2, .74, .05, { seg: 8 }); turned(f, TURN.bottle, .035, .25, '#7a5a20', .1, .32, .05, { seg: 8 }); };
   D.bunting = (f, w, y) => { wb(f, w, .015, .015, 'rope', 0, y, 0); };
   D.flowerBed = (f, w) => { f.block(w, .6); wb(f, w, .28, .6, 'brick', 0, 0, 0, { local: false }); wb(f, w + .06, .04, .66, 'stoneGrey', 0, .28, 0, { local: false }); wb(f, w - .1, .05, .5, 'dirt', 0, .26, 0, { local: false }); for (let k = 0; k < w * 4; k++) { const x = -w / 2 + .12 + k * .25, z = (k % 2) * .15 - .07; sw(f, [[x, .3, z, .006], [x + .02, .45, z, .005], [x, .55, z + .02, .004]], 'plant', { seg: 3 }); f.sphere(.06, 'plant', x, .4, z, { sy: .6, seg: 6, seg2: 4 }); f.sphere(.04, k % 3 ? 'redCloth' : '#e8d070', x, .56, z + .02, { seg: 6, seg2: 4 }); } };
   D.wicker = f => { f.block(.6, .6); lt(f, [[0, 0], [.26, 0], [.32, .4], [.3, .42], [0, .42]], 'bamboo', 0, 0, 0, { seg: 12 }); for (let k = 0; k < 5; k++) K.tor(f, .27 + k * .012, .006, 'bamboo', 0, .06 + k * .08, 0, { rx: PI / 2, seg: 14 }); lt(f, [[.3, 0], [.36, .35], [.42, .62], [.4, .64], [.33, .35], [.28, 0]], 'bamboo', 0, .42, -.05, { seg: 20, sz: .7, phi: PI / 2 - .45, arc: PI + .9 }); cushion(f, .5, .5, .07, 'chintz', 0, .42, .02, { r: .1 }); };
@@ -944,6 +947,14 @@ window.MMG = window.MMG || {};
     }
   }
   F.wallDecor = wallDecor;
+  /* 钢琴：放得下三角钢琴、又抽中的话放三角钢琴（三角钢琴要离墙 2.2m 的空地），否则靠墙放一台立式钢琴（1.1m 进深，连琴凳）。
+   * o.grandP：放三角钢琴的机会；o.upright：只放立式；o.depth：三角钢琴要的进深。返回演奏者的座位（音乐会用），放不下返回 null */
+  F.piano = (kit, room, ctx, o = {}) => {
+    const rng = ctx.rng;
+    if (!o.upright && rng() < (o.grandP != null ? o.grandP : .6)) { const g = F.against(kit, room, 1.6, { blockDecor: true, depth: o.depth || 2.2, rng }); if (g) return P.piano(g); }
+    const u = F.against(kit, room, 1.5, { blockDecor: true, depth: 1.1, rng }); if (u) return P.uprightPiano(u, o);
+    return null;
+  };
   /* 沙发组的座位：c 为沙发组的中心 Frame；sofa = [z, w]，arms = [[x, z, ry], …]，tz = 茶几的 z */
   F.regLounge = (ctx, c, o) => {
     const sf = c.sub(0, 0, o.sofa[0], PI), seats = [];
@@ -1030,7 +1041,7 @@ window.MMG = window.MMG || {};
     { const m = c.world(0, 0, -.5); ctx.loungeCenter = [m.x, m.z]; const b = c.world(0, 0, -3); ctx.loungeBack = Math.atan2(b.x - m.x, b.z - m.z); }
     P.table(c.sub(0, 0, -.5), { w: 1.2, d: .6, h: .45, wood: 'walnut' }); D.sakeSet(c.sub(.3, .45, -.5)); D.cards(c.sub(-.2, .45, -.5));
     P.rug(c.sub(0, 0, -.3), { w: 3.6, d: 2.6, mat: 'carpetRed' });
-    const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi && ctx.rng() < .7) ctx.piano = P.piano(pi.sub(0, 0, 0, 0));
+    ctx.piano = F.piano(kit, room, ctx); // 起居室一定有一台钢琴（三角的放不下就放立式）
     const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); D.gramophone(gr.sub(0, .7, 0)); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .4, rng: ctx.rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; }

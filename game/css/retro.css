@@ -219,7 +219,7 @@ body.retro .front .lang-switch { top: calc(var(--u) * 10); right: calc(var(--u) 
 body.retro .lang-switch button { color: #181425; padding: 0 calc(var(--u) * 5); }
 
 /* ---------- 新的案件 / 档案 / 说明 / 设置：一张张案卷纸 ---------- */
-body.retro #scrSetup .title-inner, body.retro #scrArchive .title-inner, body.retro #scrHowto .title-inner, body.retro #scrSettings .title-inner { min-height: 0; margin: calc(var(--u) * 12) auto; padding: calc(var(--u) * 10) calc(var(--u) * 14) calc(var(--u) * 16); color: #181425; text-shadow: none; }
+body.retro #scrSetup .title-inner, body.retro #scrArchive .title-inner, body.retro #scrSaves .title-inner, body.retro #scrHowto .title-inner, body.retro #scrSettings .title-inner { min-height: 0; margin: calc(var(--u) * 12) auto; padding: calc(var(--u) * 10) calc(var(--u) * 14) calc(var(--u) * 16); color: #181425; text-shadow: none; }
 body.retro .scr-head { gap: calc(var(--u) * 8); border-bottom: calc(var(--u) * 2) solid #181425; box-shadow: 0 calc(var(--u) * 2) 0 #ead4aa, 0 calc(var(--u) * 3) 0 #181425; padding-bottom: calc(var(--u) * 4); margin-bottom: calc(var(--u) * 6); }
 body.retro .scr-head h2 { color: #181425; letter-spacing: 0; }
 body.retro .back { color: #181425; }
@@ -313,3 +313,21 @@ body.retro .ev.stmt { background: #e8b796; }
 body.retro .dlg-text .cred { color: #a22633; font-family: var(--px10); font-size: var(--f10); margin-top: calc(var(--u) * 2); letter-spacing: 0; }
 body.retro .tm-line { margin: 0 0 calc(var(--u) * 2); }
 body.retro .tm-line.broken small { color: #a22633; font-family: var(--px10); font-size: var(--f10); }
+/* 继续调查：存档列表 */
+body.retro .scr-note { font-family: var(--px10); font-size: var(--f10); line-height: 1.6; color: #733e39; margin: calc(var(--u) * 5) 0 0; }
+body.retro .save-act { gap: calc(var(--u) * 4); }
+body.retro #scrSaves .btn-plain { color: #181425; }
+body.retro #scrSaves .btn-plain:active { color: #ead4aa; }
+body.retro #scrSaves .btn-plain.confirm { color: #a22633; }
+body.retro .save-row .arch-rank { color: #733e39; }
+/* 趣味互动的提示：去掉纸条边框，奶油色字 + 1u 硬阴影，像画面上的人名标签 */
+body.retro .prompt.fun { border-image: none; border: 0; background: none; box-shadow: none; color: #ead4aa; text-shadow: var(--sh); }
+/* 自己弹钢琴：琴键尺寸、字号都按 UI 像素取整（像素字不糊） */
+body.retro .pk-wrap { gap: calc(var(--u) * 4); }
+body.retro .pk-keys { gap: var(--u); padding: calc(var(--u) * 2); background: #181425; }
+body.retro .pk { width: calc(var(--u) * 18); height: calc(var(--u) * 40); padding: calc(var(--u) * 7) 0 calc(var(--u) * 3); background: #ead4aa; color: #181425; }
+body.retro .pk.on { background: #e8b796; transform: translateY(calc(var(--u) * 2)); }
+body.retro .pk b { font-family: var(--px12); font-size: var(--f12); line-height: 1; font-weight: normal; }
+body.retro .pk-dot { top: calc(var(--u) * -5); width: calc(var(--u) * 2); height: calc(var(--u) * 2); margin-left: calc(var(--u) * -1); background: #a22633; }
+body.retro .pk kbd { font-family: var(--px8); font-size: var(--f8); }
+body.retro .pk-help { font-family: var(--px10); font-size: var(--f10); line-height: 1.6; color: #ead4aa; text-shadow: var(--sh); }

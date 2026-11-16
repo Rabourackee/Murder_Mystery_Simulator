@@ -295,6 +295,8 @@ MMG.L = MMG.L || {};
     P.lowTable(c, { w: 1.4, d: .8, tea: false }); [[-.45, .7, PI], [.45, .7, PI], [-.45, -.7, 0], [.45, -.7, 0]].forEach(([x, z, r]) => P.zabuton(c.sub(x, 0, z, r)));
     D.teaSet(c.sub(0, .36, 0), true); D.newspaper(c.sub(.4, .36, .1), ctx.era);
     const sh = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng: ctx.rng }); if (sh) { P.bookshelf(sh, { w: 1.4, h: 1.7, wood: 'hinoki' }); D.kokeshi(sh.sub(-.4, 1.7, 0)); }
+    // 旅馆的洋式谈话室：约一半放一台立式钢琴（只给客人弹着玩；聚会的“邦乐雅集”仍用筝与三味线，所以不记进 ctx.piano）
+    if (ctx.rng() < .5) F.piano(kit, room, ctx, { upright: true, wood: 'walnut' });
     const gb = F.against(kit, room, .8, { depth: .6, rng: ctx.rng }); if (gb) D.goBoard(gb);
     const rd = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (rd) { P.cabinet(rd, { w: .5, h: .7, wood: 'keyaki' }); if (ctx.era.id === 'taisho') D.gramophone(rd.sub(0, .7, 0)); else D.radio(rd.sub(0, .7, 0), ctx.era); }
     const hb = F.against(kit, room, .6, { depth: .6, rng: ctx.rng }); if (hb) { P.hibachi(hb); D.tetsubin(hb.sub(0, .38, 0)); }
@@ -322,6 +324,7 @@ MMG.L = MMG.L || {};
     t.geom(wg, 'onsenWater', 0, .43, 0, { local: true, cast: false }); // 水面低于内衬板顶 1cm
     [-1, 1].forEach(sg => { t.box(tw + .36, .05, .27, 'mossStone', 0, .52, sg * td / 2); t.box(.27, .05, td - .2, 'mossStone', sg * tw / 2, .52, 0); }); // 缘石
     t.block(tw + .3, td + .25);
+    MMG.useSpot && MMG.useSpot(t, 'soak', { y: .45, r: Math.min(tw, td) * .45, reach: 3 }); // 可以泡（fun.js）
     // 汤口：岩石上的竹筒，热汤落下
     const sp = t.sub(-tw / 2 - .1, 0, -td / 2 + .4);
     P.rock(sp.sub(0, .3, 0, .5), .4, 'mossStone'); sp.cyl(.04, .04, .6, 'bamboo', .2, .75, 0, { rz: 1.2, seg: 8 }); sp.cyl(.03, .03, .32, 'glass', .45, .45, 0, { seg: 6, cast: false });
@@ -428,6 +431,7 @@ MMG.L = MMG.L || {};
     P.chochin(az, 2.45, { white: true, i: 2 });
     kit.steam = (kit.steam || []).concat([{ x: cx, z: cz, y: y + .3, r: Math.max(rx, rz) * 1.2 }]);
     if (o) o.pool = { cx, cz, rx, rz };
+    MMG.useSpot && MMG.useSpot(kit.f.sub(cx, y, cz), 'soak', { y: .3, r: Math.min(rx, rz) * .7, reach: Math.max(rx, rz) + 2 }); // 可以泡（fun.js）
   }
 
   /* ================= 地点 ================= */
@@ -586,9 +590,10 @@ MMG.L = MMG.L || {};
 
       /* ---- 楼梯本体 ---- */
       const stA = kit.stairs(R('stairA'), { a: [X(-SW / 2), 0], b: [X(-SW / 2), -FL], y0: FY, y1: yL, w: SW - .1, rails: [S], wood: 'keyaki', riser: 'hinoki', side: 'darkTimber', rail: 'keyaki', baluster: 'darkTimber' });
-      kit.stairs(R('stairB'), { a: [X(SW / 2), -FL], b: [X(SW / 2), 0], y0: yL, y1: Y2, w: SW - .1, rails: [S], wood: 'keyaki', riser: 'hinoki', side: 'darkTimber', rail: 'keyaki', baluster: 'darkTimber' });
+      // 上段楼梯的侧板一直落到平台高度（封闭式侧板）：从下段楼梯看过去，不再能从踏步下面看到楼梯下方储物间的顶板
+      kit.stairs(R('stairB'), { a: [X(SW / 2), -FL], b: [X(SW / 2), 0], y0: yL, y1: Y2, w: SW - .1, rails: [S], wood: 'keyaki', riser: 'hinoki', side: 'darkTimber', rail: 'keyaki', baluster: 'darkTimber', fullSide: true });
       {
-        // 下段楼梯下方的地板、上段楼梯的斜底板、楼梯下的储物柜
+        // 上段楼梯下方（储物间）的地板与顶板、楼梯下的储物柜
         kit.floor(Rc(0, -FL, SW, 0), FY, 'engawa', {});
         const xa = Math.min(X(.04), X(SW - .04)), xb = Math.max(X(.04), X(SW - .04));
         JX.tris(kit, [[xa, yL - .05, -FL], [xb, yL - .05, -FL], [xb, yL - .05, -.05], [xa, yL - .05, -.05]], 'hinoki', { cast: false });
@@ -1226,8 +1231,9 @@ MMG.L = MMG.L || {};
     ts.box(1.7, .1, .38, 'darkTimber', 0, 0, 0); [-1, 1].forEach(s => ts.box(.08, .2, .38, 'darkTimber', s * .78, .1, 0));
     ts.box(1.6, 1.25, .05, 'darkTimber', 0, .12, 0);
     const g = new THREE.PlaneGeometry(1.42, 1.08); g.translate(0, .7, .03);
+    const gb = g.clone(); // 背面要在放置之前复制：geom 会就地变换几何体，放好之后再复制会被变换两次（以前背面飘到了楼梯口）
     ts.geom(g, MMG.localMat('tsuitate', MMG.tex('scroll'), { roughness: .9 }), 0, 0, 0, { local: true, cast: false });
-    ts.geom(g.clone(), MMG.localMat('tsuitate', MMG.tex('scroll'), { roughness: .9 }), 0, 0, 0, { local: true, cast: false, ry: PI });
+    ts.geom(gb, MMG.localMat('tsuitate', MMG.tex('scroll'), { roughness: .9 }), 0, 0, 0, { local: true, cast: false, ry: PI });
     ts.block(1.7, .38);
     // 帐场格子：柜台前的低矮格子屏（结界）
     const ch = F.against(kit, room, 1.8, { depth: 1.6, rng });

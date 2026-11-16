@@ -12,18 +12,21 @@ window.MMG = window.MMG || {};
   UI.toast = function (html, cls, ms) {
     const d = document.createElement('div'); d.className = 'toast ' + (cls || ''); d.innerHTML = html;
     $('toasts').appendChild(d);
+    if (!UI.ff && cls !== 'clue' && MMG.audio) MMG.audio.ui('note'); // 线索的提示另有铃声（findClue）
     setTimeout(() => { d.style.transition = 'opacity .5s'; d.style.opacity = 0; setTimeout(() => d.remove(), 600); }, ms || 3200);
   };
-  UI.prompt = function (text) {
+  /* cls = 'fun'：趣味互动（坐下、弹琴、喝一杯……）的提示不带底框，与调查、交谈区分开 */
+  UI.prompt = function (text, cls) {
     if (!text) { $('prompt').classList.add('hidden'); return; }
     $('promptText').textContent = text; $('prompt').classList.remove('hidden');
+    $('prompt').classList.toggle('fun', cls === 'fun');
   };
   UI.hud = function (o) {
     if (o.place != null) $('hudPlace').textContent = o.place;
     if (o.room != null) $('hudRoom').innerHTML = o.room;
     if (o.clock != null) $('hudClock').textContent = o.clock;
     if (o.phase != null) $('hudPhase').textContent = o.phase;
-    if (o.obj != null) $('hudObj').textContent = o.obj;
+    if (o.obj != null) { if (UI._obj != null && UI._obj !== o.obj && !UI.ff && MMG.audio) MMG.audio.ui('note'); UI._obj = o.obj; $('hudObj').textContent = o.obj; } // 目标变了：提示一声
   };
   UI.showHud = on => { $('hud').classList.toggle('hidden', !on); };
 
@@ -35,13 +38,13 @@ window.MMG = window.MMG || {};
   UI.setTextSpeed = v => { try { localStorage.setItem('mmg.textSpeed', v); } catch (e) { } };
   const charMs = () => TS_MS[UI.textSpeed()];
   /* 逐字打出：el 里先放 head，再一个字一个字地加；返回 {done()} 以便跳过 */
-  function typeInto(el, head, full, tail, onDone) {
+  function typeInto(el, head, full, tail, onDone, vo) {
     const ms = charMs();
     el.innerHTML = head;
     const tt = document.createElement('span'); el.appendChild(tt);
     let i = 0, iv = null;
     const done = () => { if (iv) clearInterval(iv); iv = null; el.innerHTML = head + esc(full) + (tail || ''); onDone && onDone(); };
-    if (!ms || UI.ff) { done(); return null; }
+    if (!ms || UI.ff) { if (!UI.ff && MMG.audio && vo !== false) MMG.audio.speak(vo || 'narr', full); done(); return null; }
     let hold = 0;
     iv = setInterval(() => {
       if (hold > 0) { hold--; return; } // 标点之后稍停一拍
@@ -49,7 +52,7 @@ window.MMG = window.MMG || {};
       tt.textContent = full.slice(0, i);
       const ch = full[i - 1];
       if (/[。！？]/.test(ch)) hold = 6; else if (/[，、：；]/.test(ch)) hold = 3; else if (ch === '…' && full[i] !== '…') hold = 5;
-      if (i % 3 === 0 && MMG.audio) MMG.audio.blip();
+      if (MMG.audio && vo !== false) MMG.audio.voice(vo || 'narr', ch, full[i]);
       if (i >= full.length) done();
     }, ms);
     return { done, get iv() { return iv; } };
@@ -62,6 +65,8 @@ window.MMG = window.MMG || {};
     $('dlgOpts').innerHTML = ''; $('dlgText').innerHTML = '';
     $('dialogue').classList.remove('narr', 'thought', 'noface');
     UI._unread = false; UI._pendingSpk = null;
+    UI._voice = UI.voiceFor(p);
+    if (!UI.dlgActive && !UI.ff && MMG.audio) MMG.audio.ui('open');
     UI.dlgActive = true;
   };
   UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = p.role; };
@@ -71,7 +76,21 @@ window.MMG = window.MMG || {};
     if (UI._unread) { UI._pendingSpk = x || { narr: true }; return; }
     applySpeaker(x);
   };
+  /* 说话声：人物 → 他的声线；旁白 → 笔尖划纸；心里话 → 闷声；几个人 → 嘈杂 */
+  UI.voiceFor = function (x) {
+    if (!x || x.narr || x.alive === false) return 'narr';
+    if (x.thought) return 'thought';
+    if (x.voice) return typeof x.voice === 'string' ? x.voice : MMG.audio.voiceOf(personOf(x.voice) || x.voice);
+    return MMG.audio.voiceOf(personOf(x) || x);
+  };
+  // 没有 pid 的临时对象（例如搜查时的侦探）按名字找回真人，好用同一副嗓音
+  function personOf(x) {
+    if (x && x.pid) return x;
+    const C = MMG.game && MMG.game.C; if (!C || !x || !x.name) return null;
+    return C.people.find(p => p.name === x.name) || null;
+  }
   function applySpeaker(x) {
+    UI._voice = UI.voiceFor(x);
     const d = $('dialogue');
     d.classList.toggle('narr', !!(x && x.narr));
     d.classList.toggle('thought', !!(x && x.thought));
@@ -88,7 +107,7 @@ window.MMG = window.MMG || {};
       const el = $('dlgText');
       const mark = document.createElement('span'); mark.className = 'dlg-next'; mark.textContent = '▼'; el.appendChild(mark);
       const t0 = performance.now();
-      const fin = () => { removeEventListener('keydown', kd, true); $('dialogue').removeEventListener('click', ck); mark.remove(); UI.waitingNext = false; UI._unread = false; res(); };
+      const fin = () => { removeEventListener('keydown', kd, true); $('dialogue').removeEventListener('click', ck); mark.remove(); UI.waitingNext = false; UI._unread = false; if (MMG.audio) MMG.audio.ui('next'); res(); };
       const ok = () => !typing && performance.now() - t0 > 120 && performance.now() - (UI._skipT || 0) > 90;
       const kd = e => { if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') && ok()) { e.preventDefault(); e.stopPropagation(); fin(); } };
       const ck = () => { if (typing) { UI.skipTyping(); return; } if (ok()) fin(); };
@@ -113,7 +132,7 @@ window.MMG = window.MMG || {};
       const head = ask ? `<span class="ask">${esc(T('youAsk', { q: ask }))}</span>` : '';
       let tw = null;
       const fin = () => { typing = null; UI._unread = true; res(); };
-      tw = typeInto(el, head, full, note ? `<span class="note">${note}</span>` : '', fin);
+      tw = typeInto(el, head, full, note ? `<span class="note">${note}</span>` : '', fin, UI._voice);
       if (tw) typing = { done: () => tw.done(), stop: () => { if (tw.iv) clearInterval(tw.iv); typing = null; } };
     });
   }
@@ -130,7 +149,7 @@ window.MMG = window.MMG || {};
     UI.curOpts = opts;
     UI._unread = false; // 选项本身就是“等玩家”
   };
-  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); $('dialogue').classList.remove('narr', 'thought', 'noface'); UI._unread = false; UI._pendingSpk = null; UI.dlgActive = false; UI.curOpts = null; if (typing) typing.stop(); };
+  UI.dlgClose = function () { if (UI.dlgActive && !UI.ff && MMG.audio) MMG.audio.ui('close'); $('dialogue').classList.add('hidden'); $('dialogue').classList.remove('narr', 'thought', 'noface'); UI._unread = false; UI._pendingSpk = null; UI.dlgActive = false; UI.curOpts = null; if (typing) typing.stop(); };
 
   /* ---------- 过场叙事 ---------- */
   UI.cine = function (cards) {
@@ -143,6 +162,7 @@ window.MMG = window.MMG || {};
       for (const c of cards) {
         if (c.cam && MMG.game) c.cam();
         if (c.fx) c.fx();
+        if (c.black && c.ch && MMG.audio) MMG.audio.ui('chapter'); // 黑底的章节 / 时刻卡：低沉的一声
         box.classList.toggle('blackout', !!c.black);
         const card = $('cineCard'); card.className = 'cine-card' + (c.center || c.black ? ' center' : '') + (c.say ? ' say' : '') + (c.say && !c.say.face ? ' noface' : '') + (c.letter ? ' letter' : '');
         $('cineCh').textContent = c.ch || ''; $('cineSub').textContent = c.sub || '';
@@ -154,12 +174,12 @@ window.MMG = window.MMG || {};
           // 说话的卡片：名字先出现，台词逐字打出
           t.innerHTML = `<b class="cine-who">${esc(c.say.name || '')}</b>`;
           const sp = document.createElement(c.say.act ? 'i' : 'span'); t.appendChild(sp);
-          ct = typeInto(sp, '', c.say.act ? c.text : '“' + c.text + '”', '', null);
+          ct = typeInto(sp, '', c.say.act ? c.text : '“' + c.text + '”', '', null, c.say.act ? 'narr' : UI.voiceFor(c.say.voice ? { voice: c.say.voice } : { name: c.say.name }));
         } else if (c.html || c.center || c.black && !c.text) t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
         else {
           // 旁白：逐字打出，打完再把引号里的话染色
           const full = c.text || '';
-          ct = typeInto(t, '', full, '', () => { t.innerHTML = esc(full).replace(/“([^”]*)”/g, '<q>“$1”</q>'); });
+          ct = typeInto(t, '', full, '', () => { t.innerHTML = esc(full).replace(/“([^”]*)”/g, '<q>“$1”</q>'); }, 'narr');
         }
         UI._cineTyping = ct;
         t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
@@ -177,7 +197,7 @@ window.MMG = window.MMG || {};
       const box = $('cine');
       let done = false;
       const skip = () => { const ct = UI._cineTyping; if (ct && ct.iv) { ct.done(); return true; } return false; };
-      const fin = () => { if (done) return; if (skip()) return; done = true; box.removeEventListener('click', fin); removeEventListener('keydown', kd); res(); };
+      const fin = () => { if (done) return; if (skip()) return; done = true; box.removeEventListener('click', fin); removeEventListener('keydown', kd); if (MMG.audio && !auto) MMG.audio.ui('next'); res(); };
       const kd = e => { if (e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') { e.preventDefault(); fin(); } };
       setTimeout(() => { box.addEventListener('click', fin); addEventListener('keydown', kd); }, 350);
       if (auto) setTimeout(() => { skip(); fin(); }, auto);
@@ -223,10 +243,12 @@ window.MMG = window.MMG || {};
     $('modal').classList.remove('hidden');
     $('modalBox').innerHTML = `<button class="modal-close" id="mClose">✕ Esc</button>` + html;
     $('mClose').onclick = () => UI.closeModal();
+    if (!UI.modalOpen && !UI.ff && MMG.audio) MMG.audio.ui('open');
     UI.modalOpen = true; UI._onClose = onClose;
   };
   UI.closeModal = function () {
     if (UI.modalLocked) return;
+    if (UI.modalOpen && MMG.audio) MMG.audio.ui('close');
     $('modal').classList.add('hidden'); UI.modalOpen = false;
     if (UI._onClose) { const f = UI._onClose; UI._onClose = null; f(); }
   };
@@ -266,7 +288,7 @@ window.MMG = window.MMG || {};
     document.querySelectorAll('.ev .mark').forEach(b => b.onclick = e => {
       e.stopPropagation();
       const c = C.clueByNo[+b.dataset.no];
-      if (pickMode) { pickMode.pick(c); return; }
+      if (pickMode) { MMG.audio && MMG.audio.ui('present'); pickMode.pick(c); return; }
       c.mark = !c.mark; UI.notebook('evidence');
     });
   };
@@ -302,7 +324,8 @@ window.MMG = window.MMG || {};
     const G = MMG.game, C = G.C, kit = G.world.kit;
     const rooms = kit.rooms.filter(r => !r.outdoor && r.name);
     const levels = [...new Set(rooms.filter(r => !r.ramp).map(r => r.level || 0))].sort();
-    let lv = UI._mapLv != null && levels.includes(UI._mapLv) ? UI._mapLv : (G.world.minimap.level || 0);
+    // 每次打开都先显示玩家所在的楼层（上了二楼就看二楼）
+    let lv = levels.includes(G.world.minimap.level || 0) ? (G.world.minimap.level || 0) : levels[0];
     const lvName = l => l < 0 ? T('map2.basement') + (l < -1 ? -l : '') : T('map2.floorN', { n: l + 1 });
     const group = (r) => r.id.startsWith('gr_') ? 2 : C.plan.special.some(s => s.id === r.id) ? 0 : C.plan.commons.some(s => s.id === r.id) ? 1 : 3;
     const heads = ['主要房间', '公共空间', '客房', '其他'];
@@ -322,7 +345,7 @@ window.MMG = window.MMG || {};
     const cv = $('bigmap');
     const drawLv = () => { G.world.minimap.draw(cv, lv); document.querySelectorAll('.map-floors button').forEach(b => b.classList.toggle('on', +b.dataset.floor === lv)); };
     drawLv();
-    document.querySelectorAll('.map-floors button').forEach(b => b.onclick = () => { lv = UI._mapLv = +b.dataset.floor; drawLv(); });
+    document.querySelectorAll('.map-floors button').forEach(b => b.onclick = () => { lv = +b.dataset.floor; drawLv(); });
     const pick = id => { G.setWaypoint(id); UI.closeModal(); };
     document.querySelectorAll('.map-list .rm').forEach(b => b.onclick = () => pick(b.dataset.room));
     if ($('wpClear')) $('wpClear').onclick = () => { G.wp = null; UI.closeModal(); };
@@ -397,4 +420,33 @@ window.MMG = window.MMG || {};
       <div class="acc-actions"><button class="btn-plain" id="vTitle">${T('verdict.title2')}</button><span><button class="btn-plain" id="vSame">${T('verdict.sameLoc')}</button> <button class="btn-red" id="vAgain">${T('verdict.again')}</button></span></div>`, onTitle);
     $('vAgain').onclick = onAgain; $('vTitle').onclick = () => { UI._onClose = null; UI.closeModal(); onTitle(); }; $('vSame').onclick = onSame;
   };
+
+  /* ---------- 界面音 ----------
+   * 所有按钮统一在这里出声（事件捕获阶段，不必在每个按钮上单独写）：
+   *   对话选项 → 笔尖一点；红色印章（新的案件 / 继续 / 开幕 / 指认）与舞台、侦探卡片 → 盖章；
+   *   页签与楼层 → 翻页；不能按的按钮 → 低声提示；其它 → 纸面按钮。鼠标移到新的按钮上 → 极轻的一声 */
+  const SND_SEL = 'button, .rm, [data-go], [data-tab], [data-floor], .ev.pickable';
+  const sndKind = el => {
+    if (el.disabled || el.classList.contains('used') || el.classList.contains('locked')) return 'deny';
+    if (el.closest('#dlgOpts') || el.closest('.acc-opts') || el.closest('.sol-opts')) return 'select';
+    if (el.matches('.start-btn, .hbtn.accuse, .btn-red, .fm.main, .loc, .det')) return 'stamp';
+    if (el.matches('[data-tab], [data-at], [data-floor], .tabs button, .map-floors button')) return 'page';
+    return 'click';
+  };
+  document.addEventListener('pointerdown', e => {
+    if (!MMG.audio || UI.ff) return;
+    const el = e.target.closest && e.target.closest(SND_SEL); if (!el) return;
+    MMG.audio.ui(sndKind(el));
+  }, true);
+  let hovEl = null;
+  document.addEventListener('pointerover', e => {
+    if (!MMG.audio || !e.target.closest) return;
+    const el = e.target.closest(SND_SEL);
+    if (el === hovEl) return; hovEl = el;
+    if (el && !el.disabled) MMG.audio.ui('hover');
+  }, true);
+  // 滑块（设置里的音量、灵敏度）：拖动时轻轻“嘀嘀”
+  document.addEventListener('input', e => { if (MMG.audio && e.target && e.target.type === 'range') MMG.audio.ui('tick'); }, true);
+  // 键盘选对话选项（1–9）也出声
+  document.addEventListener('keydown', e => { if (UI.curOpts && /^Digit[1-9]$/.test(e.code) && MMG.audio && !UI.ff) MMG.audio.ui('select'); }, true);
 })();

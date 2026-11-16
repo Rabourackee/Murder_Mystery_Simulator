@@ -167,7 +167,7 @@ MMG.LOC = MMG.LOC || {};
     // 长桌（写信、下棋、读报）
     const lt = F.against(kit, room, 2.4, { depth: 1.0, rng, gap: .6 });
     if (lt) { P.table(lt, { w: 2.4, d: 1.0, h: .78, wood: 'walnut' }); [-.7, .1, .8].forEach(x => P.chair(lt.sub(x, 0, .75, PI))); D.newspaper(lt.sub(-.6, .78, 0), ctx.era); D.books(lt.sub(.5, .78, -.1), 3); D.inkwell(lt.sub(.1, .78, .2)); D.oilLamp(lt.sub(.9, .78, -.2)); }
-    const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.0, rng }); if (pi && rng() < .75) ctx.piano = P.piano(pi);
+    ctx.piano = MMG.F.piano(kit, room, { rng }, { depth: 2.0, grandP: .5 }); // 山庄的起居室：立式钢琴更常见
     const gr = F.against(kit, room, .6, { blockDecor: true, depth: .45, rng }); if (gr) { P.cabinet(gr, { w: .6, h: .75 }); if (ctx.era.id !== 'taisho') D.radio(gr.sub(0, .75, 0), ctx.era); else D.gramophone(gr.sub(0, .75, 0)); }
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .45, rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; } // 停在三点十分的古董座钟
     for (let k = 0; k < 2; k++) { const bs = F.against(kit, room, 1.6, { kind: 'tall', depth: .4, rng }); if (bs) P.bookshelf(bs, { w: 1.6, h: 2.4, wood: 'walnut' }); }

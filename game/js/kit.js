@@ -250,10 +250,10 @@ window.MMG = window.MMG || {};
       return p;
     }
     /* 线段 a→b 是否被墙挡住（相机避让用），返回最近交点参数 t */
-    rayBlock(ax, az, bx, bz, y) {
+    rayBlock(ax, az, bx, bz, y, thruFurn) {
       let best = 1;
       for (const s of this.segs) {
-        if (s.tag === 'low') continue;
+        if (s.tag === 'low' || (thruFurn && s.tag === 'furn')) continue; // thruFurn：放在家具上的东西（茶具、酒瓶、人偶），不被家具自己的碰撞框挡住
         if (y != null && (y + 1.2 < s.y0 || y + .8 > s.y1)) continue;
         const t = segInter(ax, az, bx, bz, s.ax, s.az, s.bx, s.bz);
         if (t !== null && t < best) best = t;
@@ -472,7 +472,7 @@ window.MMG = window.MMG || {};
       o = o || {};
       const ax = o.a[0], az = o.a[1], bx = o.b[0], bz = o.b[1];
       const y0 = o.y0 != null ? o.y0 : room.y, y1 = o.y1;
-      room.ramp = { ax, az, bx, bz, y0, y1 };
+      room.ramp = { ax, az, bx, bz, y0, y1, w: o.w || 1.3 };
       const L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L, nx = -dz, nz = dx;
       const W = o.w || 1.3, n = Math.max(4, Math.round((y1 - y0) / .18)), run = L / n, rise = (y1 - y0) / n;
       const ry = Math.atan2(dx, dz), wood = o.wood || 'oak', riser = o.riser || wood, side = o.side || 'darkFloor';
@@ -523,6 +523,8 @@ window.MMG = window.MMG || {};
 
   function rampY(r, x, z) {
     const m = r.ramp, dx = m.bx - m.ax, dz = m.bz - m.az, L2 = dx * dx + dz * dz || 1;
+    // 楼梯间比楼梯本身宽时，楼梯两侧的窄条是楼梯间的地面，不是踏步（否则从隔壁贴着栏杆一站就被抬到楼梯上）
+    if (m.w && Math.abs((z - m.az) * dx - (x - m.ax) * dz) / Math.sqrt(L2) > m.w / 2 + .1) return r.y != null ? r.y : m.y0;
     const t = Math.max(0, Math.min(1, ((x - m.ax) * dx + (z - m.az) * dz) / L2));
     return m.y0 + (m.y1 - m.y0) * t;
   }

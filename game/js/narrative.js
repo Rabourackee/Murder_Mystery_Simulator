@@ -114,13 +114,24 @@ window.MMG = window.MMG || {};
     }); // （+key 在真正显示时才记下，见 R.play / R.cards）
     return out;
   };
+  /* 被害者的单独约谈值不值得有：谈话里透露的事（[+private]）在本案后面确实用得上（解答里有 [knew:private] 的台词），
+   * 而且不是每案都有——按种子约六成。没什么可说的案子，被害者就不会特意约侦探 */
+  R.privateWorth = function (C) {
+    if (C.N && C.N.privTalk != null) return C.N.privTalk;
+    const me = (NB().motive || {})[C.gen.motive.id] || {};
+    const rest = JSON.stringify(Object.assign({}, me, { private: null, privateMissed: null }));
+    const used = !!me.private && rest.includes('[knew:private]');
+    const v = used && MMG.rng(C.seed + '|privTalk')() < .6;
+    if (C.N) C.N.privTalk = v;
+    return v;
+  };
   const faceOf = p => { const G = MMG.game; return p && !p.group && G && G.portraits ? G.portraits[p.pid] || '' : ''; };
   R.spk = function (x) {
     if (x.narr) return { narr: true };
-    if (x.minor) return { name: x.minor, role: '', face: '' };
+    if (x.minor) return { name: x.minor, role: '', face: '', voice: { name: x.minor } };
     const p = x.p;
-    if (p.group) return { name: p.name, role: '', face: '' };
-    return { name: p.name, role: p.role || '', face: faceOf(p) };
+    if (p.group) return { name: p.name, role: '', face: '', voice: 'crowd' };
+    return { name: p.name, role: p.role || '', face: faceOf(p), voice: p };
   };
   /* 过场卡片 */
   R.cards = function (C, beats, roles, extra) {
@@ -128,7 +139,7 @@ window.MMG = window.MMG || {};
       if (x.narr) return { text: x.text, log: x.text };
       const s = R.spk(x);
       const p = x.p;
-      return { say: { name: s.name, face: s.face, act: x.act }, text: x.text, log: x.act ? x.text : s.name + '：“' + x.text + '”', fx: () => { if (p && p.ch) p.ch.talk = x.act ? 0 : Math.min(4, x.text.length * .08); } };
+      return { say: { name: s.name, face: s.face, act: x.act, voice: s.voice }, text: x.text, log: x.act ? x.text : s.name + '：“' + x.text + '”', fx: () => { if (p && p.ch) p.ch.talk = x.act ? 0 : Math.min(4, x.text.length * .08); } };
     });
   };
   /* 对话框里逐句播放；o.keep：最后一句之后不再等待（后面接选项） */
@@ -704,10 +715,10 @@ window.MMG = window.MMG || {};
         } });
       });
     },
-    /* 约见：被害者在初次见面之后约侦探晚餐前单独谈一次 */
+    /* 约见：被害者在初次见面之后约侦探晚餐前单独谈一次（只在有话可说的案子里，见 R.privateWorth） */
     async victimInvite(p) {
       const C = this.C, me = (NB().motive || {})[C.gen.motive.id] || {}, core = (NB().core || {}).appt || {};
-      if (!me.private || C.N.appts.some(a => a.kind === 'victim') || this.phase !== 'arrival') return;
+      if (!me.private || !R.privateWorth(C) || C.N.appts.some(a => a.kind === 'victim') || this.phase !== 'arrival') return;
       const limit = (this.nextEventTime ? this.nextEventTime() : C.dinnerTime) - 25;
       const t = Math.ceil((this.minutes + 45) / 10) * 10;
       if (t > limit) return;
@@ -1101,7 +1112,7 @@ window.MMG = window.MMG || {};
       for (let k = 0; k < 2; k++) {
         const ch = await choose({ step: T('narr.solve.stepCulprit'), text: core.culpritAsk }, opts);
         st.accused = st.accused || ch;
-        if (ch === truth) { st.ok.culprit = true; st.culpritTry = k; st.accused = ch; break; }
+        if (ch === truth) { MMG.audio.ui('ok'); st.ok.culprit = true; st.culpritTry = k; st.accused = ch; break; }
         const wp = ch.startsWith('p:') ? C.byPid[ch.slice(2)] : null;
         st.wrongC++;
         if (wp && wp.alive && wp !== C.V) {
@@ -1125,7 +1136,7 @@ window.MMG = window.MMG || {};
         const methods = rr.shuffle([g.core].concat(rr.shuffle(MM.TRICKS.filter(t => t.id !== g.core.id && MMG.GAME_CATS.includes(t.cat) && !g.subs.includes(t))).slice(0, 3)));
         for (let k = 0; k < 3; k++) {
           const m = await choose({ step: T('narr.solve.stepMethod'), text: core.methodAsk }, methods.map(t => ({ label: t.name + ' —— ' + t.desc.slice(0, 26) + (t.desc.length > 26 ? '…' : ''), v: t.id })));
-          if (m === g.core.id) { st.ok.method = k === 0; break; }
+          if (m === g.core.id) { MMG.audio.ui('ok'); st.ok.method = k === 0; break; }
           await play(core.methodWrong); await hit(1);
           if (st.cred <= 0) break;
           if (k === 1) { await play(core.methodGive, { t: g.core.name }); break; }
@@ -1147,7 +1158,7 @@ window.MMG = window.MMG || {};
           const c = await pickEv({ step: T('narr.solve.stepProof'), text: fill(sp.d.ask, R.vars(C, roles, null)) });
           if (c === undefined) { k--; continue; }
           if (c === null) { await play(core.noEvidence); done = true; break; }
-          if (c.no === sp.c.no) { await play(sp.d.ok); proofs++; done = true; }
+          if (c.no === sp.c.no) { MMG.audio.ui('ok'); await play(sp.d.ok); proofs++; done = true; }
           else { await hit(1); if (st.cred <= 0) break; }
         }
       }
@@ -1160,7 +1171,7 @@ window.MMG = window.MMG || {};
           for (let k = 0; k < 3; k++) {
             const c = await pickEv({ step: T('narr.solve.stepEvidence'), text: fill(core.evidenceAsk, R.vars(C, roles, null)) });
             if (c === undefined) { k--; continue; }
-            if (c && c.no === C.decisive.no) { st.ok.evidence = k === 0; await play(core.tell); if (core0.tellUse) await play(core0.tellUse); break; }
+            if (c && c.no === C.decisive.no) { MMG.audio.ui('ok'); st.ok.evidence = k === 0; await play(core.tell); if (core0.tellUse) await play(core0.tellUse); break; }
             if (c === null) { await play(core.noEvidence); break; }
             await hit(1); if (st.cred <= 0) break;
           }
@@ -1172,6 +1183,7 @@ window.MMG = window.MMG || {};
         const motives = rr.shuffle([g.motive].concat(rr.shuffle(MM.MOTIVES.filter(m => m.id !== g.motive.id)).slice(0, 3)));
         const m = await choose({ step: T('narr.solve.stepMotive'), text: fill(core.motiveAsk, R.vars(C, roles, null)) }, motives.map(x => ({ label: x.name, v: x.id })));
         st.ok.motive = m === g.motive.id;
+        if (st.ok.motive) MMG.audio.ui('ok');
         if (!st.ok.motive) { if (culprit.alive && !culprit.group) await play(core.motiveWrong); await hit(1); }
         if (me.explain) await play(me.explain);
       }
@@ -1296,6 +1308,7 @@ window.MMG = window.MMG || {};
       else await UI().say(MMG.search.flavor(C, s, true));
       UI().options([{ label: T('search.leave'), fn: close }]);
     } });
+    if (this.useOpts) opts.push(...this.useOpts(s, close));
     opts.push({ label: T('search.leave'), fn: close });
     UI().options(opts);
   };

@@ -181,7 +181,7 @@ window.MMG = window.MMG || {};
   /* 台词卡：以“（”开头的是动作描写，不加引号 */
   const sayCard = (p, t) => {
     const act = /^（/.test(t), G = MMG.game;
-    return { say: { name: p.name, face: G && G.portraits ? G.portraits[p.pid] : '', act }, text: t, fx: () => { if (p.ch) p.ch.talk = act ? 0 : Math.min(4, String(t).length * .08); }, log: act ? t : p.name + '：“' + t + '”' };
+    return { say: { name: p.name, face: G && G.portraits ? G.portraits[p.pid] : '', act, voice: p }, text: t, fx: () => { if (p.ch) p.ch.talk = act ? 0 : Math.min(4, String(t).length * .08); }, log: act ? t : p.name + '：“' + t + '”' };
   };
   const narCard = t => ({ text: t, log: t });
   D.sayCard = sayCard; D.narCard = narCard;

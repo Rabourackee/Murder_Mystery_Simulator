@@ -1231,7 +1231,7 @@ MMG.L = MMG.L || {};
     P.table(c.sub(0, 0, -.45), { w: 1.2, d: .6, h: .45, wood: 'mahogany' }); D.teaSet(c.sub(.25, .45, -.45)); D.cards(c.sub(-.25, .45, -.45));
     P.rug(c.sub(0, 0, -.3), { w: 3.8, d: 2.8, mat: pk(['carpetRed', 'carpetBlue', 'carpetGreen']) });
     F.regLounge(ctx, c, { sofa: [.55, 2.2], arms: LG.arms, tz: -.45 });
-    const pi = F.against(kit, room, 1.6, { blockDecor: true, depth: 2.2, rng: ctx.rng }); if (pi) ctx.piano = P.piano(pi);
+    ctx.piano = F.piano(kit, room, ctx, { grandP: .75 }); // 沙龙一定有钢琴：三角钢琴放不下（中间有沙发组）就放立式
     const gr = F.against(kit, room, .5, { blockDecor: true, depth: .4, rng: ctx.rng }); if (gr) { P.cabinet(gr, { w: .5, h: .7 }); if (ctx.era.id === 'taisho') D.gramophone(gr.sub(0, .7, 0)); else D.radio(gr.sub(0, .7, 0), ctx.era); }
     const bc = F.against(kit, room, .8, { depth: .45, rng: ctx.rng }); if (bc) D.barCart(bc);
     const fl = F.against(kit, room, .5, { depth: .5, rng: ctx.rng }); if (fl) P.floorLamp(fl);
@@ -1578,7 +1578,7 @@ MMG.L = MMG.L || {};
         const cyy = TOP + gh * .4, rC = Math.min(.85, gh * .26);
         t2.geom(new THREE.CircleGeometry(rC, 32), clockMat(), 0, cyy, .012, Object.assign({ local: true, cast: false }, L));
         t2.torus(rC + .04, .06, trim, 0, cyy, .03, Object.assign({ seg: 32 }, L));
-        t2.box(.04, rC * .55, .02, 'black', -.01, cyy, .04, Object.assign({ rz: -.3 }, L)); t2.box(.03, rC * .8, .02, 'black', 0, cyy, .045, Object.assign({ rz: 2.2 }, L));
+        MMG.clockHands(t2, 0, cyy, .04, { hl: rC * .55, ml: rC * .8, hw: .04, mw: .03, d: .02, dz: .012, layer: L && L.layer }); // 山花钟的指针跟着游戏时间走
         t2.sphere(.04, 'brass', 0, cyy, .05, L);
         [0, 1, 2, 3].forEach(k => t2.box(.16, .24, .08, trim, Math.cos(k * PI / 2) * (rC + .12), cyy + Math.sin(k * PI / 2) * (rC + .12) - .12, .04, L));
       } else {

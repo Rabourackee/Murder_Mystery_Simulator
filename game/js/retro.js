@@ -71,7 +71,7 @@ window.MMG = window.MMG || {};
   }
   // 哪些元素用哪种边框（全部挂在 body.retro 下；后面的组覆盖前面的组）
   const USE = {
-    sheet: ['.modal-box', '#scrSetup .title-inner', '#scrArchive .title-inner', '#scrHowto .title-inner', '#scrSettings .title-inner', '#loading .ld-box'],
+    sheet: ['.modal-box', '#scrSetup .title-inner', '#scrArchive .title-inner', '#scrSaves .title-inner', '#scrHowto .title-inner', '#scrSettings .title-inner', '#loading .ld-box'],
     slip: ['.fm', '#dialogue', '.hud-obj', '.prompt', '#lockHint', '.cine-card:not(.center)', '.toast', '.pause-confirm'],
     slipHi: ['.fm:hover'],
     bark: ['.label .bark'],

@@ -19,12 +19,29 @@ window.MMG = window.MMG || {};
     clear() { try { localStorage.removeItem(AKEY); } catch (e) { } MMG.collection && MMG.collection.clear(); }
   };
 
-  /* ================= 存档（单一存档位，localStorage） ================= */
-  const SKEY = 'mmg.save';
+  /* ================= 存档（每个案子一个存档位，localStorage mmg.saves，最近保存的在前） =================
+   * 同一个案件编号再存一次会覆盖它自己的那一格；最多 SAVE_MAX 格，满了丢掉最旧的。
+   * 旧版只有一格（mmg.save），第一次读取时并进来 */
+  const SKEY = 'mmg.saves', OLD_SKEY = 'mmg.save', SAVE_MAX = 8;
   MMG.saveSlot = {
-    get() { try { return JSON.parse(localStorage.getItem(SKEY) || 'null'); } catch (e) { return null; } },
-    set(rec) { try { localStorage.setItem(SKEY, JSON.stringify(rec)); return true; } catch (e) { return false; } },
-    clear(seed) { try { const r = this.get(); if (!seed || (r && r.seed === seed)) localStorage.removeItem(SKEY); } catch (e) { } }
+    list() {
+      let l = [];
+      try { l = JSON.parse(localStorage.getItem(SKEY) || '[]'); } catch (e) { l = []; }
+      if (!Array.isArray(l)) l = [];
+      try {
+        const o = JSON.parse(localStorage.getItem(OLD_SKEY) || 'null');
+        if (o && o.seed) { if (!l.some(r => r.seed === o.seed)) l.unshift(o); localStorage.setItem(SKEY, JSON.stringify(l)); }
+        localStorage.removeItem(OLD_SKEY);
+      } catch (e) { }
+      return l.filter(r => r && r.seed);
+    },
+    get(seed) { const l = this.list(); return (seed ? l.find(r => r.seed === seed) : l[0]) || null; },
+    set(rec) {
+      const l = [rec].concat(this.list().filter(r => r.seed !== rec.seed)).slice(0, SAVE_MAX);
+      for (let n = l.length; n >= 1; n--) { try { localStorage.setItem(SKEY, JSON.stringify(l.slice(0, n))); return true; } catch (e) { } } // 空间不够时丢掉最旧的几格
+      return false;
+    },
+    clear(seed) { try { const l = seed ? this.list().filter(r => r.seed !== seed) : []; localStorage.setItem(SKEY, JSON.stringify(l)); } catch (e) { } }
   };
   MMG.resumeGame = function (rec) {
     MMG.audio.start();
@@ -51,16 +68,13 @@ window.MMG = window.MMG || {};
     document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
     $('startBtn').onclick = () => MMG.startGame(sel.loc, sel.det, null); // 案件编号总是随机（重玩同一编号走事件档案的“用同一编号重玩”）
     renderArchive(); renderHowto(); renderSettings();
-    // 继续调查（存档）
-    const sv = MMG.saveSlot.get();
-    if (sv && MMG.LOC[sv.loc]) {
-      $('btnContinue').classList.remove('hidden');
-      $('continueSub').textContent = `『${sv.title}』 · ${sv.locName || ''} · ${sv.clock || ''} · ${sv.date || ''}`;
-      $('btnContinue').onclick = () => MMG.resumeGame(sv);
-    }
+    // 继续调查（存档）：只有一个案子时直接继续，有好几个时先列出来选
+    renderContinue();
     startArt();
-    // 标题音乐：浏览器要求先有一次用户操作
-    const kick = () => { MMG.audio.start(); if (!MMG.game) MMG.audio.music('title', false, 7); removeEventListener('pointerdown', kick); removeEventListener('keydown', kick); };
+    // 标题音乐：首页所有画面（封面、新的案件、档案、操作说明、设置）都是同一首 title，换画面不换曲。
+    // 先试着直接开始（回到首页、再来一案时浏览器通常已经允许发声）；不允许的话，第一次点击或按键时再开始
+    MMG.audio.start(); MMG.audio.music('title', false, 7);
+    const kick = () => { MMG.audio.start(); if (!MMG.game && MMG.audio.mood !== 'title') MMG.audio.music('title', false, 7); removeEventListener('pointerdown', kick); removeEventListener('keydown', kick); };
     addEventListener('pointerdown', kick); addEventListener('keydown', kick);
     // “再来一案”：带参数自动开始
     const m = location.hash.match(/play=(\w+),(\w+)(?:,([\w~-]+))?/);
@@ -69,11 +83,40 @@ window.MMG = window.MMG || {};
       setTimeout(() => MMG.startGame(m[1], m[2], m[3] || null), 100);
     }
   };
+  /* ================= 继续调查 ================= */
+  const usable = () => MMG.saveSlot.list().filter(r => MMG.LOC[r.loc]);
+  function renderContinue() {
+    const l = usable(), btn = $('btnContinue');
+    btn.classList.toggle('hidden', !l.length);
+    if (!l.length) return;
+    const sv = l[0];
+    if (l.length === 1) {
+      $('continueSub').textContent = `『${sv.title}』 · ${sv.locName || ''} · ${sv.clock || ''} · ${sv.date || ''}`;
+      btn.onclick = () => MMG.resumeGame(sv);
+    } else {
+      $('continueSub').textContent = T('home.continueN', { n: l.length, t: sv.title });
+      btn.onclick = () => go('scrSaves');
+    }
+  }
+  function renderSaves() {
+    const box = $('savesList'); if (!box) return;
+    const l = usable();
+    if (!l.length) { box.innerHTML = `<p class="empty">${T('home.savesNone')}</p>`; return; }
+    const detName = id => { const d = MM.DETECTIVES.find(x => x.id === id); return d ? d.title : id; };
+    box.innerHTML = `<div class="arch saves">` + l.map((r, i) => `<div class="arch-row save-row"><div class="arch-rank">${esc(T('home.locSeal.' + r.loc) || '')}</div><div class="arch-main"><b>『${esc(r.title)}』</b><small>${esc(r.locName || '')} · ${esc(detName(r.det))} · ${esc(r.clock || '')}</small><p>${T('home.savedAt', { d: esc(r.date || '') })}　No.${esc(r.seed)}</p></div><span class="save-act"><button class="btn-red" data-resume="${i}">${T('home.resume')}</button><button class="btn-plain" data-del="${i}">${T('home.del')}</button></span></div>`).join('') + `</div>`;
+    box.querySelectorAll('[data-resume]').forEach(b => b.onclick = () => MMG.resumeGame(l[+b.dataset.resume]));
+    // 删除要按两次：第一次变成“确定删除？”
+    box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+      if (!b.classList.contains('confirm')) { b.classList.add('confirm'); b.textContent = T('home.delSure'); return; }
+      MMG.saveSlot.clear(l[+b.dataset.del].seed); renderContinue();
+      if (!usable().length) go('scrFront'); else renderSaves();
+    });
+  }
   function go(id) {
     document.querySelectorAll('#title .screen').forEach(s => s.classList.toggle('on', s.id === id));
     $('title').scrollTop = 0;
     if (id === 'scrArchive') renderArchive();
-    MMG.audio && MMG.audio.blip();
+    if (id === 'scrSaves') renderSaves();
   }
   function applyStatic() {
     $('gameTitle').innerHTML = T('gameTitle');
@@ -115,7 +158,7 @@ window.MMG = window.MMG || {};
     const box = $('archiveList'); if (!box) return;
     // 两个页签：案件记录 / 成就（全部可能的要素与组合数）
     box.innerHTML = `<div class="tabs arch-tabs"><button data-at="cases">${T('collect.tabCases')}</button><button data-at="collect">${T('collect.tabCollect')}</button></div><div id="archBody"></div>`;
-    box.querySelectorAll('[data-at]').forEach(b => { b.classList.toggle('on', b.dataset.at === archTab); b.onclick = () => { archTab = b.dataset.at; renderArchive(); MMG.audio && MMG.audio.blip(); }; });
+    box.querySelectorAll('[data-at]').forEach(b => { b.classList.toggle('on', b.dataset.at === archTab); b.onclick = () => { archTab = b.dataset.at; renderArchive(); }; });
     const body = $('archBody');
     if (archTab === 'collect') { MMG.collection.render(body); return; }
     if (!l.length) { body.innerHTML = `<p class="empty">${T('home.archiveNone')}</p>`; return; }

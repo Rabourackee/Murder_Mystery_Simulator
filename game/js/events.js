@@ -244,11 +244,11 @@ window.MMG = window.MMG || {};
     const pre = !ev.after && ev.kind !== 'dinner' && !ev.done;
     if (pre) {
       if (!ev.room) ev.room = E.room(this, ev.kind);
-      if (this.minutes >= ev.time - 10 && !this.eventCalled) { this.eventCalled = true; this.updateHud(); UI().toast(esc(E.callText(this, ev))); }
+      if (this.minutes >= ev.time - 10 && !this.eventCalled) { this.eventCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(esc(E.callText(this, ev))); }
       if ((this.eventCalled && room && room.id === ev.room.id && this.minutes >= ev.time - 10) || this.minutes >= ev.time + 25) this.socialEvent();
       return;
     }
-    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); UI().toast(T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name })); }
+    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name })); }
     if ((this.dinnerCalled && room && room.id === C.plan.spawn.dinner) || this.minutes >= C.dinnerTime + 40) this.dinner();
   };
   // 下一个整点事件的时刻（助手的“等一会儿”用）

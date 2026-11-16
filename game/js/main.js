@@ -93,21 +93,21 @@ window.MMG = window.MMG || {};
         if (e.code === 'Tab') { e.preventDefault(); ui.notebook(); }
         if (e.code === 'KeyM') ui.bigMap();
         if (e.code === 'KeyE' || e.code === 'Space') { e.preventDefault(); this.interact(); }
-        if (e.code === 'KeyQ') this.insight();
+        if (e.code === 'KeyQ') { MMG.audio.ui('skill'); this.insight(); }
         if (e.code === 'KeyT') this.waitSkip();
-        if (e.code === 'KeyV') this.toggleView();
-        if (e.code === 'KeyN') this.toggleMusic();
+        if (e.code === 'KeyV') { MMG.audio.ui('toggle'); this.toggleView(); }
+        if (e.code === 'KeyN') { MMG.audio.ui('toggle'); this.toggleMusic(); }
       });
       $('btnNotebook').onclick = () => UI().notebook();
       $('btnMap').onclick = () => UI().bigMap();
-      $('btnInsight').onclick = () => this.insight();
+      $('btnInsight').onclick = () => { MMG.audio.ui('skill'); this.insight(); };
       $('btnAccuse').onclick = () => this.beginDeduction();
       $('btnWait').onclick = () => this.waitSkip();
       $('btnMenu').onclick = () => this.pauseMenu(); // 视角与音乐的开关在暂停菜单里（V / N 键照旧可用）
       // 第一人称时按 Esc，浏览器会先解除鼠标锁定（不一定产生按键事件）：此时打开暂停菜单
       document.addEventListener('pointerlockchange', () => {
         const ui = UI(), w = this.world;
-        if (!document.pointerLockElement && w && w.view === 'fp' && w.controlsOn && !ui.modalOpen && !ui.dlgActive && !ui.cineActive && !this.ff) this.pauseMenu();
+        if (!document.pointerLockElement && w && w.view === 'fp' && w.controlsOn && !ui.modalOpen && !ui.dlgActive && !ui.cineActive && !this.ff && !this.pianoMode && !(this._noPauseUntil > performance.now())) this.pauseMenu(); // 弹琴时放开鼠标不算
       });
     }
     toggleView() { const w = this.world; w.setView(w.view === 'fp' ? 'tp' : 'fp'); this.updateToggles(); UI().toast(T('viewToast.' + w.view)); }
@@ -252,7 +252,11 @@ window.MMG = window.MMG || {};
       }
       // 交互提示
       this.target = busy ? null : this.findTarget();
-      UI().prompt(this.target ? this.target.label : null);
+      // 准星对准一个新的可调查对象：轻轻“嘀”一声
+      const tt = this.target, tk = tt ? (tt.s || tt.p || tt.it || tt.c || tt.label) : null;
+      if (tk && tk !== this._tk && !UI().ff) MMG.audio.ui('aim');
+      this._tk = tk;
+      UI().prompt(this.target ? this.target.label : null, this.target && this.target.type === 'use' ? 'fun' : '');
       $('crosshair').classList.toggle('on', !!this.target);
       this.updateWaypoint();
       // 排队的事件（对话 / 过场结束后才执行）
@@ -301,7 +305,7 @@ window.MMG = window.MMG || {};
         const dx = x - pp.x, dz = z - pp.z, d = Math.hypot(dx, dz);
         if (d > r) return;
         if (Math.abs(y - (pp.y + 1.1)) > 2.2) return;                       // 别的楼层
-        if (d > .5 && kit.rayBlock(pp.x, pp.z, x, z, pp.y) < .92) return; // 隔着墙
+        if (d > .5 && kit.rayBlock(pp.x, pp.z, x, z, pp.y, true) < .92) return; // 隔着墙（家具的碰撞框不算：桌上的茶具、沙发缝隙这些点本来就在家具的占地里）
         let score;
         if (fp) {
           const vx = x - ray.o.x, vy = y - ray.o.y, vz = z - ray.o.z;
@@ -328,6 +332,8 @@ window.MMG = window.MMG || {};
         const done = C.discovered && s.searched >= (this.hasDeep(s) ? 2 : 1);
         consider(s.x, s.y, s.z, 1.9, s.kind === 'door' ? .22 : .34, { type: 'search', s, label: (C.discovered ? T('prompt.search', { n: s.label }) : T('prompt.look', { n: s.label })) + (done ? ' ' + T('prompt.searched') : '') });
       });
+      // 趣味互动（fun.js）：坐下、弹琴、打电话、上发条、泡汤、喝一杯、睡觉
+      (kit.useTargets || []).forEach(u => consider(u.x, u.y, u.z, u.reach, u.r, { type: 'use', u, label: MMG.FUN ? MMG.FUN.label(u) : u.kind }));
       return best;
     }
     hasDeep(s) { return /door|window|floor/.test(s.kind) ? false : true; }
@@ -338,6 +344,7 @@ window.MMG = window.MMG || {};
       else if (t.type === 'clue') this.inspectClue(t.c);
       else if (t.type === 'item') this.lookItem(t.it);
       else if (t.type === 'search') this.searchSpot(t.s);
+      else if (t.type === 'use') this.useThing(t.u);
     }
     updateHud() {
       const C = this.C, kit = this.world.kit;
@@ -361,14 +368,19 @@ window.MMG = window.MMG || {};
     /* ---------- 目的地（见取图上点选） ---------- */
     setWaypoint(roomId) {
       const r = this.world.kit.roomById[roomId];
+      if (r) MMG.audio.ui('pencil');
       this.wp = r ? { room: r } : null;
       if (r) UI().toast(T('map2.dest', { r: r.name }));
     }
     updateWaypoint() {
       const el = $('waypoint'), w = this.world;
-      if (!this.wp || UI().cineActive) { el.classList.add('hidden'); w.wpPath = null; return; }
+      if (!this.wp) { el.classList.add('hidden'); w.wpPath = null; return; }
       const r = this.wp.room, cur = w.playerRoom, pp = w.player.pos;
-      if (cur && cur.id === r.id) { UI().toast(T('map2.arrived', { r: r.name })); this.wp = null; el.classList.add('hidden'); w.wpPath = null; return; }
+      // 到了：所在房间就是目的地，或者人已经站在目的地的平面范围里、高度也对得上（楼梯叠在大厅上、回廊等房间重叠的地方）。
+      // 过场里被带进目的地（聚会、晚餐把人领进房间）也算到了，过场结束后不再显示
+      const there = (cur && cur.id === r.id) || (MMG.pip(pp.x, pp.z, r.poly) && (r.ramp ? true : Math.abs(pp.y - (r.y || 0)) < 1.2));
+      if (there) { if (!UI().cineActive) UI().toast(T('map2.arrived', { r: r.name })); this.wp = null; el.classList.add('hidden'); w.wpPath = null; return; }
+      if (UI().cineActive) { el.classList.add('hidden'); w.wpPath = null; return; }
       let path = cur ? MMG.findPath(w.kit, cur, r) : null;
       if (!path) path = [];
       path = path.concat([[r.c[0], r.c[1]]]);
@@ -484,6 +496,7 @@ window.MMG = window.MMG || {};
       if (k === 'wait') this.minutes = Math.min(this.nextEventTime(), this.minutes + 30);
       else if (k === 'waitAfternoon') this.minutes = Math.max(this.minutes, C.day2.retire - 2);
       else this.minutes = Math.max(this.minutes, C.night2);
+      MMG.audio.clock(this.jp);
       UI().toast(k === 'wait' ? T('timeSkip.toast') : k === 'night' ? T('timeSkip.nightToast') : T('timeSkip.afternoonToast', { common: (C.plan.commons[0] || {}).name || '' }));
       this.updateHud();
     }
@@ -495,7 +508,7 @@ window.MMG = window.MMG || {};
       c.found = true; c.foundOrder = ++this.foundN; c.srcLabel = src || c.srcLabel;
       if (c.obj) c.obj.userData.sparkle.visible = false;
       UI().toast(`<b>${T('clueFound', { no: c.no })}</b> · ${esc(c.text)}`, 'clue', 4200);
-      MMG.audio.chime();
+      if (!UI().ff) { MMG.audio.pickup(); MMG.audio.chime(); }
       this.updateHud();
       if (C.twists.frame && C.twists.frame.clueNo === c.no && C.twists.frame.state === 'idle') this.queue.push(() => this.frameEvent());
       return true;
@@ -522,14 +535,14 @@ window.MMG = window.MMG || {};
       const C = this.C, w = this.world;
       const room = s.room;
       UI().dlgOpen({ name: C.D.name, role: s.label + (room ? ' · ' + room.name : ''), met: true, alive: true }, this.portraits.D);
-      MMG.audio.foley(s.kind === 'door' ? 'knob' : /desk|cabinet|tansu|sideboard|counter/.test(s.kind) ? 'drawer' : /wardrobe|curio|trunk|suitcase|nagamochi|butsudan|getabako/.test(s.kind) ? 'door' : /bookshelf|bed|futon|sofa/.test(s.kind) ? 'paper' : 'cloth');
+      MMG.audio.search(s.kind);
       MMG.search.animate(w, s);
       if (w.view === 'tp') w.player.ch.setPose(s.y < .5 || s.low ? 'crouch' : 'reach');
       w.faceTo(s.x, s.z, s.y);
       const close = () => { UI().dlgClose(); MMG.search.close(w); w.player.ch.setPose('idle'); };
       if (!C.discovered) {
         await UI().say(T('search.look', { n: s.label }) + MMG.search.flavor(C, s), T('search.before'));
-        UI().options([{ label: T('search.leave'), fn: close }]);
+        UI().options((this.useOpts ? this.useOpts(s, close) : []).concat([{ label: T('search.leave'), fn: close }]));
         return;
       }
       // 房间主人在场时的反应
@@ -553,6 +566,7 @@ window.MMG = window.MMG || {};
         else await UI().say(MMG.search.flavor(C, s, true));
         UI().options([{ label: T('search.leave'), fn: close }]);
       } });
+      if (this.useOpts) opts.push(...this.useOpts(s, close));
       opts.push({ label: T('search.leave'), fn: close });
       UI().options(opts);
     }
@@ -565,6 +579,7 @@ window.MMG = window.MMG || {};
     async examineBody(p) {
       const C = this.C;
       UI().dlgOpen({ name: p.name, role: '†', met: true, alive: false }, this.portraits[p.pid]);
+      MMG.audio.search('body');
       if (this.world.view === 'tp') this.world.player.ch.setPose('crouch');
       this.world.faceTo(p.npc.pos.x, p.npc.pos.z, p.npc.pos.y + .2);
       const cl = C.clues.filter(c => c.place.type === 'body' && c.place.pid === p.pid && !c.found);
@@ -734,6 +749,7 @@ window.MMG = window.MMG || {};
       this.music('night');
       C.people.forEach(p => { if (p.kind !== 'detective') { const r = kit.roomById[p.roomId] ? p.roomId : C.plan.spawn.gather; this.placeAt(p, r, []); } });
       this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5, null, C.D.npc.pos.y); C.W.npc.unstick();
+      this.faceEach(C.D, C.W);
       if (C.schedule === 'day') return this.quietNight();
       this.minutes = C.t2 - 30;
       this.applyWeather(.85, .7);
@@ -751,13 +767,26 @@ window.MMG = window.MMG || {};
       await this.discovery();
     }
     /* 回房之后：助手和侦探把今天的事说一遍 */
+    /* 两个人面对面（华生晚上来房间时、说话时） */
+    faceEach(A, B) {
+      const a = A.npc.pos, b = B.npc.pos, dx = b.x - a.x, dz = b.z - a.z;
+      if (dx * dx + dz * dz < 1e-4) return;
+      A.npc.face = Math.atan2(dx, dz); B.npc.face = Math.atan2(-dx, -dz);
+      A.npc.lookAt = b; B.npc.lookAt = a;
+      [A, B].forEach(P => { P.npc.path = []; if (P.ch && !/^dead|sit|kneel/.test(P.ch.pose || '')) P.ch.setPose('idle'); P.ch.root.rotation.y = P.npc.face; });
+    }
     async recap() {
       if (!MMG.narr) return;
-      const C = this.C, w = this.world, a = C.D.npc.pos;
+      const C = this.C, w = this.world, a = C.D.npc.pos, b = C.W.npc.pos;
       const cards = MMG.narr.recapCards(this);
       if (!cards.length) return;
       const r = w.kit.roomById['gr_D'];
-      w.cineCam({ from: new THREE.Vector3(a.x + 1.6, a.y + 1.7, a.z + 1.4), to: new THREE.Vector3(a.x + 1.1, a.y + 1.5, a.z + 1.9), look: new THREE.Vector3(a.x, a.y + 1.2, a.z), dur: 12, focus: a });
+      this.faceEach(C.D, C.W);
+      // 从侧面同时拍到两个人：镜头在两人连线的中垂线上
+      const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, ux = b.x - a.x, uz = b.z - a.z, ul = Math.hypot(ux, uz) || 1, px = -uz / ul, pz = ux / ul;
+      const inR = s => r && w.kit.roomAt(mx + px * 2.4 * s, mz + pz * 2.4 * s, a.y + .3) === r, side = inR(1) || !inR(-1) ? 1 : -1, mid = new THREE.Vector3(mx, a.y + 1.3, mz);
+      w.cineCam({ from: new THREE.Vector3(mx + px * 2.6 * side + ux / ul * .4, a.y + 1.65, mz + pz * 2.6 * side + uz / ul * .4), to: new THREE.Vector3(mx + px * 2.2 * side - ux / ul * .3, a.y + 1.55, mz + pz * 2.2 * side - uz / ul * .3), look: mid, dur: 12, focus: mid });
+      MMG.audio.knock(2);
       this.log(T('cine.nightSub'), r ? r.name : '');
       cards.forEach(c => { if (c.log) this.logp(c.log); });
       await UI().cine(cards);

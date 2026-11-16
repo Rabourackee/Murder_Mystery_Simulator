@@ -8,7 +8,7 @@
 window.MMG = window.MMG || {};
 
 (function () {
-  let ctx = null, master, comp, ambBus, ambLP, musicBus, musicIn, revSend, sfxBus;
+  let ctx = null, master, comp, ambBus, ambLP, musicBus, musicIn, revSend, sfxBus, fxBus, srBus, DEF;
   let rainG, rainLP, windG, windBP, whistleG, whistleBP, seaG, fireG;
   let noiseB = null, brownB = null;
   const W = { rain: 0, wind: 0, sea: 0 };
@@ -16,6 +16,11 @@ window.MMG = window.MMG || {};
   const PREF_KEY = 'mmg.audio';
   const pref = (() => { try { return Object.assign({ music: .55, sfx: 1, musicOn: true }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) { return { music: .55, sfx: 1, musicOn: true }; } })();
   const savePref = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(pref)); } catch (e) { } };
+
+  const FX_GAIN = 2.6, SEARCH_GAIN = 6; // 互动拟音（门、座钟、拿起东西）/ 搜查家具（抽屉、箱子、布料……噪声很窄，要放得更大）的放大倍数
+  /* 在 fn 里发出的 burst / tone / sweep 都走 fxBus */
+  const withBus = which => fn => function (...a) { if (!ctx) return; const sv = DEF; DEF = which === 'search' ? srBus : fxBus; try { return fn.apply(this, a); } finally { DEF = sv; } };
+  const withFx = withBus('fx'), withSearch = withBus('search');
 
   /* ---------- 缓冲 ---------- */
   function mkNoise(sec, brown) {
@@ -57,6 +62,8 @@ window.MMG = window.MMG || {};
     musicIn = g(1); musicIn.connect(musicBus);
     const rev = ctx.createConvolver(); rev.buffer = impulse(2.8, 2.6); revSend = g(.32); musicIn.connect(revSend).connect(rev).connect(musicBus);
     sfxBus = g(pref.sfx); sfxBus.connect(master);
+    // 互动音（门、搜查、脚步以外的拟音）：原来的音量太轻，统一放大
+    fxBus = g(FX_GAIN); fxBus.connect(sfxBus); srBus = g(SEARCH_GAIN); srBus.connect(sfxBus); DEF = sfxBus;
   }
 
   /* ================= 合成乐器 ================= */
@@ -150,59 +157,81 @@ window.MMG = window.MMG || {};
     hope: [[0, [0, 4, 7]], [-3, [0, 3, 7]], [5, [0, 4, 7]], [7, [0, 4, 7, 10]]],
     jp: [[0, [0, 7]], [5, [0, 7]], [-2, [0, 7]], [0, [0, 5]]]
   };
+  /* 一个案子只有一个主题（同一组旋律动机）：
+   *   事件之前（到达、聚会、晚餐、深夜）是这个主题的不同编配；
+   *   发现尸体之后（调查、紧张、推理）换成它的变奏：转成小调、B 段倒影、附点节奏、换乐器；
+   *   真相大白（verdict）时主题回到大调。首页的所有画面（封面、新的案件、档案、设置）共用 title 一首。
+   * kd：相对主题主音的移调；vary：变奏手法 */
   const MOODS = {
-    title: { bpm: 62, key: 50, scale: 'minor', jpScale: 'miyako', prog: 'lament', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: null, density: .45, bars: 8, meter: 4 },
-    arrival: { bpm: 76, key: 53, scale: 'dorian', jpScale: 'yo', prog: 'noir', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: 'pizz', density: .55, bars: 8, meter: 4, alt: 'flute' },
-    dinner: { bpm: 104, key: 55, scale: 'major', jpScale: 'yo', prog: 'salon', mel: 'celesta', jpMel: 'shamisen', pad: null, bass: 'pizz', density: .7, bars: 8, meter: 3, waltz: true },
-    night: { bpm: 52, key: 46, scale: 'harm', jpScale: 'miyako', prog: 'dread', mel: 'celesta', jpMel: 'koto', pad: 'strings', bass: null, density: .22, bars: 8, meter: 4, heart: true },
-    investigate: { bpm: 86, key: 50, scale: 'minor', jpScale: 'miyako', prog: 'noir', mel: 'clarinet', jpMel: 'flute', pad: 'strings', bass: 'pizz', density: .5, bars: 8, meter: 4, hat: true, alt: 'piano' },
-    tension: { bpm: 112, key: 49, scale: 'harm', jpScale: 'miyako', prog: 'dread', mel: 'piano', jpMel: 'shamisen', pad: 'trem', bass: 'pizz', density: .6, bars: 8, meter: 4, timp: true },
-    deduction: { bpm: 68, key: 50, scale: 'harm', jpScale: 'miyako', prog: 'lament', mel: 'strings', jpMel: 'flute', pad: 'strings', bass: 'bass', density: .35, bars: 8, meter: 4, timp: true },
-    verdict: { bpm: 70, key: 55, scale: 'major', jpScale: 'yo', prog: 'hope', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: 'bass', density: .45, bars: 8, meter: 4 }
+    title: { bpm: 62, kd: 0, scale: 'minor', jpScale: 'miyako', prog: 'lament', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: null, density: .45, bars: 8, meter: 4 },
+    arrival: { bpm: 76, kd: 0, scale: 'dorian', jpScale: 'yo', prog: 'noir', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: 'pizz', density: .55, bars: 8, meter: 4, alt: 'flute' },
+    dinner: { bpm: 100, kd: 0, scale: 'major', jpScale: 'yo', prog: 'salon', mel: 'celesta', jpMel: 'shamisen', pad: null, bass: 'pizz', density: .7, bars: 8, meter: 3, waltz: true },
+    night: { bpm: 54, kd: 0, scale: 'harm', jpScale: 'miyako', prog: 'dread', mel: 'celesta', jpMel: 'koto', pad: 'strings', bass: null, density: .22, bars: 8, meter: 4, heart: true, sparse: true },
+    investigate: { bpm: 84, kd: -2, scale: 'minor', jpScale: 'miyako', prog: 'noir', mel: 'clarinet', jpMel: 'flute', pad: 'strings', bass: 'pizz', density: .5, bars: 8, meter: 4, hat: true, alt: 'piano', vary: { inv: true, dot: true } },
+    tension: { bpm: 108, kd: -2, scale: 'harm', jpScale: 'miyako', prog: 'dread', mel: 'piano', jpMel: 'shamisen', pad: 'trem', bass: 'pizz', density: .6, bars: 8, meter: 4, timp: true, vary: { inv: true, dot: true, run: true } },
+    deduction: { bpm: 66, kd: -2, scale: 'harm', jpScale: 'miyako', prog: 'lament', mel: 'strings', jpMel: 'flute', pad: 'strings', bass: 'bass', density: .35, bars: 8, meter: 4, timp: true, vary: { inv: true, aug: true } },
+    verdict: { bpm: 70, kd: 0, scale: 'major', jpScale: 'yo', prog: 'hope', mel: 'piano', jpMel: 'koto', pad: 'strings', bass: 'bass', density: .45, bars: 8, meter: 4 }
   };
   function srng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
-  /* 生成一首曲子：A A' B A 的旋律动机 + 和弦铺底 + 低音 */
-  function compose(moodId, jp, seed) {
-    const M = MOODS[moodId], r = srng(seed + moodId.length * 977);
-    const scale = SCALES[jp ? M.jpScale : M.scale], prog = jp ? CHORDS.jp : CHORDS[M.prog];
-    const beat = 60 / M.bpm, bars = M.bars, meter = M.meter;
-    const deg = (d, oct) => { const n = scale.length; const o = Math.floor(d / n); return M.key + 12 * (oct + o) + scale[((d % n) + n) % n]; };
-    // 动机：一小节的节奏 + 音级
-    const motif = () => {
-      const notes = []; let tpos = 0, d = Math.floor(r() * 3) + 2;
-      while (tpos < meter - .01) {
-        const lens = M.waltz ? [1, 1, .5] : [1, .5, .5, 1.5, 2];
-        let L = lens[Math.floor(r() * lens.length)]; if (tpos + L > meter) L = meter - tpos;
-        if (r() < M.density + .25) notes.push({ t: tpos, d, L });
+  /* 主题：四拍一小节的抽象旋律（音级 + 节奏），只取决于种子，所有场面共用 */
+  function theme(seed) {
+    const r = srng(seed * 7 + 13);
+    const motif = (dens, d0) => {
+      const notes = []; let tpos = 0, d = d0 != null ? d0 : Math.floor(r() * 3) + 2;
+      while (tpos < 3.99) {
+        const lens = [1, .5, .5, 1.5, 2, 1];
+        let L = lens[Math.floor(r() * lens.length)]; if (tpos + L > 4) L = 4 - tpos;
+        if (!notes.length || r() < dens) notes.push({ t: tpos, d, L });
         d += [-2, -1, -1, 1, 1, 2, 0][Math.floor(r() * 7)]; d = Math.max(-1, Math.min(8, d));
         tpos += L;
       }
       return notes;
     };
-    const A = motif(), A2 = A.map(n => Object.assign({}, n, { d: n.d + (r() < .5 ? 1 : -1) })), B = motif();
-    const form = [A, A2, B, A, A2, B, A, motif()];
-    return { M, beat, bars, meter, prog, form, deg, jp, len: bars * meter * beat };
+    const A = motif(.8), lift = r() < .5 ? 1 : -1, B = motif(.7);
+    // 终止式：一步步落回主音
+    const c0 = 3 + Math.floor(r() * 2), Cd = [{ t: 0, d: c0, L: 1 }, { t: 1, d: c0 - 1, L: r() < .5 ? 1 : .5 }, { t: 2, d: 1, L: 1 }, { t: 3, d: 0, L: 1 }];
+    if (Cd[1].L === .5) Cd.splice(2, 0, { t: 1.5, d: c0 - 2, L: .5 });
+    return { A, A2: A.map(n => Object.assign({}, n, { d: n.d + lift })), B, Cd, motif, r, key: 48 + (seed % 6) };
+  }
+  /* 生成一首曲子：主题 A A' B 终止 + 和弦铺底 + 低音；变奏按 M.vary 改写主题 */
+  function compose(moodId, jp, seed) {
+    const M = MOODS[moodId], th = theme(seed), V = M.vary || {};
+    const scale = SCALES[jp ? M.jpScale : M.scale], prog = jp ? CHORDS.jp : CHORDS[M.prog];
+    const beat = 60 / M.bpm, bars = M.bars, meter = M.meter, key = th.key + (M.kd || 0);
+    const deg = (d, oct) => { const n = scale.length; const o = Math.floor(d / n); return key + 12 * (oct + o) + scale[((d % n) + n) % n]; };
+    const cp = mo => mo.map(n => Object.assign({}, n));
+    // 变奏手法
+    const inv = mo => mo.map(n => Object.assign({}, n, { d: 6 - n.d }));                     // 倒影
+    const dot = mo => mo.flatMap(n => n.L >= 1 ? [{ t: n.t, d: n.d, L: n.L * .75 }, { t: n.t + n.L * .75, d: n.d - 1, L: n.L * .25 }] : [n]); // 附点
+    const run = mo => mo.flatMap(n => n.L >= 2 ? [0, .5, 1, 1.5].map((k, i) => ({ t: n.t + k, d: n.d + [0, 1, 2, 1][i], L: .5 })) : [n]);
+    const aug = mo => mo.filter((n, i) => i % 2 === 0).map(n => Object.assign({}, n, { L: Math.min(4 - n.t, n.L * 2) }));
+    const thin = mo => mo.filter((n, i) => i === 0 || i % 3 !== 2);
+    const arr = mo => { let m = cp(mo); if (V.dot) m = dot(m); if (V.run) m = run(m); if (V.aug) m = aug(m); if (M.sparse) m = thin(m); return m; };
+    const fit = mo => meter === 4 ? mo : mo.filter(n => n.t < 4).map(n => ({ t: n.t * meter / 4, d: n.d, L: n.L * meter / 4 }));
+    const B = V.inv ? inv(th.B) : th.B;
+    const form = [th.A, th.A2, B, th.Cd, th.A, th.A2, th.motif(.7, B[0] && B[0].d), th.Cd].map(mo => fit(arr(mo)));
+    return { M, beat, bars, meter, prog, form, deg, jp, len: bars * meter * beat, th, arr, fit, V, key };
   }
   /* 调度：提前 0.25 秒排下一拍 */
   const MUS = { cur: null, mood: null, startT: 0, nextBar: 0, timer: null, seed: 1, jp: false };
   function scheduleBar(song, bar, t0) {
-    const { M, beat, meter, prog, form, deg, jp } = song;
+    const { M, beat, meter, prog, form, deg, jp, key } = song;
     const [root, ch] = prog[bar % prog.length];
     const barLen = meter * beat;
     const inst = jp ? M.jpMel : M.mel;
     // 和弦铺底
-    if (M.pad) ch.slice(0, 3).forEach((c, i) => INST[M.pad](t0, M.key - 12 + root + c + (i ? 12 : 0), barLen * .98, .9));
+    if (M.pad) ch.slice(0, 3).forEach((c, i) => INST[M.pad](t0, key - 12 + root + c + (i ? 12 : 0), barLen * .98, .9));
     // 低音
-    if (M.bass === 'pizz') for (let b = 0; b < meter; b++) { if (M.waltz && b) continue; INST.pizz(t0 + b * beat, M.key - 24 + root + (b % 2 ? 7 : 0), beat, b ? .7 : 1); }
-    else if (M.bass === 'bass') INST.bass(t0, M.key - 24 + root, barLen * .95, 1);
-    if (M.waltz) for (let b = 1; b < meter; b++) ch.slice(0, 3).forEach(c => (jp ? INST.koto : INST.celesta)(t0 + b * beat, M.key + root + c, beat * .5, .35));
+    if (M.bass === 'pizz') for (let b = 0; b < meter; b++) { if (M.waltz && b) continue; INST.pizz(t0 + b * beat, key - 24 + root + (b % 2 ? 7 : 0), beat, b ? .7 : 1); }
+    else if (M.bass === 'bass') INST.bass(t0, key - 24 + root, barLen * .95, 1);
+    if (M.waltz) for (let b = 1; b < meter; b++) ch.slice(0, 3).forEach(c => (jp ? INST.koto : INST.celesta)(t0 + b * beat, key + root + c, beat * .5, .35));
     // 旋律
     const mo = form[bar % form.length];
     mo.forEach(n => { const m = deg(n.d, 1); (INST[inst] || INST.piano)(t0 + n.t * beat, m, n.L * beat, 1, jp); });
     if (M.alt && bar % 4 === 3) INST[jp ? 'koto' : M.alt](t0 + (meter - 1) * beat, deg(4, 1), beat, .6, jp);
     // 打击
     if (M.hat) for (let b = 0; b < meter * 2; b++) INST.hat(t0 + b * beat / 2, 0, 0, b % 2 ? .5 : 1);
-    if (M.timp && bar % 2 === 0) INST[jp ? 'taiko' : 'timp'](t0, M.key - 24 + root, beat, bar % 4 ? .6 : 1);
+    if (M.timp && bar % 2 === 0) INST[jp ? 'taiko' : 'timp'](t0, key - 24 + root, beat, bar % 4 ? .6 : 1);
     if (M.heart && bar % 2 === 1) INST.heart(t0 + beat, 0, 0, .8);
     if (jp && M.mel !== 'celesta' && bar % 4 === 0 && M.bpm > 60) INST.taiko(t0, 0, 0, .35);
   }
@@ -212,10 +241,83 @@ window.MMG = window.MMG || {};
     while (MUS.nextBarT < ctx.currentTime + .4) {
       scheduleBar(song, MUS.bar, MUS.nextBarT);
       MUS.bar++; MUS.nextBarT += barLen;
-      // 一轮之后换一组新动机，避免机械地循环
-      if (MUS.bar % (song.bars * 2) === 0) { MUS.seed++; const n = compose(MUS.mood, MUS.jp, MUS.seed); song.form = n.form; }
+      // 一轮之后只换第七小节的自由乐句：主题不变，但不会机械地原样循环
+      if (MUS.bar % (song.bars * 2) === 0) { const b = song.form[2]; song.form[6] = song.fit(song.arr(song.th.motif(.7, b[0] && b[0].d))); }
     }
   }
+
+  /* ================= 音效小工具 ================= */
+  // 噪声短促一击：at 秒后，带通/低通/高通 f，音量 v，衰减 d
+  function burst(at, f, q, v, d, type, out, buf) {
+    const t = ctx.currentTime + at, n = ctx.createBufferSource(); n.buffer = buf || noiseB;
+    const fl = filt(type || 'bandpass', f, q), o = g(0); n.connect(fl).connect(o).connect(out || DEF);
+    env(o, t, .004, v, d, null); n.start(t, Math.random() * 4); n.stop(t + d + .3);
+    return fl;
+  }
+  // 正弦 / 三角等的短音：频率从 f0 滑到 f1
+  function tone(at, type, f0, f1, v, d, out, a) {
+    const t = ctx.currentTime + at, o = g(0); o.connect(out || DEF); env(o, t, a || .004, v, d, null);
+    const s = osc(type, f0, t, t + d + .3, o); if (f1 && f1 !== f0) s.frequency.exponentialRampToValueAtTime(f1, t + d * .8);
+    return s;
+  }
+  // 噪声扫频（纸张滑动、推拉门）
+  function sweep(at, f0, f1, q, v, d, buf, out) {
+    const t = ctx.currentTime + at, n = ctx.createBufferSource(); n.buffer = buf || noiseB;
+    const fl = filt('bandpass', f0, q), o = g(0); n.connect(fl).connect(o).connect(out || DEF);
+    fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + d);
+    o.gain.setValueAtTime(0, t); o.gain.linearRampToValueAtTime(v, t + d * .25); o.gain.setTargetAtTime(0, t + d * .7, d * .15);
+    n.start(t, Math.random() * 3); n.stop(t + d + .4);
+  }
+  /* 芯片音（90 年代游戏的“哔”）：方波 / 脉冲波经过低通，起音、保持、收尾都很短，听得清又不刺耳 */
+  const chipLP = () => { if (!VO.lp) { VO.lp = filt('lowpass', 3600, .5); VO.lp.connect(sfxBus); } return VO.lp; };
+  function chip(at, f0, d, v, type, f1) {
+    const t = ctx.currentTime + (at || 0), o = g(0); o.connect(chipLP());
+    o.gain.setValueAtTime(0, t); o.gain.linearRampToValueAtTime(v, t + .003); o.gain.setValueAtTime(v, t + d); o.gain.linearRampToValueAtTime(0, t + d + .018);
+    const s = osc(type || 'square', f0, t, t + d + .05, o); if (f1) s.frequency.linearRampToValueAtTime(f1, t + d);
+  }
+  const hashStr = s => { let h = 2166136261; s = String(s || ''); for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+  /* 人声：不是真的说话，而是每两三个字一个短促的“音节”（带元音共振峰的类人声）——
+   * 音高、音色、语速按性别、年龄、性情与人而不同。只有旁白（没有人说话的叙述）用 90 年代游戏的“嘀嘀”声 */
+  const VOWELS = [[730, 1090], [270, 2290], [300, 870], [530, 1840], [570, 840]]; // a i u e o 的前两个共振峰
+  function voiceOf(p) {
+    if (!p) return null;
+    if (typeof p === 'string') return p;
+    if (p._vo) return p._vo;
+    const h = hashStr(p.pid || p.name), f = p.gender ? p.gender === 'f' : (h & 1) === 1, age = (p.look && p.look.age) || 'mid', tp = p.temper || '';
+    let base = f ? 235 : 118;
+    if (age === 'old') base *= f ? .86 : .84; else if (age === 'young') base *= 1.1;
+    if (p.rk === 'child' || /child/.test(p.kind || '')) base *= 1.45;
+    base *= 1 + ((h % 13) - 6) * .02;
+    const vo = { f: base, wave: f ? 'triangle' : 'sawtooth', gap: .085, range: 3, v: f ? .045 : .085, bright: 1 + ((h >> 4) % 5) * .06 }; // 低音的谐波落在共振峰里的少，男声要大一些才一样响
+    if (tp === 'nervous') Object.assign(vo, { gap: .07, range: 4.5 }), vo.f *= 1.06;
+    else if (tp === 'proud') Object.assign(vo, { gap: .1, range: 2.2 }), vo.f *= .94;
+    else if (tp === 'warm') Object.assign(vo, { wave: 'triangle', gap: .09, v: vo.v * (f ? 1 : 1.5) });
+    else if (tp === 'sharp') Object.assign(vo, { wave: 'square', gap: .075, v: vo.v * .7 });
+    else if (tp === 'stoic') Object.assign(vo, { gap: .11, range: 1.4 }), vo.f *= .95;
+    else if (tp === 'chatty') Object.assign(vo, { gap: .065, range: 4 });
+    if (p.kind === 'watson') vo.gap = .08;
+    if (p.kind === 'detective') { vo.range = 2.4; vo.gap = .09; }
+    p._vo = vo;
+    return vo;
+  }
+  const VO = { last: 0, n: 0 };
+  // 音量：人声（类人声音节的整体放大，原来的音量会被音乐盖住）、旁白的“嘀嘀”、心里话
+  const VOL = { voice: 2.2, narr: .036, thought: .036 };
+  function syllable(vo, ch, endQ, at) {
+    const t = ctx.currentTime + (at || 0), code = ch.charCodeAt(0), k = VO.n++;
+    const semi = (((code * 7919) >>> 3) % 9 - 4) / 4 * vo.range + (endQ ? 3 : 0);
+    const f = vo.f * Math.pow(2, semi / 12), vw = VOWELS[(code + k) % 5], v = vo.v * VOL.voice;
+    const out = g(0); out.connect(sfxBus);
+    const d = .055 + (code % 3) * .012;
+    out.gain.setValueAtTime(0, t); out.gain.linearRampToValueAtTime(v, t + .008); out.gain.setTargetAtTime(0, t + d * .55, d * .35);
+    const lp = filt('lowpass', 2600 * vo.bright, .6); lp.connect(out);
+    // 共振峰带宽放宽一些：太窄时有的音高正好落在峰外，声音时大时小
+    [[vw[0], 2.5, 1], [vw[1], 4, .55]].forEach(([fq, q, a]) => { const bp = filt('bandpass', fq * vo.bright, q), ga = g(a * 1.4); bp.connect(ga).connect(lp); osc(vo.wave, f, t, t + d + .15, bp); });
+    const body = g(.3); body.connect(lp); const o = osc('sine', f, t, t + d + .15, body); o.frequency.linearRampToValueAtTime(f * (endQ ? 1.08 : .97), t + d);
+    if (code % 4 === 0) burst(at || 0, 3800, 1.5, v * .25, .015, 'bandpass'); // 偶尔带一点辅音的气声
+  }
+  const narrBeep = (at, k) => chip(at, 1180 + (k % 2) * 40, .022, VOL.narr, 'square');              // 旁白：嘀
+  const thoughtVo = () => VO.thought || (VO.thought = { f: 150, wave: 'triangle', gap: .11, range: 1.6, v: .02, bright: .55 }); // 心里话：侦探低而闷的声音
 
   /* ================= 对外接口 ================= */
   MMG.audio = {
@@ -276,6 +378,122 @@ window.MMG = window.MMG || {};
       INST.timp && (() => { const sv = musicIn; musicIn = sfxBus; INST.timp(t, 38, 1, 1.2); musicIn = sv; })();
     },
     blip() { if (!ctx) return; const t = ctx.currentTime; const out = g(0); out.connect(sfxBus); env(out, t, .002, .018, .05, null); osc('triangle', 600 + Math.random() * 90, t, t + .07, out); },
+    voiceOf,
+    /* 逐字打出时每个字调用一次：vo = voiceOf(人) | 'narr'（旁白）| 'thought'（心里话）| 'crowd'（几个人一起） */
+    voice(vo, ch, next) {
+      if (!ctx || !vo || !ch || /[\s，。、！？：；…—「」『』“”‘’（）()《》·,.!?:;\-~]/.test(ch)) return;
+      const t = ctx.currentTime;
+      if (vo === 'narr') { if (t - VO.last < .07) return; VO.last = t; narrBeep(0, VO.n++); return; }
+      if (vo === 'thought') vo = thoughtVo();
+      if (vo === 'crowd') vo = { f: 120 + Math.random() * 130, wave: Math.random() < .5 ? 'triangle' : 'sawtooth', gap: .06, range: 4, v: .05, bright: 1 };
+      if (t - VO.last < vo.gap) return;
+      VO.last = t;
+      syllable(vo, ch, next === '？' || next === '?');
+    },
+    /* 整句一下子出现时（文字速度“整句”）：句首念出几个音节，听得出是谁在说话 */
+    speak(vo, text) {
+      if (!ctx || !vo) return;
+      const chars = [...String(text || '')].filter(c => !/[\s，。、！？：；…—「」『』“”‘’（）()《》·,.!?:;\-~]/.test(c)).slice(0, 7);
+      if (vo === 'narr') { chars.slice(0, 5).forEach((c, i) => narrBeep(i * .075, i)); return; }
+      if (vo === 'thought') vo = thoughtVo();
+      const crowd = vo === 'crowd';
+      chars.forEach((c, i) => {
+        const v = crowd ? { f: 120 + Math.random() * 130, wave: 'triangle', gap: .06, range: 4, v: .05, bright: 1 } : vo;
+        syllable(v, c, i === chars.length - 1 && /[？?]/.test(text), i * v.gap * 1.6);
+      });
+    },
+    /* 界面音（90 年代游戏的芯片音，配一点纸声）：
+     *   hover 光标移动 · click 确定 · select 对话选项 · next 翻到下一句 · open / close 打开、关上窗口 · page 翻页 · stamp 盖章
+     *   note 提示 · pencil 记下 · deny 不能按 · ok 答对 · bad 答错 · present 出示证据 · aim 准星对准可调查的东西
+     *   toggle 开关 · skill 侦探特技 · chapter 章节标题 · tick 滑块 */
+    ui(kind) {
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume(); // 第一次点击时浏览器才允许发声：先恢复，声音排在恢复之后
+      const t = ctx.currentTime, near = k => VO[k] != null && t - VO[k] < (k === 'hov' ? .05 : k === 'tk' ? .06 : .04);
+      if (kind === 'hover') { if (near('hov')) return; VO.hov = t; chip(0, 1760, .012, .03); return; }
+      if (kind === 'tick') { if (near('tk')) return; VO.tk = t; chip(0, 1320 + Math.random() * 200, .01, .035); return; }
+      if (near('u' + kind)) return; VO['u' + kind] = t;
+      switch (kind) {
+        case 'click': chip(0, 988, .028, .07); chip(.04, 1480, .04, .06); break;                      // 哔—啵
+        case 'select': chip(0, 1320, .025, .065); chip(.035, 1760, .05, .055); break;
+        case 'next': chip(0, 1568, .02, .05); break;
+        case 'open': chip(0, 784, .025, .055); chip(.035, 1047, .025, .055); chip(.07, 1568, .045, .05); sweep(0, 900, 2600, 1.2, .12, .2); break; // 窗口打开：上行三音 + 纸页
+        case 'close': chip(0, 1175, .025, .05); chip(.04, 784, .045, .05); sweep(0, 2400, 900, 1.2, .08, .14); break;
+        case 'page': sweep(0, 1600, 4200, .9, .16, .16); chip(.05, 1320, .02, .04); break;
+        case 'stamp': tone(0, 'sine', 150, 55, .35, .16); burst(0, 420, .8, .3, .08, 'lowpass', null, brownB); chip(0, 330, .05, .07); chip(.06, 660, .07, .06); break; // 盖章：咚 + 啵
+        case 'note': chip(0, 1568, .05, .05, 'triangle'); chip(.08, 2093, .09, .045, 'triangle'); break;
+        case 'pencil': for (let k = 0; k < 3; k++) burst(k * .05, 5000 + k * 400, 3, .08, .03); chip(.16, 1760, .03, .04); break;
+        case 'deny': chip(0, 196, .07, .07); chip(.1, 165, .09, .07); break;                       // 噗噗
+        case 'ok': [1047, 1319, 1568, 2093].forEach((f, i) => chip(i * .06, f, .05, .06)); break;   // 答对：上行琶音
+        case 'bad': chip(0, 220, .12, .08, 'square', 110); tone(0, 'sine', 160, 80, .2, .35); break;
+        case 'present': // 出示证据：拍在桌上 + 一声尖锐的“锵”
+          burst(0, 900, .6, .3, .09, 'lowpass', null, brownB); tone(0, 'sine', 95, 50, .3, .2); burst(.005, 3000, 1.2, .1, .04);
+          chip(.02, 1760, .03, .07); chip(.06, 2349, .1, .06); break;
+        case 'aim': chip(0, 2637, .01, .022); break;
+        case 'toggle': chip(0, 880, .025, .06); chip(.04, 1175, .03, .05); break;
+        case 'skill': [784, 1175, 1568, 2349, 3136].forEach((f, i) => chip(i * .045, f, .035, .045, 'triangle')); break; // 闪光一样的琶音
+        case 'chapter': tone(0, 'sine', 110, 0, .12, 2.4, null, .02); tone(0, 'sine', 165, 0, .06, 2, null, .02); chip(0, 440, .08, .04, 'triangle'); break; // 章节：低沉的一声
+      }
+    },
+    /* 门：kind = door | double | glassdoor | sliding | shoji | fusuma | kura；open = true 开 / false 关；k = 远近（0..1） */
+    door: withFx(function (kind, open, k, sub) {
+      if (!ctx || !(k > .02)) return;
+      const v = Math.min(1, k);
+      if (kind === 'kura') { sweep(0, 220, 140, .8, .12 * v, open ? 1.1 : .9, brownB); if (!open) burst(.85, 200, 1, .14 * v, .12, 'lowpass', null, brownB); return; }
+      if (kind === 'sliding' || kind === 'shoji' || kind === 'fusuma') {
+        const glass = sub === 'glass' || sub === 'glassF';
+        const f0 = kind === 'shoji' ? 900 : kind === 'fusuma' ? 520 : 700;
+        sweep(0, f0, f0 * (open ? 1.3 : .8), .9, .16 * v, .38, brownB);
+        if (glass) for (let i = 0; i < 4; i++) burst(.04 + i * .07, 3600, 5, .05 * v, .02);
+        if (!open) burst(.36, 500, 1.5, .12 * v, .04, 'lowpass', null, brownB); // 推到头：咚
+        return;
+      }
+      if (open) {
+        burst(0, 2600, 5, .3 * v, .025); burst(.06, 1800, 5, .22 * v, .025); burst(.06, 500, 1, .04 * v, .04, 'lowpass', null, brownB); // 门把：咔嗒
+        if (Math.random() < .55) { const f0 = 190 + Math.random() * 60; tone(.08, 'sawtooth', f0, f0 * .78, .018 * v, .45, null, .08); } // 合页的吱呀
+      } else {
+        burst(0, 380, .8, .16 * v, .1, 'lowpass', null, brownB); tone(0, 'sine', 110, 70, .08 * v, .12); burst(.02, 2300, 5, .2 * v, .025); // 关门：一声闷响 + 锁舌
+        if (kind === 'glassdoor' || sub === 'glazed') for (let i = 0; i < 3; i++) burst(.03 + i * .05, 4200, 7, .01 * v, .02);
+      }
+    }),
+    /* 搜查：按家具发出抽屉、柜门、箱盖、纸张、布料、金属等声音 */
+    search: withSearch(function (kind) {
+      if (!ctx) return;
+      const K = kind || '';
+      if (K === 'door') return this.foley('knob');
+      if (K === 'window') { burst(0, 2200, 5, .16, .025); burst(.05, 900, 2, .06, .05, 'lowpass', null, brownB); for (let i = 0; i < 4; i++) burst(.1 + i * .05, 4000, 6, .045, .02); return; } // 窗闩与玻璃
+      if (/desk|cabinet|tansu|sideboard|counter|washstand|getabako|shelf/.test(K)) return this.foley('drawer');
+      if (/wardrobe|curio|butsudan|clock|altar|tokonoma/.test(K)) return this.foley('door');
+      if (/trunk|suitcase|nagamochi|crate/.test(K)) { burst(0, 2600, 5, .15, .025); burst(.05, 2100, 5, .12, .025); tone(.12, 'sawtooth', 160, 120, .012, .4, null, .06); burst(.5, 300, 1, .12, .06, 'lowpass', null, brownB); return; } // 搭扣、箱盖
+      if (/bookshelf/.test(K)) { this.foley('paper'); burst(.3, 500, 1, .05, .06, 'lowpass', null, brownB); return; }
+      if (/bed|futon|sofa|kotatsu/.test(K)) return this.foley('cloth');
+      if (/fireplace|stove|hibachi|boiler/.test(K)) { [0, .14, .3].forEach((d, i) => tone(d, 'sine', [2093, 2637, 1760][i], 0, .015, .3)); burst(.1, 1500, .7, .03, .25, 'bandpass', null, brownB); return; } // 火钳碰铁、灰
+      if (/piano/.test(K)) { [52, 59, 64].forEach((m, i) => tone(i * .02, 'triangle', hz(m), 0, .02, 1.2)); return; }
+      if (/wineRack/.test(K)) { [0, .1].forEach(d => tone(d, 'sine', 1650 + Math.random() * 200, 0, .02, .4)); return; }
+      if (K === 'floor' || K === 'lowTable') { burst(0, 900, .8, .04, .2); return; }
+      if (K === 'body') return this.foley('cloth');
+      this.foley('cloth');
+    }),
+    /* 时间流逝：座钟滴答几下，再敲一声 */
+    clock: withFx(function (jp) {
+      if (!ctx) return;
+      for (let i = 0; i < 4; i++) burst(i * .5, i % 2 ? 2600 : 3300, 8, .03, .015);
+      if (jp) { tone(2.0, 'sine', 196, 0, .05, 3); tone(2.0, 'sine', 196 * 2.76, 0, .015, 1.8); }
+      else { tone(2.0, 'sine', 523, 0, .045, 2.2); tone(2.0, 'sine', 523 * 2.4, 0, .015, 1); tone(2.0, 'sine', 262, 0, .03, 2.5); }
+    }),
+    /* 召集：西式的锣 / 手铃，和式的拍子木 */
+    bell(jp) {
+      if (!ctx) return;
+      if (jp) { [0, .32].forEach(d => { burst(d, 1900, 5, .14, .05); tone(d, 'sine', 1100, 900, .05, .08); }); return; }
+      [0, .9].forEach(d => [[110, .065], [174, .036], [233, .025], [311, .018], [443, .011]].forEach(([f, a]) => tone(d, 'sine', f * (1 + Math.random() * .004), 0, a, 3.2, null, .02)));
+    },
+    /* 敲门：咚、咚 */
+    knock(n) {
+      if (!ctx) return;
+      for (let i = 0; i < (n || 2); i++) { burst(i * .28, 260, 1.2, .16, .07, 'lowpass', null, brownB); tone(i * .28, 'sine', 150, 90, .08, .08); burst(i * .28, 1100, 2, .03, .02); }
+    },
+    /* 拿起物件 */
+    pickup: withFx(function () { burst(0, 1400, 1, .035, .05); tone(.02, 'triangle', 520, 640, .02, .08); }),
     /* 脚步：surface = wood | tatami | stone | carpet | snow | grass | gravel */
     step(dt, run, surface) {
       if (!ctx) return; S.stepT -= dt; if (S.stepT > 0) return; S.stepT = run ? .3 : .5;
@@ -287,16 +505,81 @@ window.MMG = window.MMG || {};
       if (sf === 'wood' && Math.random() < .18) { const c = g(0); c.connect(sfxBus); env(c, t + .03, .01, .012, .25, null); const o2 = osc('sine', 180 + Math.random() * 60, t + .03, t + .4, c); o2.frequency.linearRampToValueAtTime(140, t + .35); } // 地板的吱呀声
     },
     /* 搜查时的小音效：抽屉、柜门、翻纸、门把 */
-    foley(kind) {
+    foley: withSearch(function (kind) {
       if (!ctx) return; const t = ctx.currentTime;
-      const burst = (at, f, q, v, d, type) => { const n = ctx.createBufferSource(); n.buffer = noiseB; const fl = filt(type || 'bandpass', f, q), o = g(0); n.connect(fl).connect(o).connect(sfxBus); env(o, t + at, .01, v, d, null); n.start(t + at, Math.random() * 4); n.stop(t + at + d + .3); };
+      const burst = (at, f, q, v, d, type) => { const n = ctx.createBufferSource(); n.buffer = noiseB; const fl = filt(type || 'bandpass', f, q), o = g(0); n.connect(fl).connect(o).connect(DEF); env(o, t + at, .01, v, d, null); n.start(t + at, Math.random() * 4); n.stop(t + at + d + .3); };
       if (kind === 'drawer') { burst(0, 600, 1.5, .08, .35); burst(.38, 300, 2, .1, .05, 'lowpass'); }
-      else if (kind === 'door') { const c = g(0); c.connect(sfxBus); env(c, t, .05, .02, .6, null); const o = osc('sawtooth', 220, t, t + .8, filt('lowpass', 900)); o.disconnect(); const lp = filt('lowpass', 700); o.connect(lp).connect(c); o.frequency.linearRampToValueAtTime(160, t + .6); burst(.6, 250, 2, .08, .05, 'lowpass'); }
+      else if (kind === 'door') { const c = g(0); c.connect(DEF); env(c, t, .05, .02, .6, null); const o = osc('sawtooth', 220, t, t + .8, filt('lowpass', 900)); o.disconnect(); const lp = filt('lowpass', 700); o.connect(lp).connect(c); o.frequency.linearRampToValueAtTime(160, t + .6); burst(.6, 250, 2, .08, .05, 'lowpass'); }
       else if (kind === 'paper') { for (let k = 0; k < 4; k++) burst(k * .09, 3500 + Math.random() * 2000, 1, .05, .06); }
-      else if (kind === 'knob') { burst(0, 2800, 6, .06, .02); burst(.12, 2200, 6, .05, .02); }
+      else if (kind === 'knob') { burst(0, 2800, 5, .16, .025); burst(.12, 2200, 5, .14, .025); burst(.12, 600, 1.5, .05, .04, 'lowpass'); }
       else if (kind === 'cloth') { burst(0, 1200, .6, .05, .25); burst(.25, 900, .6, .04, .2); }
       else burst(0, 900, 1, .06, .15);
+    }),
+    /* ---------- 趣味互动的声音（fun.js） ---------- */
+    /* 一支小曲：钢琴 / 八音盒 / 留声机。旋律用本案的主题（和背景音乐同一组动机）；放的时候背景音乐压低，放完再回来。返回秒数 */
+    tune(kind, seed, jp) {
+      if (!ctx) return 0;
+      if (ctx.state === 'suspended') ctx.resume();
+      const th = theme(seed || 7), box = kind === 'musicbox', phono = kind === 'phono';
+      const scale = SCALES[jp && !box ? 'yo' : box ? 'major' : 'minor'], key = th.key + (box ? 12 : 0);
+      const deg = d => { const n = scale.length, o = Math.floor(d / n); return key + 12 * (1 + o) + scale[((d % n) + n) % n]; };
+      const beat = 60 / (box ? 84 : phono ? 96 : 88), t0 = ctx.currentTime + .2;
+      const out = g(box ? 1.6 : 1.3);
+      if (phono) { const bp = filt('bandpass', 1300, .5); out.connect(bp).connect(sfxBus); } else out.connect(sfxBus);
+      const prog = jp ? CHORDS.jp : CHORDS.lament, inst = box ? 'celesta' : 'piano';
+      const sv = musicIn; musicIn = out;
+      try {
+        [th.A, th.A2, th.B, th.Cd].forEach((mo, b) => {
+          mo.forEach(n => INST[inst](t0 + (b * 4 + n.t) * beat, deg(n.d), n.L * beat, 1, jp));
+          if (!box) { const root = prog[b % prog.length][0]; INST.piano(t0 + b * 4 * beat, key - 12 + root, 2 * beat, .6); INST.piano(t0 + (b * 4 + 2) * beat, key - 12 + root + 7, 2 * beat, .45); }
+        });
+      } finally { musicIn = sv; }
+      const dur = 16 * beat + 1.2, now = ctx.currentTime, mv = pref.musicOn ? pref.music : 0;
+      musicBus.gain.setTargetAtTime(mv * .2, now, .3); musicBus.gain.setTargetAtTime(mv, now + dur, 1.2); // 背景音乐让位
+      if (phono) { for (let i = 0; i < dur * 9; i++) burst(.2 + i / 9 + Math.random() * .08, 2500 + Math.random() * 2500, 3, .012 + Math.random() * .02, .006); } // 唱片的沙沙声
+      return dur;
     },
+    /* 自己弹琴（fun.js 的钢琴模式）：按下一个键弹一个音（MIDI 音高）。和弦伴奏没有，音色与背景音乐的钢琴相同 */
+    note(m, v) {
+      if (!ctx) return;
+      if (ctx.state === 'suspended') ctx.resume();
+      if (!VO.keyOut) { VO.keyOut = g(1.5); VO.keyOut.connect(sfxBus); }
+      const sv = musicIn; musicIn = VO.keyOut;
+      try { INST.piano(ctx.currentTime + .005, m, .6, v || 1); } finally { musicIn = sv; }
+    },
+    /* 背景音乐让位（弹琴时压到两成），off 时恢复 */
+    duck(on) { if (!ctx) return; const mv = pref.musicOn ? pref.music : 0; musicBus.gain.setTargetAtTime(on ? mv * .2 : mv, ctx.currentTime, on ? .25 : .8); },
+    /* 电话：pick 拿起 · crank 摇手柄 · dial 拨号 · ring 回铃 · dead 断线的杂音 · hang 挂上 */
+    phone: withFx(function (kind) {
+      if (kind === 'pick') { burst(0, 900, 1, .12, .05, 'lowpass', null, brownB); burst(.05, 2600, 4, .06, .02); }
+      else if (kind === 'crank') { for (let i = 0; i < 10; i++) burst(i * .06, 1800 + (i % 2) * 400, 5, .08, .015); chip(.7, 880, .3, .02, 'triangle'); }
+      else if (kind === 'dial') { let t = 0; for (let d = 0; d < 3; d++) { const n = 2 + Math.floor(Math.random() * 6); for (let i = 0; i < n; i++) { burst(t, 2200, 6, .07, .012); t += .09; } t += .45; } }
+      else if (kind === 'ring') { for (let r = 0; r < 2; r++) { const t = ctx.currentTime + .3 + r * 1.7, o = g(0); o.connect(DEF); o.gain.setValueAtTime(0, t); o.gain.linearRampToValueAtTime(.02, t + .02); o.gain.setValueAtTime(.02, t + 1); o.gain.linearRampToValueAtTime(0, t + 1.05); osc('sine', 425, t, t + 1.1, o); osc('sine', 450, t, t + 1.1, o); } }
+      else if (kind === 'dead') { burst(.1, 3000, .4, .015, 1.4); burst(.6, 1200, 4, .03, .02); }
+      else if (kind === 'hang') { burst(0, 600, 1, .15, .05, 'lowpass', null, brownB); burst(.02, 2400, 5, .06, .02); }
+    }),
+    /* 倒酒 / 倒茶：一串咕嘟声，碰一下杯，再喝一口 */
+    pour: withFx(function (kind) {
+      const n = kind === 'tea' ? 9 : 7;
+      for (let i = 0; i < n; i++) burst(i * .075, 480 + i * 40 + Math.random() * 60, 7, .1, .05);
+      const e = n * .075;
+      if (kind === 'tea') tone(e + .2, 'sine', 1700, 0, .02, .35); else { tone(e + .15, 'sine', 2600, 0, .025, .7); tone(e + .15, 'sine', 3460, 0, .012, .5); }
+      burst(e + .8, 300, 1, .07, .12, 'lowpass', null, brownB);
+    }),
+    /* 下水：哗啦一声，几滴水 */
+    splash: withFx(function () {
+      for (let i = 0; i < 5; i++) burst(i * .12, 500 + Math.random() * 700, .8, .14, .3, 'lowpass');
+      for (let i = 0; i < 4; i++) tone(.8 + i * .3 + Math.random() * .1, 'sine', 1400 + Math.random() * 500, 800, .02, .08);
+    }),
+    /* 上发条：棘轮咔哒咔哒；跑起来以后的滴答声 */
+    wind: withFx(function (n) { for (let i = 0; i < (n || 6); i++) { burst(i * .11, 3000, 6, .12, .015); burst(i * .11 + .04, 2200, 6, .08, .012); } }),
+    ticking: withFx(function (sec) { for (let i = 0; i < sec * 4; i++) burst(i * .25, i % 2 ? 2900 : 3500, 8, .04, .01); }),
+    /* 坐下：椅子吱呀一声 / 坐垫闷闷的一声；躺下：被褥的窸窣 */
+    seat: withFx(function (kind) {
+      if (kind === 'soft') { burst(0, 400, .8, .1, .12, 'lowpass', null, brownB); return; }
+      burst(0, 500, 1, .1, .06, 'lowpass', null, brownB); tone(.05, 'sawtooth', 210, 160, .01, .3, null, .05);
+    }),
+    lie: withFx(function () { burst(0, 1200, .6, .06, .4); burst(.35, 900, .6, .05, .35); burst(.7, 400, .8, .06, .2, 'lowpass', null, brownB); }),
     /* 背景音乐：mood ∈ MOODS 或 null（静音） */
     music(mood, jp, seed) {
       if (!ctx) { MUS.pending = { mood, jp, seed }; return; }
@@ -311,6 +594,8 @@ window.MMG = window.MMG || {};
       MUS.cur = compose(mood, MUS.jp, MUS.seed); MUS.bar = 0; MUS.nextBarT = t + .9;
     },
     get mood() { return MUS.mood; },
+    /* 调试：在总线上接一个分析器（控制台里量音量用，游戏本身不调用） */
+    tap() { if (!ctx) return null; const a = ctx.createAnalyser(); a.fftSize = 2048; comp.connect(a); return a; },
     toggleMusic(on) {
       pref.musicOn = on != null ? on : !pref.musicOn; savePref();
       if (ctx) musicBus.gain.setTargetAtTime(pref.musicOn ? pref.music : 0, ctx.currentTime, .3);

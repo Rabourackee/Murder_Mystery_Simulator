@@ -662,6 +662,7 @@ window.MMG = window.MMG || {};
       const lh = h - .085, y0 = .03, two = w >= .95, n = two ? 2 : 1, lw = two ? w / 2 + .012 : w - .01; // 0.95m 以上是两扇（引违い）；单扇要旁边有一整扇宽的墙才拉得开
       let sub = kind;
       if (kind === 'sliding') sub = /kitchen/.test(kinds) ? 'board' : /dressing|bath|onsen|rotenburo/.test(kinds) ? 'glassF' : /ryokanRoom|guestEnd|hanare/.test(kinds) || (ra && /^gr_/.test(ra.id)) || (rb && /^gr_/.test(rb.id)) ? 'lattice' : 'glass';
+      door.sub = sub;
       const fv = Math.floor(hash((ra && ra.c[0]) || 0, (rb && rb.c[1]) || 0, 5) * 5);
       const paint = MMG.localMat('fusumaV' + fv, MMG.tex('fusuma', { v: fv }), { roughness: .8 });
       const dirx = new THREE.Vector3(Math.cos(ang), 0, -Math.sin(ang));
@@ -718,6 +719,7 @@ window.MMG = window.MMG || {};
     else if (wo.ext) style = 'half';
     else if (service) style = 'four';
     else style = era === 'postwar' ? (sd < .5 ? 'five' : 'four') : (sd < .55 ? 'six' : 'four');
+    door.sub = style;
     const woodKey = op.mat || (op.conn && op.conn.mat) || (plank ? 'darkTimber' : wo.ext ? 'walnut' : service ? 'paintCream' : trim === 'white' ? 'mahogany' : 'walnut');
     const glazed = /glazed|half/.test(style);
     const M = { wood: woodKey, metal: plank ? 'iron' : 'brass', glass: /servant|bath|dressing/.test(kinds) ? 'frostedGlass' : 'glass' };
@@ -794,6 +796,7 @@ window.MMG = window.MMG || {};
   /* 门：有人靠近就打开。玩家（第一人称的镜头）要在走到门口之前就让门完全打开——
      否则半开的门扇会扫过镜头，在画面正中闪过一块黑色的方块 */
   MMG.updateDoors = function (kit, dt, people, player) {
+    kit._doorT = (kit._doorT || 0) + dt; // 刚载入的头 1.5 秒不出门声
     // 暖帘：离分片最近的人（1m 以内）把它向另一侧掀起，人走过后慢慢垂回
     if (kit.norens) for (const nr of kit.norens) {
       const cand = [];
@@ -817,8 +820,17 @@ window.MMG = window.MMG || {};
         if (player && Math.abs(player.y - (d.y || 0)) < 2.5 && (player.x - d.x) ** 2 + (player.z - d.z) ** 2 < 6.8) near = pn = true;
         else for (const p of people) { if ((p.x - d.x) ** 2 + (p.z - d.z) ** 2 < 2.4) { near = true; break; } }
       }
+      const was = d.target;
       d.target = near || d.forceOpen ? 1 : 0;
       d.open += (d.target - d.open) * Math.min(1, dt * (pn ? 11 : 6));
+      // 门声：开门时咔嗒 / 吱呀，推拉门滑动；平开门在真正合上时才“砰”一声。离玩家越远越轻，别的楼层听不到
+      if (MMG.audio && MMG.audio.door && player && kit._doorT > 1.5) {
+        const slide = /sliding|shoji|fusuma/.test(d.kind);
+        const k = Math.abs(player.y - (d.y || 0)) < 2.5 ? 1 - Math.hypot(player.x - d.x, player.z - d.z) / 14 : 0;
+        if (d.target && !was && !d._snd) { d._snd = true; MMG.audio.door(d.kind, true, k, d.sub); }
+        else if (!d.target && d._snd && (slide ? was : d.open < .05)) { d._snd = false; MMG.audio.door(d.kind, false, k, d.sub); }
+      } else if (d.target) d._snd = true;
+
       for (const l of d.leaves) {
         if (l.slide) l.pivot.position.copy(l.origin).addScaledVector(l.dir, -d.open * l.w * .92);
         else l.pivot.rotation.y = l.base + l.swing * d.open * 1.5;
@@ -834,6 +846,7 @@ window.MMG = window.MMG || {};
     const w = o.double ? 1.6 : 1.0, L = 2.0, wood = o.wood || 'walnut';
     f.block(w + .14, L + .1);
     MMG.searchSpot(f, 'bed', { x: w / 2 + .3, y: .55, z: -L / 2 + .5 });
+    MMG.useSpot && MMG.useSpot(f, 'sleep', { y: .6, z: .2, r: .5 });
     const brass = o.brass != null ? o.brass : (!o.wood && fseed(f, 0, 0, 0) < .4);
     const hz = -L / 2 - .02, fz = L / 2 + .02;
     if (brass) { // 黄铜床架：车削柱、横杆、竖档与球饰
@@ -874,6 +887,7 @@ window.MMG = window.MMG || {};
   };
   P.futon = (f, o = {}) => {
     MMG.searchSpot(f, 'futon', { y: .2, z: .2 });
+    MMG.useSpot && MMG.useSpot(f, 'sleep', { y: .15, z: -.55, r: .4 });
     cushion(f, 1.0, 2.0, .1, 'futon', 0, 0, 0, { r: .08 });
     cushion(f, 1.04, 1.5, .08, o.cover || 'futonRed', 0, .09, .2, { r: .1 });
     cushion(f, 1.06, .12, .05, 'linen', 0, .15, -.53, { r: .03 }); // 襟（被头的白布）
@@ -937,6 +951,7 @@ window.MMG = window.MMG || {};
   P.chair = (f, o = {}) => {
     const wood = o.wood || 'walnut', seat = o.seat || 'velvetRed', sw2 = .46, sd = .44, sy = .44;
     const bamboo = wood === 'bamboo';
+    MMG.useSpot && MMG.useSpot(f, 'sit', { y: .5, z: .02, r: .26, seats: [[0, .02]] });
     const sd0 = fseed(f, 0, 0, 0);
     // 前腿
     [-1, 1].forEach(a => {
@@ -966,7 +981,8 @@ window.MMG = window.MMG || {};
   P.armchair = (f, o = {}) => {
     const m = o.mat || 'velvetGreen';
     f.block(.85, .8);
-    MMG.searchSpot(f, 'sofa', { y: .5, z: .45 });
+    MMG.searchSpot(f, 'sofa', { y: .55, z: -.15 }); // 坐垫与靠背之间的缝隙
+    MMG.useSpot && MMG.useSpot(f, 'sit', { y: .46, z: .28, r: .24, seats: [[0, .05]], data: { soft: true } }); // 坐下：对准坐垫前部（与搜查分开）
     cushion(f, .8, .76, .28, m, 0, .1, 0, { r: .06 });
     cushion(f, .8, .22, .62, m, 0, .32, -.29, { r: .07 }); // 靠背
     [-1, 1].forEach(s => {
@@ -984,7 +1000,8 @@ window.MMG = window.MMG || {};
   P.sofa = (f, o = {}) => {
     const w = o.w || 2, m = o.mat || 'velvetRed';
     f.block(w, .85);
-    MMG.searchSpot(f, 'sofa', { y: .5, z: .45, w });
+    MMG.searchSpot(f, 'sofa', { y: .55, z: -.15, w }); // 坐垫与靠背之间的缝隙
+    MMG.useSpot && MMG.useSpot(f, 'sit', { y: .46, z: .28, r: .26, seats: w >= 2.2 ? [[-w / 3, .05], [0, .05], [w / 3, .05]] : [[-w / 4, .05], [w / 4, .05]], data: { soft: true } }); // 坐下：对准坐垫前部
     cushion(f, w, .82, .3, m, 0, .1, 0, { r: .06 });
     cushion(f, w - .1, .22, .44, m, 0, .38, -.31, { r: .07 });
     f.cyl(.11, .11, w - .14, m, 0 + (w - .14) / 2, .78, -.31, { rz: PI / 2, seg: 12 });
@@ -1191,7 +1208,8 @@ window.MMG = window.MMG || {};
   /* 三角钢琴：弯边琴身（挤出轮廓）、撑起的琴盖与撑杆、键盘（白键贴图 + 黑键）、谱架、三条车削腿、踏板琴、琴凳 */
   P.piano = (f) => {
     f.block(1.5, 1.8);
-    MMG.searchSpot(f, 'piano', { y: .85, z: 1.05 });
+    MMG.searchSpot(f, 'piano', { y: 1.02, z: -.15 }); // 掀开的琴盖下面、琴弦上方
+    MMG.useSpot && MMG.useSpot(f, 'piano', { y: .8, z: .95, r: .3, seats: [[0, 1.45]], face: PI }); // 弹一曲：对准琴键；坐在琴凳上
     const out = [[-.74, .85], [.74, .85], [.74, .45]];
     for (let k = 1; k <= 12; k++) { const t = k / 12; out.push([.74 - .84 * t * t, .45 - 1.3 * t]); }
     out.push([-.28, -.9], [-.45, -.94], [-.6, -.94], [-.74, -.9]);
@@ -1204,7 +1222,7 @@ window.MMG = window.MMG || {};
     f.geom(lid, 'blackLacquer', 0, 0, 0, { local: true });
     f.cyl(.008, .008, .42, 'blackLacquer', .3, .93, -.2, { rz: .08, seg: 6 });
     // 键盘
-    wb(f, 1.5, .1, .3, 'blackLacquer', 0, .7, .9);
+    wb(f, 1.52, .1, .3, 'blackLacquer', 0, .7, .9); // 键床比琴身（含倒角 ±.75）各宽出 1cm，侧面不与琴身共面
     const km = MMG.localMat('pianoKeys', MMG.tex('keys'), { roughness: .3 });
     const kg = new THREE.BoxGeometry(1.3, .022, .15); kg.translate(0, .011, 0); f.geom(kg, km, 0, .78, .98, { local: true });
     let wk = 0; for (let k = 0; k < 51; k++) { const n = k % 7; if (n === 2 || n === 6) continue; f.box(.013, .014, .09, 'black', -.65 + (k + 1) * 1.3 / 52, .8, .95); wk++; }
@@ -1215,10 +1233,50 @@ window.MMG = window.MMG || {};
     wb(f, .3, .36, .04, 'blackLacquer', 0, .1, .5); [-1, 0, 1].forEach(k => wb(f, .025, .01, .1, 'brass', k * .06, .08, .58)); // 踏板琴
     // 琴凳：拉扣软垫
     const bf = f.sub(0, 0, 1.45);
+    bf.block(.82, .36); // 琴凳也有占地：人不会走上去、站进去，别的家具也不会摆到这里
     legs4(.8, .32, .04).forEach(([a, b, x, z]) => cabriole(bf, .42, .02, a * .7, b * .7, 'blackLacquer', x, 0, z));
     wb(bf, .76, .06, .3, 'blackLacquer', 0, .42, 0); cushion(bf, .8, .34, .07, 'leather', 0, .47, 0, { r: .04 });
     for (let k = 0; k < 5; k++) bf.sphere(.008, 'leather', -.3 + k * .15, .54, 0, { seg: 5, seg2: 4 });
     return { p: f.world(0, 0, 1.45), face: f.angle() + PI, piano: f.world(0, 0, .2) }; // 琴凳上的座位（音乐会用）
+  };
+  /* 立式钢琴（大正、昭和的洋间里最常见的那种）：靠墙放，进深小，放不下三角钢琴的房间也放得下。
+   * 本 Frame 的占地 1.5 × 1.1（背面贴墙 z = −0.55），包括琴凳；正面朝 +z。
+   * 琴身（两侧的琴颊、顶盖、上门板与谱架、烛台）、伸出的键床与琴键（白键贴图 + 黑键）、键床下的车削腿、两个踏板、圆琴凳 */
+  P.uprightPiano = (f, o = {}) => {
+    const wood = o.wood || ['blackLacquer', 'walnut', 'rosewood'][Math.floor(fseed(f, 0, 0, 0) * 3)];
+    f.block(1.5, 1.1);
+    MMG.searchSpot(f, 'piano', { y: 1.12, z: -.2 });                                            // 掀开顶盖看里面
+    MMG.useSpot && MMG.useSpot(f, 'piano', { y: .74, z: .22, r: .3, seats: [[0, .5]], face: PI }); // 弹一曲：对准琴键，坐在琴凳上
+    const zb = -.54;                                                                              // 背板离墙 1cm
+    wb(f, 1.4, .08, .58, wood, 0, 0, zb + .3);                                                    // 底座：两侧藏进琴颊，前沿比琴颊缩进 3cm，背面比琴颊靠前 1cm（不共面）
+    [-1, 1].forEach(s => wb(f, .05, 1.27, .62, wood, s * .705, 0, zb + .31));                    // 两侧琴颊：前沿 z = .08
+    wb(f, 1.36, 1.19, .5, wood, 0, .08, zb + .25);                                                // 琴身（下部是膝板，前面 z = −.04）
+    f.decalV(1.06, .38, wood === 'blackLacquer' ? 'walnut' : 'blackLacquer', 0, .16, -.04);       // 膝板上的镶板
+    wb(f, 1.36, .5, .12, wood, 0, .77, -.04);                                                     // 上门板：前面 z = .02（后半截埋在琴身里）
+    f.decalV(1.1, .3, 'gold', 0, .86, .02, { sx: 1 });                                            // 上门板的金色镂花衬布
+    f.decalV(1.04, .24, 'baize', 0, .89, .028);                                                   // 衬布里的呢面（镂花之间看得见）
+    wb(f, 1.5, .03, .65, wood, 0, 1.28, zb + .32);                                                // 顶盖（比琴身宽一点、高 1cm；背面离墙 5mm）
+    // 键床与琴键：键床伸出 0.3m（后端埋进琴身 2cm）
+    wb(f, 1.36, .06, .36, wood, 0, .655, .12);
+    [-1, 1].forEach(s => wb(f, .07, .14, .32, wood, s * .68, .655, .15));                        // 键床两端的木挡（前沿比键床多出 1cm）
+    const km = MMG.localMat('pianoKeys', MMG.tex('keys'), { roughness: .3 });
+    const kg = new THREE.BoxGeometry(1.26, .022, .15); kg.translate(0, .011, 0); f.geom(kg, km, 0, .71, .215, { local: true }); // 白键（底面埋进键床 5mm）
+    for (let k = 0; k < 51; k++) { const n = k % 7; if (n === 2 || n === 6) continue; f.box(.012, .013, .085, 'black', -.63 + (k + 1) * 1.26 / 52, .732, .2); } // 黑键
+    wb(f, 1.24, .03, .016, wood, 0, .7, .298);                                                    // 键盘前的挡条
+    wb(f, 1.26, .09, .025, wood, 0, .745, .03, { rx: -.12 });                                     // 掀起的琴键盖（靠在上门板前）
+    ex(f, [[-.3, 0], [.3, 0], [.28, .18], [-.28, .18]], .012, wood, 0, .8, .055, { rx: -.22 });   // 谱架
+    wb(f, .22, .28, .004, 'paper', -.11, .82, .076, { rx: -.22 }); wb(f, .22, .28, .004, 'paperOld', .12, .82, .076, { rx: -.22 }); // 乐谱离谱架 8mm
+    // 上门板两侧的黄铜烛台
+    [-1, 1].forEach(s => { f.cyl(.008, .008, .12, 'brass', s * .52, 1.0, .02, { rx: PI / 2, seg: 6 }); f.cyl(.03, .02, .03, 'brass', s * .52, 1.0, .14, { seg: 10 }); f.cyl(.012, .012, .1, 'enamelWhite', s * .52, 1.03, .14, { seg: 8 }); });
+    // 键床下的车削腿与托脚，两个黄铜踏板
+    [-1, 1].forEach(s => { turned(f, TURN.column, .03, .58, wood, s * .62, .08, .22, { seg: 10 }); wb(f, .09, .08, .1, wood, s * .62, 0, .22); });
+    [-1, 1].forEach(s => wb(f, .03, .014, .1, 'brass', s * .05, .03, .105));                     // 踏板根部埋进底座 5mm
+    // 圆琴凳：可调高度的螺杆、三只脚、皮面
+    const st = f.sub(0, 0, .5);
+    [0, 1, 2].forEach(k => { const a = k / 3 * PI * 2; st.box(.04, .04, .22, wood, Math.sin(a) * .1, 0, Math.cos(a) * .1, { ry: a }); });
+    st.cyl(.035, .045, .38, wood, 0, .04, 0, { seg: 10 }); st.cyl(.012, .012, .08, 'brass', 0, .4, 0, { seg: 6 });
+    cushion(st, .34, .34, .06, 'leather', 0, .44, 0, { r: .16 });
+    return { p: f.world(0, 0, .5), face: f.angle() + PI, piano: f.world(0, 0, -.25) }; // 琴凳上的座位（音乐会用）
   };
   /* 落地大钟：带托脚的底座、钟身门（玻璃窗可见钟摆）、带车削柱的钟罩、断开式山花与尖饰；钟摆与指针是动态的 */
   P.grandClock = (f, o = {}) => {
@@ -1258,6 +1316,7 @@ window.MMG = window.MMG || {};
     f.kit.anim.push(t => { pend.rotation.z = Math.sin(t * 2.2) * .12; });
     root.userData.setTime = (hh, mm) => { hand.rotation.z = -(mm / 60) * PI * 2; hand2.rotation.z = -((hh % 12) / 12 + mm / 720) * PI * 2; };
     root.userData.setTime(o.hh || 3, o.mm || 10);
+    MMG.clockReg && MMG.clockReg(f.kit, { set: root.userData.setTime, root, mirror: !!o.mirror });
     return root;
   };
   /* 衣柜：檐口、双开镶板门（一扇镶镜）、中央压条、锁眼、抽屉与托脚 */
@@ -1606,8 +1665,10 @@ window.MMG = window.MMG || {};
     wb(f, w + .03, .025, .47, wood, 0, h - .04, 0); wb(f, w + .01, .015, .46, wood, 0, h - .015, 0);
     f.kit.addSurf(f, w, .45, h);
   };
-  P.doll = (f) => { // 机械人偶：车削的裙身、瓷脸、玻璃眼、帽子、发条钥匙
-    f.block(.4, .4);
+  P.doll = (f0) => { // 机械人偶：车削的裙身、瓷脸、玻璃眼、帽子、发条钥匙。整个人偶是一个可动部件：上了发条会转身、点头（fun.js）
+    f0.block(.4, .4);
+    const f = f0.part(0, 0, 0);
+    MMG.useSpot && MMG.useSpot(f0, 'wind', { y: .7, r: .3, data: { grp: f.group } });
     turned(f, [[0, 0], [1, 0], [.95, .3], [.7, .6], [.45, .85], [.4, 1], [0, 1]], .2, .7, 'velvetRed', 0, 0, 0, { seg: 14 });
     for (let k = 0; k < 3; k++) ring4(f, .2 - k * .05, .008, 'gold', 0, .08 + k * .2, 0, { rx: PI / 2, seg: 16 });
     turned(f, [[0, 0], [.8, 0], [1, .5], [.7, 1], [0, 1]], .09, .12, 'lace', 0, .66, 0, { seg: 12 });
@@ -1619,7 +1680,9 @@ window.MMG = window.MMG || {};
   };
   P.musicBox = (f) => {
     wb(f, .4, .18, .28, 'rosewood', 0, .76, 0); mould(f, .36, .14, .012, .004, 'gold', 0, .78, .14, 1);
-    wb(f, .41, .025, .29, 'rosewood', 0, .94, 0); wb(f, .3, .004, .18, 'goldLeaf', 0, .965, 0);
+    const lid = f.part(0, .94, -.145); // 盖子绕后缘转
+    wb(lid, .41, .025, .29, 'rosewood', 0, 0, .145); wb(lid, .3, .004, .18, 'goldLeaf', 0, .025, .145);
+    MMG.useSpot && MMG.useSpot(f, 'wind', { y: .9, r: .25, data: { grp: lid.group, box: true } });
     f.cyl(.05, .05, .12, 'brass', 0 + (.12) / 2, .9, 0, { rz: PI / 2, seg: 12 });
     f.cyl(.006, .006, .06, 'brass', .22 + (.06) / 2, .84, 0, { rz: PI / 2, seg: 5 }); ex(f, [[-.025, 0], [.025, 0], [.015, .03], [-.015, .03]], .006, 'brass', .26, .83, 0, { ry: PI / 2 });
   };
@@ -1657,6 +1720,7 @@ window.MMG = window.MMG || {};
   P.bench = (f, o = {}) => {
     const w = o.w || 1.5, wood = o.wood || 'walnut';
     f.block(w, .4);
+    MMG.useSpot && MMG.useSpot(f, 'sit', { y: .48, r: .3, seats: [[-w / 4, 0], [w / 4, 0]] });
     wb(f, w, .05, .4, wood, 0, .42, 0); wb(f, w + .02, .015, .41, wood, 0, .46, 0); // 压条顶面比座板高 5mm
     [-1, 1].forEach(s => { ex(f, [[-.18, 0], [.18, 0], [.15, .12], [.13, .3], [.17, .42], [-.17, .42], [-.13, .3], [-.15, .12]], .05, wood, s * (w / 2 - .1), 0, 0, { ry: PI / 2 }); });
     wb(f, w - .2, .06, .025, wood, 0, .15, 0);
@@ -1686,6 +1750,7 @@ window.MMG = window.MMG || {};
   };
   P.zabuton = (f, c) => {
     const m = c || 'velvetRed';
+    MMG.useSpot && MMG.useSpot(f, 'sit', { y: .1, r: .28, pose: 'kneel', seats: [[0, 0]], data: { soft: true } });
     cushion(f, .55, .6, .09, m, 0, 0, 0, { r: .1 });
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.sphere(.012, 'tassel', a * .25, .05, b * .28, { seg: 5, seg2: 4 }); f.cone(.012, .05, 'tassel', a * .27, .02, b * .3, { rz: a * 1.2, rx: -b * 1.2, seg: 5 }); });
     f.box(.06, .006, .01, 'tassel', 0, .088, 0, { ry: .7 }); f.box(.06, .006, .01, 'tassel', 0, .088, 0, { ry: -.7 });
