@@ -189,12 +189,21 @@ window.MMG = window.MMG || {};
       this.music('arrival');
       this.log(C.gen.chapters[0].title, C.gen.chapters[0].sub);
       const cards = [{ ch: C.gen.genre, sub: '『' + C.gen.title + '』', text: T('cine.arriveTitle', { era: C.era.name, PF: ctx.PF }), center: true }];
-      const D = MMG.dlg, arr = D.arriveCards(C);
-      if (arr[0]) { cards.push(arr[0]); this.logp(arr[0].log); }
-      C.prologue.forEach(t => { cards.push({ text: t }); this.logp(t); });
-      if (arr[1]) { cards.push(arr[1]); this.logp(arr[1].log); }
-      const wl = D.watsonArrive(C);
-      cards.push(D.sayCard(C.W, wl)); this.logp(C.W.name + '：“' + wl + '”');
+      const D = MMG.dlg, nar = MMG.narr ? MMG.narr.introCards(this) : [];
+      if (nar.length) {
+        // 邀请函 → 序章 → 路上与到达（完整的一场戏）
+        const letter = nar[0] && nar[0].letter ? [nar.shift()] : [];
+        letter.forEach(c => { cards.push(c); this.logp(c.log); });
+        C.prologue.forEach(t => { cards.push({ text: t }); this.logp(t); });
+        nar.forEach(c => { cards.push(c); if (c.log) this.logp(c.log); });
+      } else {
+        const arr = D.arriveCards(C);
+        if (arr[0]) { cards.push(arr[0]); this.logp(arr[0].log); }
+        C.prologue.forEach(t => { cards.push({ text: t }); this.logp(t); });
+        if (arr[1]) { cards.push(arr[1]); this.logp(arr[1].log); }
+        const wl = D.watsonArrive(C);
+        cards.push(D.sayCard(C.W, wl)); this.logp(C.W.name + '：“' + wl + '”');
+      }
       await UI().cine(cards);
       await this.flushTextures();
       w.forceRoof = null;
@@ -221,7 +230,8 @@ window.MMG = window.MMG || {};
       $('crosshair').classList.toggle('hidden', !(fp && w.controlsOn));
       $('lockHint').classList.toggle('hidden', !(fp && w.controlsOn && !w.locked));
       if (!busy && !this.lock) {
-        const rate = this.phase === 'arrival' || this.phase === 'day' ? 1 / 1.0 : this.phase === 'investigate' ? 1 / 1.5 : 0;
+        // 时钟：到达 / 白昼每 2.5 秒一分钟，调查每 5 秒一分钟；主要靠问话、搜查推动时间
+        const rate = this.phase === 'arrival' || this.phase === 'day' ? 1 / 2.5 : this.phase === 'investigate' ? 1 / 5 : 0;
         this.minutes += dt * rate;
       }
       w.setClock(this.minutes, this.storm * ((C.loc.weather || {}).storm === 'snow' ? .9 : 1));
@@ -687,7 +697,7 @@ window.MMG = window.MMG || {};
       MMG.audio.thunder(0); w.bolt = 1;
       if (C.plan.closureFx) C.plan.closureFx(w, C.closurePara || '');
       if (C.closurePara) this.logp(C.closurePara);
-      const react = MMG.dlg.closureCards(C);
+      const react = (MMG.narr && MMG.narr.closureCards(this)) || MMG.dlg.closureCards(C);
       react.forEach(cd => this.logp(cd.log));
       await UI().cine([{ ch: '', sub: '', text: C.closurePara || '……', center: true }].concat(react));
       await this.night();
@@ -702,6 +712,7 @@ window.MMG = window.MMG || {};
       this.minutes = C.t2 - 30;
       this.applyWeather(.85, .7);
       const snd = C.nightSound;
+      await this.recap();
       const nc = MMG.dlg.nightCards(C);
       nc.forEach(cd => this.logp(cd.log));
       this.logp(T('cine.heard', { t: C.gen.ctx.T2, s: snd }));
@@ -713,11 +724,24 @@ window.MMG = window.MMG || {};
       ]);
       await this.discovery();
     }
+    /* 回房之后：助手和侦探把今天的事说一遍 */
+    async recap() {
+      if (!MMG.narr) return;
+      const C = this.C, w = this.world, a = C.D.npc.pos;
+      const cards = MMG.narr.recapCards(this);
+      if (!cards.length) return;
+      const r = w.kit.roomById['gr_D'];
+      w.cineCam({ from: new THREE.Vector3(a.x + 1.6, a.y + 1.7, a.z + 1.4), to: new THREE.Vector3(a.x + 1.1, a.y + 1.5, a.z + 1.9), look: new THREE.Vector3(a.x, a.y + 1.2, a.z), dur: 12, focus: a });
+      this.log(T('cine.nightSub'), r ? r.name : '');
+      cards.forEach(c => { if (c.log) this.logp(c.log); });
+      await UI().cine(cards);
+    }
     /* 白天行凶：第一夜平安，第二天的早餐与自由时间 */
     async quietNight() {
       const C = this.C, w = this.world, kit = w.kit, ctx = this.ctx;
       this.minutes = DAY + 2 * 60;
       this.applyWeather(.9, .7);
+      await this.recap();
       const Dg = MMG.dlg, nc = Dg.nightCards(C);
       await UI().cine([{ black: true, sub: T('cine.nightSub'), text: nc[0].text }, { black: true, text: nc[1].text }, { black: true, text: Dg.pick(C, 'night.quiet') }]);
       this.minutes = C.day2.breakfast;
@@ -780,7 +804,9 @@ window.MMG = window.MMG || {};
     async discovery() {
       const C = this.C, w = this.world, kit = w.kit;
       this.phase = 'discovery'; C.discovered = true; this.lock = true;
-      const crime = kit.roomById[C.crimeRoom.id];
+      // 人间蒸发：{R} 是空的，尸体在 {R2} 被发现
+      const vanish = C.gen.tricks.some(t => t.id === 'vanish') && C.secondRoom && kit.roomById[C.secondRoom.id];
+      const crime = kit.roomById[vanish ? C.secondRoom.id : C.crimeRoom.id];
       kit.doors.forEach(d => { d.locked = false; });
       // 尸体
       const V = C.V; V.alive = false; V.hold = false; V.npc.path = [];
@@ -806,8 +832,12 @@ window.MMG = window.MMG || {};
       const ch1 = C.gen.chapters.find(c => c.key === 'incident');
       this.log(ch1.title, ch1.sub);
       const cards = [{ ch: T('cine.discoverTitle'), sub: MMG.fmtDay(C.t1), text: '', center: true, auto: 1800 }];
-      C.incident.forEach(t => { cards.push({ text: t }); this.logp(t); });
-      MMG.dlg.discoverReact(C).forEach(cd => { cards.push(cd); this.logp(cd.log); });
+      const dc = MMG.narr ? MMG.narr.discoveryCards(this) : null;
+      if (dc && dc.length) dc.forEach(cd => { cards.push(cd); if (cd.log) this.logp(cd.log); });
+      else {
+        C.incident.forEach(t => { cards.push({ text: t }); this.logp(t); });
+        MMG.dlg.discoverReact(C).forEach(cd => { cards.push(cd); this.logp(cd.log); });
+      }
       await UI().cine(cards);
       w.forceRoof = null;
       await this.startInvestigation();
@@ -827,7 +857,9 @@ window.MMG = window.MMG || {};
       const op = MMG.dlg.investOpen(C);
       if (op.text) this.logp(op.text);
       this.logp(C.method);
-      await UI().cine((op.text ? [Object.assign(op, { ch: T('cine.investTitle') })] : []).concat([{ ch: op.text ? '' : T('cine.investTitle'), text: C.method }]));
+      const ic = MMG.narr ? MMG.narr.investCards(this) : [];
+      ic.forEach(cd => { if (cd.log) this.logp(cd.log); });
+      await UI().cine((op.text ? [Object.assign(op, { ch: T('cine.investTitle') })] : []).concat([{ ch: op.text ? '' : T('cine.investTitle'), text: C.method }], ic));
       this.music('investigate');
       this.updateHud();
       UI().toast(T('obj.invest', { n: 0, m: this.clueTotal() }));

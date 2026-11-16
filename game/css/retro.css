@@ -293,3 +293,23 @@ body.retro .ld-ink { width: calc(var(--u) * 8); height: calc(var(--u) * 8); bord
   body.retro .dlg-portrait { width: calc(var(--u) * 50); }
   body.retro .dlg-portrait img { width: calc(var(--u) * 48); height: calc(var(--u) * 54); }
 }
+
+/* ===== 叙事层（retro） ===== */
+body.retro #dialogue.narr .dlg-body { min-height: calc(var(--u) * 60); }
+body.retro #dialogue.narr .dlg-text { font-style: normal; color: #3e2731; }
+body.retro #dialogue.thought .dlg-text { font-style: normal; color: #733e39; }
+body.retro .dlg-next { color: #a22633; margin-left: calc(var(--u) * 3); font-family: var(--px10); font-size: var(--f10); }
+body.retro .cine-face { left: calc(var(--u) * 6); width: calc(var(--u) * 56); height: calc(var(--u) * 63); image-rendering: pixelated; }
+body.retro .cine-card.say { padding-left: calc(var(--u) * 70); min-height: calc(var(--u) * 75); }
+body.retro .cine-card.say.noface { padding-left: calc(var(--u) * 10); }
+body.retro .cine-card.say .cine-who { color: #a22633; margin-bottom: calc(var(--u) * 2); font-weight: normal; }
+body.retro .cine-card.say .cine-text i { font-style: normal; color: #733e39; }
+body.retro .cine-card.letter .cine-text { font-family: var(--px12); font-size: var(--f12); }
+body.retro .qlist li { padding: calc(var(--u) * 3) 0; border-bottom: var(--u) dashed #c28569; gap: calc(var(--u) * 5); }
+body.retro .qlist li b { color: #a22633; font-weight: normal; }
+body.retro .qlist li small { color: #733e39; font-family: var(--px10); font-size: var(--f10); }
+body.retro .nb-h { color: #a22633; font-weight: normal; margin: calc(var(--u) * 8) 0 calc(var(--u) * 3); }
+body.retro .ev.stmt { background: #e8b796; }
+body.retro .dlg-text .cred { color: #a22633; font-family: var(--px10); font-size: var(--f10); margin-top: calc(var(--u) * 2); letter-spacing: 0; }
+body.retro .tm-line { margin: 0 0 calc(var(--u) * 2); }
+body.retro .tm-line.broken small { color: #a22633; font-family: var(--px10); font-size: var(--f10); }

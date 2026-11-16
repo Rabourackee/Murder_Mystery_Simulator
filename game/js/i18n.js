@@ -177,7 +177,7 @@ MMG.STR.zh = {
   },
   present: { pick: '选择要出示的证物', none: '手账里还没有证物。' },
   nb: {
-    title: '侦探手账', evidence: '证物', people: '登场人物', story: '事件经过', alibi: '不在场证明',
+    title: '侦探手账', evidence: '证物', people: '登场人物', story: '事件经过', alibi: '证言',
     mark: '可疑', marked: '★ 可疑', found: '发现于', explained: '已解释', herring: '红鲱鱼', genuine: '真线索', key: '决定性',
     missing: '尚未发现', relation: '关系', alibiK: '证词', secret: '秘密', note: '备注', dead: '死亡',
     roomK: '房间', rumor: '传闻', notMet: '尚未见过', time: '时刻', who: '人物', claim: '自称', checked: '核实'
@@ -219,6 +219,24 @@ MMG.STR.zh = {
   chatV: ['今晚的晚餐我准备了很久。请务必赏光。', '{P}的每一个房间都有它的故事。随便走走吧。'],
   locked: '门从里面闩住了。',
   wait: '稍等'
+};
+
+/* 叙事层（narrative.js）的界面文字 */
+MMG.STR.zh.narr = {
+  think: '心想', letter: '邀请函', overheard: '听到的谈话', allName: '在场的各位', allSan: '各位',
+  tm: {
+    topic: '请把案发经过讲一遍（证言）', topicAgain: '再听一遍证言', title: '{n}的证言', head: '证言 {i}/{n}',
+    next: '继续', press: '追问', present: '出示证物', restart: '从头再听', end: '结束证言', changed: '（已改口）',
+    recorded: '证言已记入手账：{n}', broke: '证言被推翻 · {n}', gapToast: '{n}的不在场证明出现了空白'
+  },
+  q: { added: '新的疑点：{t}', solved: '疑点有了眉目：{t}', obj: '疑点 {a}/{b} 有了眉目', none: '目前没有疑点。' },
+  nb: { questions: '疑点', open: '未解', solved: '有了眉目', statements: '证言记录', none: '我没有证据' },
+  review: { topic: '整理一下思路', open: '还没弄明白的事：', allSolved: '所有的疑点都有了眉目。', found: '目前找到 {n} 件证物，记下 {m} 条证言。' },
+  solve: {
+    cred: '信用', title: '解决篇', pick: '出示证物', noEv: '（我没有证据）', credToast: '信用 −{n}',
+    lost: '推理崩溃', stepMethod: '手法', stepProof: '证明', stepCulprit: '凶手', stepEvidence: '决定性证据', stepMotive: '动机'
+  },
+  rumorNote: '关于{V}的风声', planted: '见闻'
 };
 
 MMG.T = function (key, vars) {

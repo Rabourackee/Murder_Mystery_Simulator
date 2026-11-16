@@ -55,7 +55,7 @@ Global user preference: never add Claude as author or co-author in commits or PR
 - Dev server: `.claude/launch.json` defines `static` (`python -m http.server 8765`). The game is then at `http://localhost:8765/game/`.
   - `.claude/nocache_server.py` is a no-cache variant. Python's server lets the browser cache scripts, which leaves stale JS loaded after edits.
   - Before reloading, force fresh scripts with `await Promise.all([...document.scripts].filter(s=>s.src).map(s=>fetch(s.src,{cache:'reload'})))`.
-- Syntax check: `for f in game/js/*.js game/js/locations/*.js; do node --check $f; done`.
+- Syntax check: `for f in game/js/*.js game/js/text/*.js game/js/locations/*.js; do node --check $f; done`.
 - **Z-fighting check: `npm run zcheck`** (`node tools/zcheck.mjs`, no npm dependencies; needs Chrome or Edge and internet for three.js). It builds every location headless (island, snow, village, onsen, and yakata in three plans: YK-9, YK-2, YK-12) and runs both detectors of `MMG.zcheck` (see Conventions → Z-fighting). It prints the fighting part pairs as `function file:line [material]` with room and position, and saves heatmaps plus JSON to `tools/zcheck-out/` (gitignored). Options: `--loc island,snow`, `--seed AB-12`, `--no-cpu`, `--no-gpu`.
   - **It is a ratchet**: visible (GPU) pairs are compared with `tools/zcheck-baseline.json` (keys are function + file + material, without line numbers). Any pair not in the baseline fails (exit 1). Pairs that are gone are listed; tighten the baseline with `npm run zcheck:update` after fixing them. Never add a new pair to the baseline to make a check pass: fix the geometry.
   - **Every edit to building, furniture, prop or exterior geometry ends with a passing `npm run zcheck`.**
@@ -68,6 +68,10 @@ Global user preference: never add Claude as author or co-author in commits or PR
   - In first person, `w.player.place` keeps the old view; set `w.cam.yaw = w.cam.tYaw` and `w.cam.fpPitch` explicitly.
   - Screenshots are 800×500 and blur the pixel grid. To judge the pixel look, read the canvas (`w.renderer.domElement`, which is the pixel grid itself) with `drawImage` + `getImageData` right after `g.tick(); w.update()`, or put that image in a fixed `<img>` overlay with `image-rendering: pixelated`.
 - If another session's server already holds port 8765, `preview_start` gets a different port but Python still binds 8765 and fails. Check with `Get-NetTCPConnection -LocalPort 8765`, and only stop the other process if the owner says so.
+- **Text checks** (run after any text or narrative change):
+  - `node tools/textcheck.cjs [--bank trick|secret|motive|herring|role|act|talk|scene] [--quiet]` validates the narrative banks against `docs/narrative.md`: required keys, beat prefixes, unknown placeholders, banned "AI" phrases, ——/…… overuse and long lines. It must report 0 errors.
+  - `node tools/narrsweep.cjs [n]` generates n cases offline and renders every scene, testimony, confession, lead fact and clue write-up, then reports leftover `{placeholders}` and exceptions. `node tools/narrsweep.cjs --dump <loc> <det> <seed>` prints one case's text for reading.
+  - `tools/sim.cjs` loads every script of `index.html` in Node with a DOM stub. `node tools/sim.cjs <loc> <det> <seed>` dumps a case as JSON.
 - Debug a case by inspecting `MMG.game.C`. The `[case]` console log prints seed, title, core trick and culprit (spoilers).
 
 Reproducing a Yakata variant: the mansion name (and so its plan family) comes from the seed. For example, `YK-9` is 八音盒馆 (radial), `YK-2` is 逆十字馆 (cross), `YK-12` is 镜像馆 (mirror), `YK-7` is 无窗馆 and `YK-0` is 斜塔馆.
@@ -122,6 +126,7 @@ The root `index.html` loads the generator scripts from `js/`, then the game scri
 | `js/main.js` | Title screen (painted location cards, rendered detective portraits) and the `Game` director: phases, clock, interactions, detective abilities, deduction and scoring. "再来一案" reloads with `#play=loc,det`. |
 | `js/text/zh-*.js` | Text banks `MMG.LINES.zh` (loaded after main.js): `zh-cast` (18 roles + official/child/old lady/perfumer, 6 tempers, relations, secret gossip, how suspects address the detective), `zh-world` (per-location arrival/lore/chat/night/omen/barks/closure reactions/epilogue, era news, dinner menus by style × era, toasts, clashes, 6 Watson voices, 4 detective question voices, per-detective lines), `zh-plot` (per-motive hooks/rumors/anomalies/invitation/confession, victim lines, clue musings by shape, body text by weapon kind, events, investigation pools, NPC pair exchanges). Add `MMG.LINES.en` with the same keys later. |
 | `js/events.js` + `js/text/zh-event.js` | The day's set-piece gathering, chosen per case (`C.event = {kind, time, after}`, seeded, weighted by location, motive, the host's role and era; never by the culprit): `dinner`, `tea` (下午茶 / 茶会), `salon` (客厅闲谈 / 座敷闲话), `music` (沙龙音乐会 / 邦乐雅集, a performer at the piano or kneeling with koto/shamisen), `gallery` (藏品鉴赏会 / 家宝拜观), `seance` (降灵会 / 百物语, lamps dimmed via `world.lampDim`). Afternoon kinds (15:40–16:50) are followed by free roaming and a short dinner; evening kinds (music, séance) follow a short dinner. `E.room` picks a fitting room by kind (prefers rooms with `ctx.piano` / `ctx.loungeSeats`, registered by `F.regLounge` and `P.piano`'s return value); `E.stage` seats or rings people. Overrides `Game.dinner`, adds `tickEvents`, `objArrival`, `nextEventTime`. |
+| `js/narrative.js` + `js/text/zh-n-*.js` | **Narrative layer** (loaded last; see "Narrative layer" below and `docs/narrative.md`). It builds `C.N`, plays authored scenes, runs testimonies and cross-examination, the 疑点 list, overheard conversations, foreshadowing, and the step-by-step solution, and overrides most of the talk, search and deduction methods. |
 | `js/dialogue.js` | Dialogue engine `MMG.dlg` (loaded last): personas, relationship web, non-repeating line picker, the conversation trees (overrides `Game.talkArrival/talkVictim/talkInvest/talkWatson`), ambient barks, `MMG.reactToEvidence`, and the cutscene card builders used by main.js. |
 
 ### Story engine (`story.js`)
@@ -146,6 +151,49 @@ The root `index.html` loads the generator scripts from `js/`, then the game scri
 - Timeline: arrival is in the afternoon (13:40–14:50, seeded) so there is daylight to explore; `t1`/`t2` come from `MM.TIMES`. A morning discovery starts the investigation at 07:00. The deadline is +7 h. The prologue is split so the closure paragraph plays after dinner.
 - **Coherence**: `makeCase` re-rolls the generator seed (`~n`) when the trick combination can't be told sensibly (culprit rule `all` with a sub-trick that needs one named culprit / accomplice; `{S1}` equal to the culprit in a trick that pairs them). `rewriteIncident` replaces discovery sentences that single out the culprit or state the answer (`INCIDENT[trickId]`, e.g. 全员共犯, 最不可能的人, 共犯的伪证, 时刻表, 座钟…) with what people actually see, naming the culprit only next to an innocent `{X}`. The all-culprits verdict adds an account of the night (`verdict.allNight`) and a line from each participant.
 - Lines: the old `MMG.lines` pools are kept for compatibility, but all talk now goes through `dialogue.js` (below). Showing a suspect their own secret clue makes them confess the secret (the herring is marked explained); the culprit gets shaken by the decisive clue.
+
+### Narrative layer (`narrative.js` + `text/zh-n-*.js`)
+
+The owner's brief for this layer: Ace Attorney-scale text; no random-feeling lines; people answer each other; every fact arrives with context; nothing that reads as AI-written. The atelier generator still decides the skeleton (tricks, motive, secrets, roles, settings). Every detail the player reads is authored on the game side. The owner allowed rebuilding the plot side freely, but `js/` stays untouched because `atelier.html` uses it.
+
+- **Spec**: `docs/narrative.md` holds the style rules (with banned phrasing), the beat syntax (`>` narration, `D:` `W:` `V:` `S:` `A:` `B:` `C:` `O:` speakers, `@名字:` unnamed minor characters), the placeholders, and the schema of every bank. Read it before writing any text.
+- **Banks** (`MMG.LINES.zh.N`):
+  - `trick[id]` (`zh-n-trick-a/b/c.js`), one per game trick: open question `q`, pre-murder `plant`, discovery scene `inc`, write-ups for each clue and the tell, solution steps `ded` (each asks for one clue), method retelling `told`, and `tellUse`.
+  - `secret[i]`: hint write-up, the lie, its press, confession, corrected `truth`, and a `lead` framing a `{fact}`.
+  - `motive[id]`: invitation letter, dinner announcement, two private talks with V, 4 rumors, the hint, `explain`, the confession and the aftermath.
+  - `herring[i]`, `flavor.clan`.
+  - `role[rk]` for 22 roles: intro, self, vrel, post, testimony lines, reactions, barks.
+  - `act`: testimony statements by activity.
+  - `talk`: two-person conversations by relation, location, era and the victim.
+  - `scene`: arrival per location, night recap, finder, gather, rules, body, solution set pieces, epilogues.
+  - `core` (`zh-n-core.js`): the engine's own connective text.
+- **Clue write-ups**: `R.mapClue` matches each clue to its source template (trick + index, tell, secret, motive, herring, flavour, twist; shadows copy their original via `shadowOf`). Finding a clue plays `look` (narration), then `think` (the detective's thought), then `w` (a Watson exchange), via `Game.clueScene`.
+- **Testimony** (`R.tm`): five statements per suspect: relation, after the meal, `{T2}`, `{T1}` (from plot.js's structured `p.alib`: pair / conf / confGap / solo), and the discovery. A secret holder lies in the slot their secret fixes.
+  - Presenting their hint clue on that statement plays the confession, replaces the line with `truth`, and adds a lead **testimony card** (`c.stmt`, shown under 证言记录 in the notebook and presentable like evidence).
+  - A `confGap` statement says the partner stepped out. It becomes a testimony card, and presenting it on the partner's "we never left" statement breaks that alibi.
+  - Other presentations fall back to `MMG.reactToEvidence` (claims, verification, the decisive shake).
+- **Lead facts** (`R.fact`): only true and non-incriminating things. Examples: a lit lamp in the room of someone whose t2 activity was reading or writing; the victim talking to someone at `{T2}`; a light in `{R}`; an innocent pair seen together; the victim's last moment.
+- **疑点**: written at the start of the investigation (one per trick, plus the motive question). Suspicious finds and twists add more. A question resolves when its clues are found / explained, or (for the motive) when its clue is found and 2 rumors have been heard. The HUD shows the count.
+- **Scenes in the story**:
+  - the letter, then the arrival scene;
+  - the motive announcement, always at dinner (afternoon events lose their hook);
+  - a closure conversation;
+  - Watson's night recap;
+  - the finder's scene, then the trick `inc` replacing the generator's incident paragraphs, the reactions and the gathering;
+  - the body examination (weapon kept vague in weapon-trick cases), the rules and the question list.
+  - In `vanish` cases the body is found in `{R2}`.
+- **Overheard conversations** replace self-talk: two NPCs standing together play a whole `talk` conversation as alternating bubbles, logged in 事件经过. Pre-murder `A:` plants are spoken once.
+- **Solution** (`Game.solve` → `revealN`, replacing `UI.accuse`), with 5 credibility points; wrong answers cost 1–2, and at 0 the reasoning collapses:
+  1. Clear the herrings.
+  2. Name the culprit (2 tries).
+  3. Choose the method.
+  4. Prove each trick step with evidence (or "no evidence").
+  5. `told`, then the culprit's `counter`.
+  6. Present the decisive evidence, then `tellUse`.
+  7. Choose the motive, then `explain`; then the confession, twists, aftermath and epilogue.
+  - Scoring is as before; a second-try culprit loses 1 point, and S needs credibility ≥ 3.
+  - Bystanders A/B are never the culprit.
+- **Save**: `saveState` adds `rec.narr` (questions, rumors, statement states, testimony cards, used-line set). `applySave` restores it.
 
 ### Dialogue engine (`dialogue.js` + `text/zh-*.js`)
 
@@ -204,7 +252,7 @@ Unimplemented generator settings (train, ship, club, lab, mansion, theater, temp
 - **Pause menu** (`Esc`, or the small ☰ button left of the minimap; also opens when Esc releases pointer lock in first person): continue / view and music switches (V / N keys still work) / save and return to the homepage / give up (reveals the truth, archived as 未破) / quit without saving. The HUD sidebar holds only the minimap, 手账 / 见取图 / ability buttons (as wide as the minimap) and an `Esc 菜单 · 视角 · 音乐` hint. One save slot in localStorage `mmg.save`; the homepage shows 继续调查 when it exists. Saving during the investigation stores clue, people, twist, search-spot, clock and player state; `Game.resume` rebuilds the case from the seed, fast-forwards the story with `UI.ff` (cine cards run their `fx` without showing), then `applySave`. A save made before the investigation restarts the case from the arrival. Finishing or giving up the case clears its save.
 - **Map** (`M`): floor plan + room directory with live people; explored vs unexplored; click a room to set a waypoint (HUD arrow + route on the minimap).
 - Phases are `arrival → dinner → night → discovery → investigate → deduction` (plus `day` in the day schedule).
-  - The clock runs at 1 game-minute per second during arrival and per 2 seconds during the investigation; talking and inspecting cost minutes.
+  - The clock runs at 1 game-minute per 2.5 s during arrival and the day phase, and per 5 s during the investigation (it stops in dialogue and cutscenes). Talking, statements (1 min each), presses (2), presenting (3) and searching (2–5) cost minutes.
   - The afternoon gathering (if any) is announced 10 min early and starts when you enter its room or 25 min after its time; dinner starts at 19:00 when you enter the dining room, or is forced at 19:40 (see `events.js`).
 - During the investigation:
   - The second murder (serial cases) triggers at 40% of clues found or +150 min.

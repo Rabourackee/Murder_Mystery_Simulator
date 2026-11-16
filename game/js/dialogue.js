@@ -180,8 +180,8 @@ window.MMG = window.MMG || {};
   /* ================= 叙事卡片 ================= */
   /* 台词卡：以“（”开头的是动作描写，不加引号 */
   const sayCard = (p, t) => {
-    const act = /^（/.test(t);
-    return { html: `<b style="color:var(--gold)">${esc(p.name)}</b><br>${act ? '<i>' + esc(t) + '</i>' : '“' + esc(t) + '”'}`, fx: () => { if (p.ch) p.ch.talk = act ? 0 : 3; }, log: act ? t : p.name + '：“' + t + '”' };
+    const act = /^（/.test(t), G = MMG.game;
+    return { say: { name: p.name, face: G && G.portraits ? G.portraits[p.pid] : '', act }, text: t, fx: () => { if (p.ch) p.ch.talk = act ? 0 : Math.min(4, String(t).length * .08); }, log: act ? t : p.name + '：“' + t + '”' };
   };
   const narCard = t => ({ text: t, log: t });
   D.sayCard = sayCard; D.narCard = narCard;
@@ -211,7 +211,7 @@ window.MMG = window.MMG || {};
     cards.push(narCard(D.pick(C, 'dinner.open', { vars: D.vars(C, V) })));
     cards.push(sayCard(V, D.pick(C, 'dinner.toast', { vars: D.vars(C, V) })));
     if (sus[0]) cards.push(sayCard(s(0), dline(s(0))));
-    cards.push(sayCard(V, hook()));
+    cards.push(Object.assign(sayCard(V, hook()), { hook: 1 }));
     if (sus[1]) cards.push(sayCard(s(1), dline(s(1))));
     const omen = get(LOCP(C, 'omen')); if (omen) cards.push(narCard(D.pick(C, LOCP(C, 'omen'), { vars: D.vars(C, V) })));
     if (sus[2]) cards.push(sayCard(s(2), dline(s(2))));
@@ -221,9 +221,10 @@ window.MMG = window.MMG || {};
       const r = MMG.rng(C.seed + '|clash');
       const A = s(r.int(sus.length)), B = sus.filter(p => p !== A)[r.int(sus.length - 1)] || C.W;
       const cl = clashes[r.int(clashes.length)];
-      cl.forEach(([who, t]) => { const p = who === '{A}' ? A : who === '{B}' ? B : V; cards.push(sayCard(p, fill(t, D.vars(C, p)))); });
+      C.N && (C.N.clash = [A.pid, B.pid]);
+      cl.forEach(([who, t]) => { const p = who === '{A}' ? A : who === '{B}' ? B : V; cards.push(Object.assign(sayCard(p, fill(t, D.vars(C, p))), { clash: 1 })); });
     }
-    cards.push(sayCard(V, hook()));
+    cards.push(Object.assign(sayCard(V, hook()), { hook: 2 }));
     cards.push(narCard(D.pick(C, 'dinner.mid', { vars: D.vars(C, V) })));
     sus.slice(3).forEach(p => cards.push(sayCard(p, dline(p))));
     cards.push(narCard(D.pick(C, 'dinner.close', { vars: D.vars(C, V) })));

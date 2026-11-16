@@ -216,3 +216,24 @@ kbd { font-family: var(--type); font-size: 11px; border: 1px solid rgba(242, 234
   #minimap { width: 140px; height: 140px; }
   .dlg-portrait { width: 110px; } .dlg-portrait img { width: 110px; height: 140px; }
 }
+
+/* ===== 叙事层：旁白 / 心里话 / 等待翻页 / 过场头像 / 邀请函 / 疑点 / 信用 ===== */
+#dialogue.narr .dlg-portrait, #dialogue.narr .dlg-name { display: none; }
+#dialogue.narr .dlg-text { font-style: italic; }
+#dialogue.thought .dlg-text { font-style: italic; opacity: .9; }
+#dialogue.noface .dlg-portrait img { visibility: hidden; }
+.dlg-next { display: inline-block; margin-left: 6px; animation: rblink2 1s steps(1) infinite; opacity: .8; }
+.cine-face { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 96px; height: 108px; object-fit: cover; }
+.cine-card.say { text-align: left; padding-left: 120px; min-height: 120px; box-sizing: border-box; }
+.cine-card.say.noface { padding-left: 18px; }
+.cine-card.say .cine-who { display: block; margin-bottom: 4px; }
+.cine-card.letter .cine-text { text-align: left; white-space: pre-wrap; }
+.qlist { list-style: none; padding: 0; margin: 8px 0; }
+.qlist li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed rgba(201, 164, 99, .35); }
+.qlist li small { margin-left: auto; white-space: nowrap; opacity: .7; }
+.qlist li.solved span { text-decoration: line-through; opacity: .65; }
+.nb-h { margin: 14px 0 6px; }
+.dlg-text .cred { display: block; margin-top: 4px; letter-spacing: 2px; }
+@keyframes rblink2 { 50% { opacity: 0; } }
+.tm-line { margin: 0 0 4px; }
+.tm-line.broken small { color: #b0281d; }

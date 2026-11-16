@@ -34,12 +34,52 @@ window.MMG = window.MMG || {};
     $('dlgPortrait').src = portrait || '';
     $('dlgName').textContent = p ? (p.met || p.kind === 'watson' || !p.alive ? p.name : T('stranger')) : '';
     $('dlgRole').textContent = p ? p.role : '';
-    $('dlgOpts').innerHTML = '';
+    $('dlgOpts').innerHTML = ''; $('dlgText').innerHTML = '';
+    $('dialogue').classList.remove('narr', 'thought', 'noface');
+    UI._unread = false; UI._pendingSpk = null;
     UI.dlgActive = true;
   };
   UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = p.role; };
+  /* 对话框里换说话的人：{name, role, face}；narr = 旁白（不显示头像与名字） */
+  /* 上一句还没被读过（玩家没点）时，先记下要换的人，等那一句翻过去再换 */
+  UI.speaker = function (x) {
+    if (UI._unread) { UI._pendingSpk = x || { narr: true }; return; }
+    applySpeaker(x);
+  };
+  function applySpeaker(x) {
+    const d = $('dialogue');
+    d.classList.toggle('narr', !!(x && x.narr));
+    d.classList.toggle('thought', !!(x && x.thought));
+    if (!x || x.narr) return;
+    $('dlgName').textContent = x.name || '';
+    $('dlgRole').textContent = x.role || '';
+    $('dlgPortrait').src = x.face || '';
+    d.classList.toggle('noface', !x.face);
+  }
+  /* 等玩家点一下（或按 空格 / E / Enter）再继续 */
+  UI.waitNext = function () {
+    if (UI.ff) return Promise.resolve();
+    return new Promise(res => {
+      const el = $('dlgText');
+      const mark = document.createElement('span'); mark.className = 'dlg-next'; mark.textContent = '▼'; el.appendChild(mark);
+      const t0 = performance.now();
+      const fin = () => { removeEventListener('keydown', kd, true); $('dialogue').removeEventListener('click', ck); mark.remove(); UI.waitingNext = false; UI._unread = false; res(); };
+      const ok = () => !typing && performance.now() - t0 > 120 && performance.now() - (UI._skipT || 0) > 90;
+      const kd = e => { if ((e.code === 'Space' || e.code === 'Enter' || e.code === 'KeyE') && ok()) { e.preventDefault(); e.stopPropagation(); fin(); } };
+      const ck = () => { if (typing) { UI.skipTyping(); return; } if (ok()) fin(); };
+      UI.waitingNext = true;
+      addEventListener('keydown', kd, true); $('dialogue').addEventListener('click', ck);
+    });
+  };
   /* ask：侦探的提问（先显示，不打字），随后是对方的回答 */
+  /* 上一句打完字之后，如果既没有等玩家点击、也没有出现选项，就先等玩家读完再换下一句（否则会一闪而过） */
   UI.say = function (text, note, ask) {
+    if (UI._unread && !UI.ff && !UI.waitingNext) return UI.waitNext().then(() => sayNow(text, note, ask));
+    return sayNow(text, note, ask);
+  };
+  function sayNow(text, note, ask) {
+    if (UI._pendingSpk) { applySpeaker(UI._pendingSpk); UI._pendingSpk = null; }
+    UI._unread = false;
     return new Promise(res => {
       const el = $('dlgText');
       $('dlgOpts').innerHTML = '';
@@ -48,7 +88,7 @@ window.MMG = window.MMG || {};
       const head = ask ? `<span class="ask">${esc(T('youAsk', { q: ask }))}</span>` : '';
       el.innerHTML = head;
       const tt = document.createElement('span'); el.appendChild(tt);
-      const done = () => { clearInterval(iv); typing = null; el.innerHTML = head + esc(full) + (note ? `<span class="note">${note}</span>` : ''); res(); };
+      const done = () => { clearInterval(iv); typing = null; el.innerHTML = head + esc(full) + (note ? `<span class="note">${note}</span>` : ''); UI._unread = true; res(); };
       const iv = setInterval(() => {
         i += 2; tt.textContent = full.slice(0, i);
         if (i % 6 === 0 && MMG.audio) MMG.audio.blip();
@@ -56,8 +96,8 @@ window.MMG = window.MMG || {};
       }, 22);
       typing = { iv, done };
     });
-  };
-  UI.skipTyping = () => { if (typing) { typing.done(); return true; } return false; };
+  }
+  UI.skipTyping = () => { if (typing) { typing.done(); UI._skipT = performance.now(); return true; } return false; };
   UI.options = function (opts) {
     const box = $('dlgOpts'); box.innerHTML = '';
     opts.forEach((o, i) => {
@@ -68,8 +108,9 @@ window.MMG = window.MMG || {};
       box.appendChild(b);
     });
     UI.curOpts = opts;
+    UI._unread = false; // 选项本身就是“等玩家”
   };
-  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); UI.dlgActive = false; UI.curOpts = null; if (typing) { clearInterval(typing.iv); typing = null; } };
+  UI.dlgClose = function () { $('dialogue').classList.add('hidden'); $('dialogue').classList.remove('narr', 'thought', 'noface'); UI._unread = false; UI._pendingSpk = null; UI.dlgActive = false; UI.curOpts = null; if (typing) { clearInterval(typing.iv); typing = null; } };
 
   /* ---------- 过场叙事 ---------- */
   UI.cine = function (cards) {
@@ -83,9 +124,13 @@ window.MMG = window.MMG || {};
         if (c.cam && MMG.game) c.cam();
         if (c.fx) c.fx();
         box.classList.toggle('blackout', !!c.black);
-        const card = $('cineCard'); card.className = 'cine-card' + (c.center || c.black ? ' center' : '');
+        const card = $('cineCard'); card.className = 'cine-card' + (c.center || c.black ? ' center' : '') + (c.say ? ' say' : '') + (c.say && !c.say.face ? ' noface' : '') + (c.letter ? ' letter' : '');
         $('cineCh').textContent = c.ch || ''; $('cineSub').textContent = c.sub || '';
-        const t = $('cineText'); t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
+        const face = $('cineFace');
+        if (face) { if (c.say && c.say.face) { face.src = c.say.face; face.classList.remove('hidden'); } else face.classList.add('hidden'); }
+        const t = $('cineText');
+        if (c.say) t.innerHTML = `<b class="cine-who">${esc(c.say.name || '')}</b>${c.say.act ? '<i>' + esc(c.text) + '</i>' : '<span>“' + esc(c.text) + '”</span>'}`;
+        else t.innerHTML = c.html || esc(c.text || '').replace(/“([^”]*)”/g, '<q>“$1”</q>');
         t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
         $('cineNext').textContent = T('next');
         await waitAdvance(c.auto);
@@ -156,17 +201,23 @@ window.MMG = window.MMG || {};
   UI.notebook = function (tab, pickMode) {
     const G = MMG.game, C = G.C;
     tab = tab || UI.nbTab || 'evidence'; UI.nbTab = tab;
-    const tabs = ['evidence', 'people', 'alibi', 'story'];
+    const tabs = ['evidence', 'questions', 'people', 'alibi', 'story'];
     let body = '';
     if (tab === 'evidence') {
-      const found = C.clues.filter(c => c.found).sort((a, b) => a.foundOrder - b.foundOrder);
-      body = `<div class="ev-grid">` + found.map(c => evCard(C, c, pickMode)).join('') +
-        C.clues.filter(c => !c.found).map(() => `<div class="ev missing"><span class="no">No.？</span><p>${T('nb.missing')}</p></div>`).join('') + `</div>`;
+      const found = C.clues.filter(c => c.found && !c.stmt).sort((a, b) => a.foundOrder - b.foundOrder);
+      const stm = C.clues.filter(c => c.found && c.stmt).sort((a, b) => a.foundOrder - b.foundOrder);
+      body = (pickMode && pickMode.none ? `<p><button class="btn-plain" id="nbNone">${T('narr.nb.none')}</button></p>` : '') +
+        `<div class="ev-grid">` + found.map(c => evCard(C, c, pickMode)).join('') +
+        C.clues.filter(c => !c.found && !c.late).map(() => `<div class="ev missing"><span class="no">No.？</span><p>${T('nb.missing')}</p></div>`).join('') + `</div>` +
+        (stm.length ? `<h3 class="nb-h">${T('narr.nb.statements')}</h3><div class="ev-grid">` + stm.map(c => evCard(C, c, pickMode)).join('') + `</div>` : '');
+    } else if (tab === 'questions') {
+      const qs = (C.N && C.N.qs) || [];
+      body = qs.length ? `<ul class="qlist">` + qs.map(q => `<li class="${q.solved ? 'solved' : ''}"><b>${q.solved ? '◯' : '？'}</b><span>${esc(q.text)}</span><small>${T(q.solved ? 'narr.nb.solved' : 'narr.nb.open')}</small></li>`).join('') + `</ul>` : `<p>${T('narr.q.none')}</p>`;
     } else if (tab === 'people') {
       body = `<div class="cast-grid">` + C.people.filter(p => p.kind !== 'detective').map(p => personCard(G, C, p)).join('') + `</div>`;
     } else if (tab === 'alibi') {
       body = `<table class="table"><tr><th>${T('nb.who')}</th><th>${T('nb.claim')}</th><th>${T('nb.checked')}</th></tr>` +
-        C.suspects.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(p.role)}</small></td><td>${p.topics.alibi ? esc(p.alibi) : '<i style="color:#8b7a62">—</i>'}</td><td>${p.alibiCheck ? esc(p.alibiCheck) : ''}</td></tr>`).join('') + `</table>`;
+        C.suspects.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(p.role)}</small></td><td>${p.tm && p.tm.heard && MMG.narr ? p.tm.st.map(x => `<p class="tm-line ${x.broken ? 'broken' : ''}">${esc(MMG.narr.stmtText(C, p, x))}${x.broken ? ' <small>' + T('narr.tm.changed') + '</small>' : ''}</p>`).join('') : p.topics.alibi ? esc(p.alibi) : '<i style="color:#8b7a62">—</i>'}</td><td>${p.alibiCheck ? esc(p.alibiCheck) : ''}</td></tr>`).join('') + `</table>`;
     } else {
       body = `<div class="story">` + G.storyLog.map(s => s.h ? `<h3>${esc(s.h)}<small>${esc(s.sub || '')}</small></h3>` : `<p>${esc(s.p)}</p>`).join('') + `</div>`;
     }
@@ -175,6 +226,7 @@ window.MMG = window.MMG || {};
       `<div class="tabs">${tabs.map(t => `<button data-tab="${t}" class="${t === tab ? 'on' : ''}">${T('nb.' + t)}</button>`).join('')}</div>` + body,
       pickMode && pickMode.onClose);
     document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => UI.notebook(b.dataset.tab, pickMode));
+    if ($('nbNone')) $('nbNone').onclick = () => pickMode.pick(null);
     document.querySelectorAll('.ev .mark').forEach(b => b.onclick = e => {
       e.stopPropagation();
       const c = C.clueByNo[+b.dataset.no];
@@ -189,7 +241,7 @@ window.MMG = window.MMG || {};
     if (c.claim && c.claimed && !c.claim.result && !c.explained) tags.push(`<span class="tag claim">${T('claim.tag')}</span>`);
     if (c.contra) tags.push(`<span class="tag contra">${T('claim.contra')}</span>`);
     if (c.mark) tags.push(`<span class="tag hot">${T('nb.marked')}</span>`);
-    return `<div class="ev ${c.mark ? 'marked' : ''}"><span class="no">No.${c.no}</span><span class="src">${esc(c.srcLabel || '')}</span>
+    return `<div class="ev ${c.mark ? 'marked' : ''} ${c.stmt ? 'stmt' : ''}"><span class="no">${c.stmt ? esc(c.stmtLabel || '') : 'No.' + c.no}</span><span class="src">${esc(c.srcLabel || '')}</span>
       <p>${esc(cap(c.text))}</p><div class="tags">${tags.join('')}</div>
       <button class="mark" data-no="${c.no}">${pick ? '✓' : (c.mark ? '★' : '☆')}</button></div>`;
   }

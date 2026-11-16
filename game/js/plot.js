@@ -111,7 +111,7 @@ window.MMG = window.MMG || {};
 
       /* ===== 3. 影子线索 + 说法 ===== */
       if (culprit) {
-        const named = C.clues.filter(c => c.kind === 'true' && c.src !== 'motive' && c.text.indexOf(culprit.name) >= 0);
+        const named = C.clues.filter(c => c.kind === 'true' && c.text.indexOf(culprit.name) >= 0); // 动机线索若点了凶手的名，同样要有一条指名无辜者的影子
         const pool = rng.shuffle(innocents.slice());
         named.forEach((c, i) => {
           const wit = pool.length ? rng.pick(others(culprit, C.suspects.filter(o => o.alive !== false && o !== C.victim2))) : C.W;
@@ -124,7 +124,7 @@ window.MMG = window.MMG || {};
           if (place.type === 'room' && place.room === culprit.roomId) place.room = inn.roomId;
           if (place.type === 'testimony') { const w = rng.pick(others(inn, C.suspects.filter(o => o !== C.victim2))) || C.W; place = { type: 'testimony', pid: w.pid }; }
           const w2 = rng.pick(others(inn, C.suspects.filter(o => o !== C.victim2 && o !== culprit))) || C.W;
-          addClue(text, 'herring', 'shadow', inn.pid, place, { claim: { by: inn.pid, witness: w2.pid, ok: true, text: fill(reasonFor(text, rng), { X: w2.name }) } });
+          addClue(text, 'herring', 'shadow', inn.pid, place, { shadowOf: c.no, claim: { by: inn.pid, witness: w2.pid, ok: true, text: fill(reasonFor(text, rng), { X: w2.name }) } });
         });
       }
 
@@ -134,8 +134,9 @@ window.MMG = window.MMG || {};
         const DAY_SOLO = ['那时我在自己房间里午睡。没有人能证明。', '我一个人在{common}看报纸。中途好像有人经过，但我没抬头。', '我在屋外散步。雪（雨）太大，没走多远就回来了。', '我在房间里写信，写了一整个下午。', '我在厨房找东西吃。那时候厨房里没有别人。'];
         const PAIR = sched === 'day' ? ['我那时和{other}在{common}喝茶，一步都没有离开过。不信你问{other}。', '我和{other}在{common}下棋，一直下到{T1}之后。'] : ['我那时和{other}在{common}，一步都没有离开过。不信你问{other}。', '我在{common}和{other}下棋，一直到{T1}之后才各自回房。', '我和{other}在{common}喝酒聊天，聊到很晚。'];
         const CONF = ['那时候？我和{holder}在{common}，这点我可以作证。', '我一直和{holder}在{common}。我们一起的。'];
-        const CONF_GAP = ['……我和{holder}一直在{common}。不过中途我{gap}，大概有十来分钟。', '我和{holder}在{common}。嗯……我中间{gap}，回来的时候{holder}还在。'];
-        const GAPS = sched === 'day' ? ['去厨房端了一趟点心', '回房间取过披肩', '打了个盹', '出去看了看天色'] : ['去拿了一趟酒', '打了个盹', '回房间取过披肩', '去了一趟洗手间'];
+        // 有缺口的互证：走开过一阵的是对方（{holder}），说的人自己一直在
+        const CONF_GAP = ['……我和{holder}一直在{common}。不过中途{holder}{gap}，大概有十来分钟不在。', '我和{holder}在{common}。嗯……{holder}中间{gap}，过了一阵才回来。'];
+        const GAPS = sched === 'day' ? ['去厨房端了一趟点心', '回房间取过披肩', '出去看了看天色', '去洗了一趟手'] : ['去拿了一趟酒', '出去抽了支烟', '回房间取过披肩', '去了一趟洗手间'];
         const commons = C.plan.commons.map(r => r.name);
         const v = (o) => Object.assign({}, ctx, o);
         const solo = sched === 'day' ? DAY_SOLO : NIGHT_SOLO;
@@ -144,14 +145,18 @@ window.MMG = window.MMG || {};
         const used = new Set();
         const pairUp = (a, b, gap) => {
           const cm = rng.pick(commons);
+          const gp = rng.pick(GAPS);
           a.alibi = fill(rng.pick(PAIR), v({ other: b.name, common: cm })); a.alibiWith = b.pid;
-          b.alibi = fill(rng.pick(gap ? CONF_GAP : CONF), v({ holder: a.name, common: cm, gap: rng.pick(GAPS) })); b.alibiWith = a.pid; b.alibiGap = !!gap;
+          b.alibi = fill(rng.pick(gap ? CONF_GAP : CONF), v({ holder: a.name, common: cm, gap: gp })); b.alibiWith = a.pid; b.alibiGap = !!gap;
+          // 结构化的不在场证明（narrative.js 用它生成证言）
+          a.alib = { kind: 'pair', place: cm, other: b.pid };
+          b.alib = { kind: gap ? 'confGap' : 'conf', place: cm, other: a.pid, gap: gap ? gp : null };
           used.add(a); used.add(b);
         };
         if (partnerC) pairUp(culprit, partnerC, true);
         const rest = rng.shuffle(innocents.filter(p => !used.has(p)));
         if (rest.length >= 2) pairUp(rest[0], rest[1], rng() < .6);
-        all.forEach(p => { if (!used.has(p)) { p.alibi = fill(rng.pick(solo), v({ common: rng.pick(commons) })); p.alibiWith = null; } });
+        all.forEach(p => { if (!used.has(p)) { const cm = rng.pick(commons); p.alibi = fill(rng.pick(solo), v({ common: cm })); p.alibiWith = null; p.alib = { kind: 'solo', place: rng.chance(.7) ? p.roomId : cm }; } });
         if (C.retime) all.forEach(p => { p.alibi = C.retime(p.alibi); });
       }
 

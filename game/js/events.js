@@ -203,7 +203,7 @@ window.MMG = window.MMG || {};
     cards.push(D.narCard(pick(P + '.center.' + st, null)));
     cards.push(D.sayCard(V, pick(P + '.vline', V)));
     if (sus[0]) cards.push(D.sayCard(s(0), remark(s(0))));
-    cards.push(D.sayCard(V, hook()));
+    cards.push(Object.assign(D.sayCard(V, hook()), { hook: 1 }));
     if (sus[1]) cards.push(D.sayCard(s(1), remark(s(1))));
     const omen = D.get('loc.' + C.loc.id + '.omen'); if (omen) cards.push(D.narCard(D.pick(C, 'loc.' + C.loc.id + '.omen', { vars: vv })));
     if (sus[2]) cards.push(D.sayCard(s(2), remark(s(2))));
@@ -213,10 +213,11 @@ window.MMG = window.MMG || {};
       const r = MMG.rng(C.seed + '|clash');
       const A = s(r.int(sus.length)), B = sus.filter(p => p !== A)[r.int(sus.length - 1)] || C.W;
       const cl = clashes[r.int(clashes.length)];
+      if (C.N) C.N.clash = [A.pid, B.pid];
       cl.forEach(([who, t], i) => {
         const p = who === '{A}' ? A : who === '{B}' ? B : V;
         const line = i === 2 ? pick(P + '.ease', B) : D.fill(t, D.vars(C, p));
-        cards.push(D.sayCard(p, line));
+        cards.push(Object.assign(D.sayCard(p, line), { clash: 1 }));
       });
     }
     sus.slice(3).forEach(p => cards.push(D.sayCard(p, remark(p))));
@@ -279,7 +280,8 @@ window.MMG = window.MMG || {};
     w.cineCam({ from: off(a0, 4.2, 2.5), to: off(a0 + .9, 3.6, 2.1), look: new THREE.Vector3(lk.x, room.y + 1.05, lk.z), dur: 18 });
     this.music(kind === 'seance' ? 'tension' : kind === 'gallery' ? 'arrival' : 'dinner');
     this.log(E.title(C, kind, room), room.name);
-    const cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes));
+    let cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes));
+    if (MMG.narr) cards = MMG.narr.eventCards(this, cards, kind); // 晚餐上：被害者的“重要的事”换成完整的一场戏
     cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
     // 降灵会 / 百物语：屋里的灯暗下来
     if (kind === 'seance') w.lampDim = .25;
@@ -327,7 +329,8 @@ window.MMG = window.MMG || {};
       const c = din.c, hp = head ? head.p : new THREE.Vector3(c[0], 0, c[1]);
       w.cineCam({ from: new THREE.Vector3(c[0] + 4, din.y + 2.6, c[1] + 3.5), to: new THREE.Vector3(c[0] - 3, din.y + 2.2, c[1] + 2.6), look: new THREE.Vector3(hp.x, din.y + 1.1, hp.z), dur: 10 });
       this.log(T('cine.dinnerTitle'), din.name);
-      const cards = E.shortDinnerCards(this, din, MMG.fmtClock(this.minutes));
+      let cards = E.shortDinnerCards(this, din, MMG.fmtClock(this.minutes));
+      if (MMG.narr) cards = MMG.narr.eventCards(this, cards, 'short');
       cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
       await UI().cine(cards);
       if (ev.after && !ev.done) {
