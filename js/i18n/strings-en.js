@@ -5,7 +5,7 @@ MM.STR = MM.STR || {};
 MM.STR.en = {
   ui: {
     docTitle: 'The Honkaku Trick Atelier',
-    h1: 'The Honkaku Trick Atelier',
+    play3d: 'Play it in 3D →', h1: 'The Honkaku Trick Atelier',
     tagline: 'Every impossibility is only a possibility that has not yet been explained.',
     caseNo: 'Case No.',
     nums: ['I', 'II', 'III', 'IV', 'V'],
