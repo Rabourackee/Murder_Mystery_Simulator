@@ -147,25 +147,28 @@ window.MMG = window.MMG || {};
     sw(f, pts, mat, { seg: 4 });
   };
   const escutcheon = (f, x, y, z, mat) => { f.cyl(.012, .012, .004, mat || 'brass', x, y, z, { rx: PI / 2, seg: 8 }); wb(f, .005, .012, .006, 'black', x, y - .008, z + .001); };
-  /* 抽屉面：板 + 内凹框线 + 提环 + 锁眼 */
+  /* 抽屉面：板 + 内凹框线 + 提环 + 锁眼。
+     面板厚 25mm：调用处常把 z 放在柜体正面往里 20mm 处，面板正面因此比柜体正面凸出 5mm——
+     以前恰好齐平，两块正面重合会“打架”（Z-fighting） */
+  const DF = .025;
   const drawer = (f, w, h, mat, x, y, z, o) => {
     o = o || {};
-    wb(f, w, h, .02, mat, x, y, z + .01);
-    if (w > .2 && h > .1) mould(f, w - .03, h - .03, .012, .006, mat, x, y + .015, z + .02, 1);
-    if (o.knobs) [-1, 1].forEach(k => turned(f, TURN.knob, .016, .03, o.metal || mat, x + k * w * .28, y + h / 2, z + .02, { rx: PI / 2, seg: 8 }));
-    else if (w > .5) [-1, 1].forEach(k => bail(f, x + k * w * .28, y + h * .62, z + .02, 1, o.metal));
-    else bail(f, x, y + h * .62, z + .02, .85, o.metal);
-    if (o.lock !== false && w > .25) escutcheon(f, x, y + h * .3, z + .02, o.metal);
+    wb(f, w, h, DF, mat, x, y, z + DF / 2);
+    if (w > .2 && h > .1) mould(f, w - .03, h - .03, .012, .006, mat, x, y + .015, z + DF, 1);
+    if (o.knobs) [-1, 1].forEach(k => turned(f, TURN.knob, .016, .03, o.metal || mat, x + k * w * .28, y + h / 2, z + DF, { rx: PI / 2, seg: 8 }));
+    else if (w > .5) [-1, 1].forEach(k => bail(f, x + k * w * .28, y + h * .62, z + DF, 1, o.metal));
+    else bail(f, x, y + h * .62, z + DF, .85, o.metal);
+    if (o.lock !== false && w > .25) escutcheon(f, x, y + h * .3, z + DF, o.metal);
   };
   /* 镶板门（柜门、衣柜门）：框 + 凸起的芯板 */
   const panelDoor = (f, w, h, mat, x, y, z, o) => {
     o = o || {};
-    const b = Math.min(.07, w * .15);
-    wb(f, w, h, .022, mat, x, y, z + .011);
-    mould(f, w - 2 * b + .02, h - 2 * b + .02, .014, .008, mat, x, y + b - .01, z + .022, 1);
-    if (o.mirror) { pl(f, w - 2 * b, h - 2 * b, 'mirror', x, y + b, z + .024, { cast: false }); }
+    const b = Math.min(.07, w * .15), T = .027; // 门板厚 27mm：正面比柜体正面凸出 5mm（同抽屉面）
+    wb(f, w, h, T, mat, x, y, z + T / 2);
+    mould(f, w - 2 * b + .02, h - 2 * b + .02, .014, .008, mat, x, y + b - .01, z + T, 1);
+    if (o.mirror) { pl(f, w - 2 * b, h - 2 * b, 'mirror', x, y + b, z + T + .002, { cast: false }); }
     else if (o.glass) pl(f, w - 2 * b, h - 2 * b, 'glass', x, y + b, z + .012, { cast: false });
-    else wb(f, w - 2 * b - .04, h - 2 * b - .04, .008, mat, x, y + b + .02, z + .026);
+    else wb(f, w - 2 * b - .04, h - 2 * b - .04, .008, mat, x, y + b + .02, z + T + .004);
   };
   /* —— 搜查时会动的部件（每件家具自己的抽屉、柜门、箱盖、枕头……），见 kit.part 与 search.js —— */
   // 把部件挂到这件家具最近登记的搜查点上；a = { t:'slide'|'swing'|'lift'|'raise', d, a, h }
@@ -197,6 +200,7 @@ window.MMG = window.MMG || {};
       o = o || {};
       const M = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(o.rx || 0, o.ry || 0, o.rz || 0, 'YXZ')), new THREE.Vector3(o.sx || 1, o.sy || 1, o.sz || 1));
       g.applyMatrix4(M);
+      if (MMG.ZTRACE && MMG.zcheck) g.userData.src = MMG.zcheck.srcTag(); // Z-fighting 检查：记下真正造这块几何的函数
       const k = typeof mat === 'string' ? MMG.mat(mat) : mat;
       if (!this.m.has(k)) this.m.set(k, []);
       this.m.get(k).push(g); return g;
@@ -251,7 +255,7 @@ window.MMG = window.MMG || {};
         let yb = y0;
         if (o.plinth) { B.box(trim, cw + .03, .26, ct + .016, xc + k * .004, 0, Z(ct + .016)); yb = .26; }
         B.box(trim, cw, h - yb, ct, xc, yb, Z(ct));
-        B.box(trim, .026, h - yb, ct + .012, k * (w / 2 + cw - .013), yb, Z(ct + .012));
+        B.box(trim, .026, h - yb, ct + .012, k * (w / 2 + cw - .008), yb, Z(ct + .012)); // 比贴脸板外侧面多出 5mm，不共面
         B.box(trim, .014, h - yb, .012, k * (w / 2 + .01), yb, zf + sg * (ct + .004));
       });
       if (head === 'rosette') {
@@ -260,7 +264,7 @@ window.MMG = window.MMG || {};
           B.box(trim, cw + .024, cw + .024, ct + .014, xc, h, Z(ct + .014));
           B.cyl(trim, .03, .045, .014, xc, h + (cw + .024) / 2, zf + sg * (ct + .014), { rx: sg * PI / 2, seg: 8 });
         });
-        B.box(trim, w, cw, ct, 0, h, Z(ct)); B.box(trim, w, .026, ct + .014, 0, h + cw - .026, Z(ct + .014));
+        B.box(trim, w, cw, ct, 0, h, Z(ct)); B.box(trim, w - .024, .026, ct + .014, 0, h + cw - .026, Z(ct + .014)); // 线脚止于角块
         B.box(trim, w, .014, .012, 0, h + .004, zf + sg * (ct + .004));
       } else if (head === 'cornice' || head === 'pediment') {
         const W2 = w + 2 * cw;
@@ -275,7 +279,7 @@ window.MMG = window.MMG || {};
           const pw = W2 + .14, ph = Math.min(.34, pw * .2);
           B.ext(trim, [[-pw / 2, 0], [pw / 2, 0], [0, ph]], .03, 0, h + cw + .268, zf + sg * .015);
           const ang = Math.atan2(ph, pw / 2), L = Math.hypot(pw / 2, ph) + .04;
-          [-1, 1].forEach(k => B.box(trim, L, .045, ct + .07, k * pw / 4, h + cw + .25 + ph / 2 - .01, Z(ct + .07), { rz: -k * ang }));
+          [-1, 1].forEach(k => { const dd = ct + .07 + (k > 0 ? .012 : 0); B.box(trim, L, .045, dd, k * pw / 4, h + cw + .25 + ph / 2 - .01, Z(dd), { rz: -k * ang }); }); // 两条斜檐在顶点交叉：右边的厚 12mm，正面不共面
           B.sph(trim, .035, 0, h + cw + .27 + ph, zf + sg * .03, { seg: 8, sz: .5 });
         }
       } else B.box(trim, w + 2 * cw, cw, ct, 0, h, Z(ct));
@@ -370,11 +374,12 @@ window.MMG = window.MMG || {};
     const iw = w - 2 * fw, ih = h - .036 - bot, iy = y0 + bot;
     const yoko = o.pattern === 'yoko';
     const nv = yoko ? 2 : Math.max(2, Math.round(iw / .24)), nh = yoko ? Math.max(4, Math.round(ih / .1)) : Math.max(3, Math.round(ih / .27));
-    for (let k = 1; k < nv; k++) B.box(wood, .011, ih, .018, cx - iw / 2 + k * iw / nv, iy, z);
-    for (let k = 1; k < nh; k++) B.box(wood, iw, .011, .018, cx, iy + k * ih / nh - .0055, z);
+    const ps0 = o.pz || 1; // 竖棂 ±7mm；横棂只占纸面一侧的 8mm，正面比竖棂后退 6mm（以前两者同厚，交叉处正面共面）
+    for (let k = 1; k < nv; k++) B.box(wood, .011, ih, .014, cx - iw / 2 + k * iw / nv, iy, z);
+    for (let k = 1; k < nh; k++) B.box(wood, iw, .011, .008, cx, iy + k * ih / nh - .0055, z + ps0 * .003);
     const ps = o.pz || 1, paper = o.paper || 'washi';
-    if (o.yukimi) { const gh = ih * .3; B.plane('glass', iw, gh, cx, iy, z); B.plane(paper, iw, ih - gh, cx, iy + gh, z + ps * .0095); }
-    else B.plane(paper, iw, ih, cx, iy, z + ps * .0095);
+    if (o.yukimi) { const gh = ih * .3; B.plane('glass', iw, gh, cx, iy, z); B.plane(paper, iw, ih - gh, cx, iy + gh, z + ps * .0125); }
+    else B.plane(paper, iw, ih, cx, iy, z + ps * .0125); // 纸面离棂条背面 5.5mm
   }
   /* —— 襖：漆框 + 襖绘 + 引手 —— u0/u1 为这扇在整幅襖绘里的横向范围 */
   function fusumaLeaf(B, cx, w, h, y0, z, paint, u0, u1) {
@@ -401,7 +406,7 @@ window.MMG = window.MMG || {};
     const iw = w - 2 * fw, top = y0 + h - .045, ih = top - gy, n = o.lites || (ih > 1.2 ? 4 : ih > .7 ? 3 : 2);
     const fr = o.frost == null ? .45 : o.frost; // 下部磨砂的比例
     for (let k = 1; k < n; k++) B.box(wood, iw, .024, .026, cx, gy + k * ih / n - .012, z);
-    if (o.vbar) B.box(wood, .022, ih, .026, cx, gy, z);
+    if (o.vbar) B.box(wood, .022, ih, .036, cx, gy, z); // 竖栈比横栈两面各凸出 5mm
     const fh = Math.round(n * fr) * ih / n;
     if (fh > 0) B.plane('frostedGlass', iw, fh, cx, gy, z);
     if (ih - fh > 0) B.plane('glass', iw, ih - fh, cx, gy + fh, z);
@@ -431,7 +436,7 @@ window.MMG = window.MMG || {};
     o = o || {};
     const ii = si || 1, zf = si ? -ii * Math.max(0, t / 2 - .065) : 0, L = .022;
     B.box(trim, L, h, t + .004, -w / 2 + L / 2, s, 0); B.box(trim, L, h, t + .004, w / 2 - L / 2, s, 0);
-    B.box(trim, w, L, t + .004, 0, s + h - L, 0);
+    B.box(trim, w - 2 * L, L, t + .004, 0, s + h - L, 0); // 上框夹在立框之间（以前与立框顶端重叠、正面共面）
     const iw = w - 2 * L, ih = h - L, mid = s + ih * (o.split || .5);
     [-1, 1].forEach(k => B.box('rope', .005, ih * .3, .005, k * (iw / 2 - .036), s + ih * .66, zf - ii * .022)); // 吊窗绳
     const sx = iw - .06, cols = o.cols || 2;
@@ -442,7 +447,7 @@ window.MMG = window.MMG || {};
       const rb = S.top ? .036 : .075, rt = S.top ? .055 : .036;
       B.box(trim, sx - 2 * st, rb, d, 0, S.y0, S.z); B.box(trim, sx - 2 * st, rt, d, 0, S.y1 - rt, S.z);
       const gx = sx - 2 * st, gy0 = S.y0 + rb, gh = S.y1 - rt - gy0;
-      for (let c = 1; c < cols; c++) B.box(trim, .018, gh, .026, -gx / 2 + c * gx / cols, gy0, S.z);
+      for (let c = 1; c < cols; c++) B.box(trim, .018, gh, .036, -gx / 2 + c * gx / cols, gy0, S.z); // 竖棂比横棂两面各凸出 5mm
       for (let r = 1; r < S.rows; r++) B.box(trim, gx, .018, .026, 0, gy0 + r * gh / S.rows - .009, S.z);
       if (o.lancet && S.top) { const r0 = gx / 2; B.ext(trim, [[-gx / 2, 0], [-gx / 2, -r0 * .8], [-gx * .2, -r0 * .1], [0, 0]], .026, 0, S.y1 - rt, S.z); B.ext(trim, [[gx / 2, 0], [gx / 2, -r0 * .8], [gx * .2, -r0 * .1], [0, 0]], .026, 0, S.y1 - rt, S.z); }
       B.plane('windowGlass', gx, gh, 0, gy0, S.z);
@@ -469,13 +474,13 @@ window.MMG = window.MMG || {};
   function casement(B, w, h, s, t, si, trim) {
     const ii = si || 1, zf = si ? -ii * Math.max(0, t / 2 - .07) : 0, fw = .06;
     B.box(trim, fw, h, t * .6, -w / 2 + fw / 2, s, zf); B.box(trim, fw, h, t * .6, w / 2 - fw / 2, s, zf);
-    B.box(trim, w, fw, t * .6, 0, s + h - fw, zf); B.box(trim, w, fw, t * .6, 0, s, zf);
-    B.box(trim, fw * .8, h - 2 * fw, .07, 0, s + fw, zf);
+    B.box(trim, w - 2 * fw, fw, t * .6, 0, s + h - fw, zf); B.box(trim, w - 2 * fw, fw, t * .6, 0, s, zf); // 上下框夹在立框之间
+    B.box(trim, fw * .8, h - 2 * fw, .08, 0, s + fw, zf); // 中梃比横梃两面各凸出 5mm
     const ty = s + h * .7; B.box(trim, w - 2 * fw, .05, .07, 0, ty, zf);
     [-1, 1].forEach(k => {
       const cx = k * (w / 4 + fw * .1), cw = w / 2 - fw * 1.4;
       B.box(trim, cw, .035, .045, cx, s + fw, zf + ii * .02); B.box(trim, cw, .035, .045, cx, ty - .035, zf + ii * .02);
-      B.box(trim, .035, ty - s - fw, .045, cx - k * (cw / 2 - .0175), s + fw, zf + ii * .02);
+      B.box(trim, .035, ty - s - fw - .07, .045, cx - k * (cw / 2 - .0175), s + fw + .035, zf + ii * .02); // 竖框夹在上下横框之间
       B.box(trim, cw, .02, .03, cx, s + fw + (ty - s - fw) / 2, zf + ii * .02);
       B.plane('windowGlass', cw - .06, ty - s - fw - .07, cx, s + fw + .035, zf + ii * .02);
       B.plane('windowGlass', cw - .02, s + h - fw - ty - .05, cx, ty + .05, zf);
@@ -489,13 +494,13 @@ window.MMG = window.MMG || {};
   function jpGlassWindow(B, w, h, s, t, si, trim, o) {
     o = o || {};
     const ii = si || 1, zb = si ? -ii * Math.max(.03, t / 2 - .05) : 0;
-    B.box(trim, w, .045, Math.min(t, .14), 0, s - .039, zb); B.box(trim, w, .06, Math.min(t, .14), 0, s + h - .045, zb);
+    B.box(trim, w + .012, .045, Math.min(t, .14), 0, s - .039, zb); B.box(trim, w + .012, .06, Math.min(t, .14), 0, s + h - .045, zb); // 两端伸进窗洞侧壁 6mm
     const lw = w / 2 + .02;
     [-1, 1].forEach(k => glassSlider(B, k * (w / 4 - .01), lw, h - .05, s, zb + k * .018, { wood: trim === 'white' ? 'white' : 'hinoki', koshi: 0, frost: o.frost != null ? o.frost : (s < 1 ? .4 : 0), lites: h > 1.1 ? 3 : 2 }));
     // 室内额缘
     const faces = si ? [ii] : [1, -1];
     faces.forEach(sg => {
-      [-1, 1].forEach(k => B.box(trim, .05, h + .1, .02, k * (w / 2 + .025), s - .05, sg * (t / 2 + .01)));
+      [-1, 1].forEach(k => B.box(trim, .05, h + .02, .02, k * (w / 2 + .025), s - .02, sg * (t / 2 + .01))); // 立条夹在窗台板（到 s−.02）与上条（从 s+h 起）之间
       B.box(trim, w + .1, .05, .02, 0, s + h, sg * (t / 2 + .01)); B.box(trim, w + .1, .03, .05, 0, s - .05, sg * (t / 2 + .015));
     });
     if (o.lattice && si) { // 面格子
@@ -562,7 +567,8 @@ window.MMG = window.MMG || {};
     const wallTop = Math.max(h + .2, (wo.y0 || 0) + (wo.h || 3.2) - (op.base != null ? op.base : (wo.y0 || 0)));
     const B = new Bag();
     const rStyle = r => !r ? 'plain' : ['rosette', 'cornice', 'plain', 'rosette'][Math.floor(hash(r.c[0], r.c[1], 9) * 4)];
-    const jpPosts = (yTop) => [-1, 1].forEach(k => B.box(trim, .105, Math.min(yTop, wallTop), t + .03, k * (w / 2 + .052), 0, 0));
+    // 柱的内侧面压过洞口边 6mm，把墙的洞口侧面（reveal）整个盖住（以前两面相距 0.5mm，从侧面看会闪）
+    const jpPosts = (yTop) => [-1, 1].forEach(k => B.box(trim, .105, Math.min(yTop, wallTop), t + .03, k * (w / 2 + .0465), 0, 0));
 
     /* —— 窗 —— */
     if (kind === 'window' || kind === 'tallwin' || kind === 'bay') {
@@ -580,7 +586,7 @@ window.MMG = window.MMG || {};
     if (kind === 'glasswall') { // 温室：细白框、横档、玻璃
       const ii = si || 1;
       [-1, 1].forEach(k => B.box(trim, .05, h, .07, k * (w / 2 - .025), sill, 0));
-      B.box(trim, w, .06, .07, 0, sill + h - .06, 0); B.box(trim, w, .07, .09, 0, sill, 0);
+      B.box(trim, w - .1, .06, .07, 0, sill + h - .06, 0); B.box(trim, w + .012, .07, .09, 0, sill, 0); // 上框夹在立框之间；窗台两端伸进洞口侧壁 6mm
       B.box(trim, .035, h - .13, .05, 0, sill + .07, 0);
       [.62, .82].forEach(tt => B.box(trim, w - .1, .035, .05, 0, sill + h * tt, 0));
       B.plane('windowGlass', w - .1, h - .13, 0, sill + .07, 0);
@@ -719,7 +725,7 @@ window.MMG = window.MMG || {};
     const handle = plank ? 'latch' : era === 'postwar' ? 'lever' : 'knob';
     // 门框
     const Lw = .026;
-    B.box(trim, Lw, h, t + .006, -w / 2 + Lw / 2, 0, 0); B.box(trim, Lw, h, t + .006, w / 2 - Lw / 2, 0, 0); B.box(trim, w, Lw, t + .006, 0, h - Lw, 0);
+    B.box(trim, Lw, h, t + .006, -w / 2 + Lw / 2, 0, 0); B.box(trim, Lw, h, t + .006, w / 2 - Lw / 2, 0, 0); B.box(trim, w - 2 * Lw, Lw, t + .006, 0, h - Lw, 0); // 上框夹在立框之间（以前与立框顶端重叠，正面共面）
     B.box(wo.ext ? 'marble' : 'oakFurn', w + .02, .016, t + .03, 0, 0, 0);
     if (tall) {
       B.box(trim, w, .07, t * .7, 0, lh + .012, 0);
@@ -741,7 +747,7 @@ window.MMG = window.MMG || {};
       const s = two ? -side : 1, swing = two ? side : swing0, of = leafOf(s, swing);
       // 门挡条：在关门一侧
       const stopZ = -of * (T / 2 + .009);
-      if (!two || side < 0) { [-1, 1].forEach(k => B.box(trim, .014, lh, .018, k * (w / 2 - Lw - .007), 0, stopZ)); B.box(trim, w - 2 * Lw, .014, .018, 0, lh - .014, stopZ); }
+      if (!two || side < 0) { const sy = Math.min(lh, h - Lw) - .014; [-1, 1].forEach(k => B.box(trim, .014, sy, .018, k * (w / 2 - Lw - .007), 0, stopZ)); B.box(trim, w - 2 * Lw, .014, .018, 0, sy, stopZ); } // 上门挡在上框之下（以前嵌在上框里、底面与上框底面共面）
       const LB = new Bag(), X = u => s * u;
       if (plank) plankLeaf(LB, lw, lh, X, M, T, of);
       else westLeaf(LB, lw, lh, X, style, M, T, of, { handle, finger: !glazed && sd > .5 && !service, kick: service || wo.ext, astragal: two && side > 0 });
@@ -1067,8 +1073,8 @@ window.MMG = window.MMG || {};
     const w = o.w || 1.6, h = o.h || 2.3, d = .38, wood = o.wood || 'walnut';
     f.block(w, d);
     MMG.searchSpot(f, 'bookshelf', { y: 1.2, z: d / 2 + .05, w });
-    wb(f, w, h - .1, .02, wood, 0, .1, -d / 2 + .01);
-    [-1, 1].forEach(s => { wb(f, .035, h, d, wood, s * (w / 2 - .0175), 0, 0); wb(f, .05, h - .2, .02, wood, s * (w / 2 - .025), .12, d / 2 - .005); });
+    wb(f, w - .058, h - .1, .02, wood, 0, .1, -d / 2 + .015); // 背板嵌进两侧板 6mm、离背面 5mm（以前端面、背面都与侧板共面）
+    [-1, 1].forEach(s => { wb(f, .035, h, d, wood, s * (w / 2 - .0175), 0, 0); wb(f, .05, h - .2, .02, wood, s * (w / 2 - .02), .12, d / 2 - .005); }); // 饰条外面比侧板外面多出 5mm
     wb(f, w + .02, .1, d + .02, wood, 0, 0, 0); wb(f, w + .05, .02, d + .04, wood, 0, .1, .01);
     wb(f, w + .04, .04, d + .03, wood, 0, h - .04, .01); wb(f, w + .1, .05, d + .07, wood, 0, h, .03); wb(f, w + .14, .025, d + .09, wood, 0, h + .05, .04);
     const sd = fseed(f, 1, 2, 3);
@@ -1129,7 +1135,7 @@ window.MMG = window.MMG || {};
         sw(f, [[px, 1.1, .2, .045], [px, 1.08, .25, .05], [px, 1.0, .26, .035], [px, .93, .22, .02]], mm, { seg: 7 });
         wb(f, (w - .48 - ow) / 2 + .02, oh + .1, .04, tile, s * (ow / 2 + (w - .48 - ow) / 4), 0, .16, { local: false }); // 瓷砖
       });
-      wb(f, w - .24, .22, .3, mm, 0, oh + .1, .04); mould(f, w - .5, .16, .02, .01, mm, 0, oh + .13, .19, 1);
+      wb(f, w - .44, .22, .3, mm, 0, oh + .1, .04); mould(f, w - .5, .16, .02, .01, mm, 0, oh + .13, .19, 1); // 楣板夹在壁柱之间
       wb(f, w - .48, .04, .04, tile, 0, oh + .02, .16, { local: false });
       wb(f, w + .2, .05, .44, mm, 0, 1.18, .06); wb(f, w + .26, .03, .48, mm, 0, 1.23, .07); f.cyl(.02, .02, w + .2, mm, 0 + (w + .2) / 2, 1.16, .28, { rz: PI / 2, seg: 8 });
       // 铸铁炉膛：拱形开口
@@ -1457,7 +1463,7 @@ window.MMG = window.MMG || {};
     wb(f, w + .1, h + .1, .02, 'walnut', 0, y - .05, .005);
     pl(f, w, h, 'mirror', 0, y, .022);
     const cr = []; for (let k = 0; k <= 12; k++) { const t = k / 12; cr.push([-w * .35 + t * w * .7, Math.sin(t * PI) * .12 + Math.sin(t * PI * 3) * .02]); } cr.push([w * .35, 0], [-w * .35, 0]);
-    ex(f, cr, .04, 'gold', 0, y + h + .05, .02); f.sphere(.03, 'gold', 0, y + h + .2, .03, { seg: 8 });
+    ex(f, cr, .04, 'gold', 0, y + h + .05, .025); f.sphere(.03, 'gold', 0, y + h + .2, .03, { seg: 8 }); // 顶饰比外框正面多出 5mm（以前两者正面共面）
   };
   /* 盆栽：青花瓷盆 + 一叶兰（向外弯垂的长叶） */
   P.plant = (f, o = {}) => {
@@ -1486,7 +1492,7 @@ window.MMG = window.MMG || {};
     f.block(s, s); MMG.searchSpot(f, 'crate', { y: s * .7, z: s / 2 + .08 });
     wb(f, s - .02, s - .02, s - .02, 'lightWood', 0, .01, 0);
     for (let k = 0; k < 3; k++) [-1, 1].forEach(sg => { wb(f, s, s / 3 - .01, .015, 'lightWood', 0, k * s / 3, sg * (s / 2)); wb(f, .015, s / 3 - .01, s, 'lightWood', sg * s / 2, k * s / 3, 0); });
-    [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .05, s, .05, 'pine', a * (s / 2 - .01), 0, b * (s / 2 - .01))));
+    [-1, 1].forEach(a => [-1, 1].forEach(b => wb(f, .05, s - .011, .05, 'pine', a * (s / 2 - .01), -.004, b * (s / 2 - .01)))); // 柱顶止于箱盖之下，柱脚低于箱板 4mm
     lidM(f, 0, s - .015, -s / 2, pf => wb(pf, s, .015, s, 'lightWood', 0, 0, s / 2), { a: .9 }); wb(f, s * .3, .002, s * .2, 'paperOld', 0, s * .4, s / 2 + .009, { rx: PI / 2 });
   };
   P.barrel = (f, o = {}) => {
@@ -1504,10 +1510,10 @@ window.MMG = window.MMG || {};
     const w = o.w || 2;
     f.block(w, .45);
     MMG.searchSpot(f, 'wineRack', { y: 1.0, z: .25, w });
-    wb(f, w, 2, .02, 'walnut', 0, 0, -.2);
-    [-1, 1].forEach(s => wb(f, .04, 2, .42, 'walnut', s * (w / 2 - .02), 0, -.02)); wb(f, w, .04, .42, 'walnut', 0, 1.96, -.02); wb(f, w, .06, .42, 'walnut', 0, 0, -.02);
+    wb(f, w - .068, 2, .02, 'walnut', 0, 0, -.2); // 背板嵌进两侧板 6mm
+    [-1, 1].forEach(s => wb(f, .04, 2, .42, 'walnut', s * (w / 2 - .02), 0, -.02)); wb(f, w - .08, .04, .42, 'walnut', 0, 1.96, -.02); wb(f, w - .08, .06, .42, 'walnut', 0, 0, -.02); // 顶板、底板夹在侧板之间
     const cols = Math.floor((w - .1) / .2);
-    for (let c = 0; c <= cols; c++) wb(f, .015, 1.9, .4, 'walnut', -w / 2 + .05 + c * (w - .1) / cols, .06, -.02);
+    for (let c = 0; c <= cols; c++) wb(f, .015, 1.9, .405, 'walnut', -w / 2 + .05 + c * (w - .1) / cols, .06, -.0125); // 比横隔板正面凸出 1cm
     for (let r = 0; r <= 6; r++) wb(f, w - .08, .015, .4, 'walnut', 0, .06 + r * .3, -.02);
     for (let r = 0; r < 6; r++) for (let c = 0; c < cols; c++) {
       if ((r * 7 + c * 3) % 11 === 0) continue;
@@ -1651,10 +1657,10 @@ window.MMG = window.MMG || {};
   P.bench = (f, o = {}) => {
     const w = o.w || 1.5, wood = o.wood || 'walnut';
     f.block(w, .4);
-    wb(f, w, .05, .4, wood, 0, .42, 0); wb(f, w + .02, .015, .41, wood, 0, .455, 0);
+    wb(f, w, .05, .4, wood, 0, .42, 0); wb(f, w + .02, .015, .41, wood, 0, .46, 0); // 压条顶面比座板高 5mm
     [-1, 1].forEach(s => { ex(f, [[-.18, 0], [.18, 0], [.15, .12], [.13, .3], [.17, .42], [-.17, .42], [-.13, .3], [-.15, .12]], .05, wood, s * (w / 2 - .1), 0, 0, { ry: PI / 2 }); });
     wb(f, w - .2, .06, .025, wood, 0, .15, 0);
-    if (w > 1.2 && o.back !== false && /darkTimber|walnut/.test(wood)) { [-1, 1].forEach(s => wb(f, .05, .45, .04, wood, s * (w / 2 - .1), .45, -.18)); wb(f, w - .1, .08, .04, wood, 0, .82, -.18); wb(f, w - .1, .05, .03, wood, 0, .58, -.18); }
+    if (w > 1.2 && o.back !== false && /darkTimber|walnut/.test(wood)) { [-1, 1].forEach(s => wb(f, .05, .37, .04, wood, s * (w / 2 - .1), .45, -.18)); wb(f, w - .1, .08, .04, wood, 0, .82, -.18); wb(f, w - .1, .05, .03, wood, 0, .58, -.18); } // 立柱止于顶档之下
   };
   P.altar = (f) => {
     f.block(1.7, .76);
@@ -1717,7 +1723,7 @@ window.MMG = window.MMG || {};
     const split = W >= 2.15, w = split ? W * .58 : W, cx = split ? -W / 2 + w / 2 : 0;
     // 床框与床板
     wb(f, w, .1, D - .04, 'keyaki', cx, 0, -.02);
-    wb(f, w + .02, .12, .06, 'blackLacquer', cx, 0, D / 2 - .03);
+    wb(f, w + .02, .12, .066, 'blackLacquer', cx, 0, D / 2 - .027); // 比侧壁正面凸出 6mm
     // 床柱（带树皮质感的圆木）与落挂
     lt(f, [[0, 0], [.065, 0], [.06, .5], [.068, 1.2], [.058, 2.0], [.062, H], [0, H]], 'bark', cx + w / 2 + .02, 0, D / 2 - .05, { seg: 10 });
     const oy = Math.min(1.95, H - .5);

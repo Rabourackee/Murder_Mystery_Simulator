@@ -1,0 +1,9 @@
+{
+  "name": "murder-mystery-simulator",
+  "private": true,
+  "description": "Honkaku Trick Atelier + Honkaku Casebook 3D. Build-free static apps; this file only holds dev scripts (no dependencies).",
+  "scripts": {
+    "zcheck": "node tools/zcheck.mjs",
+    "zcheck:update": "node tools/zcheck.mjs --update-baseline"
+  }
+}

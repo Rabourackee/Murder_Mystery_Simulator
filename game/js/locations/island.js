@@ -529,7 +529,7 @@ MMG.L = MMG.L || {};
       /* 2. 腰线 */
       if (o.belt && !glass && minSill < 3) {
         const [a0, a1] = FAC.span(F, .045);
-        pieces(a0, a1, gaps).forEach(([a, b]) => f.box(b - a, .09, .045, o.belt.mat, (a + b) / 2, F.y + minSill - .2, hz + .0225));
+        pieces(a0, a1, gaps).forEach(([a, b]) => f.box(b - a, .09, .052, o.belt.mat, (a + b) / 2, F.y + minSill - .2, hz + .026)); // 比隅石（凸出 .045）多出 7mm
       }
       /* 3. 隅石 / 转角板 */
       const C = o.corner;
@@ -1116,7 +1116,7 @@ MMG.L = MMG.L || {};
         const L = Math.hypot(S.b[0] - S.a[0], S.b[1] - S.a[1]), dx = (S.b[0] - S.a[0]) / L, dz = (S.b[1] - S.a[1]) / L, run = L / st.n, rise = (S.y1 - S.y0) / st.n, ry = Math.atan2(dx, dz), cw = sw * .62;
         for (let k = 0; k < st.n; k++) {
           const s = k * run + .004, y = S.y0 + k * rise;
-          kit.f.box(cw, rise, .01, 'carpetRed', S.a[0] + dx * s, y, S.a[1] + dz * s, { ry, cast: false });
+          kit.f.box(cw, rise - .045, .01, 'carpetRed', S.a[0] + dx * s, y, S.a[1] + dz * s, { ry, cast: false }); // 止于踏板之下：顶面不与踏板顶面共面
           const s2 = k * run + .03, px = S.a[0] + dx * s2, pz = S.a[1] + dz * s2;
           rod(kit.f, [px - dz * (cw / 2 + .03), y + .025, pz + dx * (cw / 2 + .03)], [px + dz * (cw / 2 + .03), y + .025, pz - dx * (cw / 2 + .03)], .008, 'brass', { seg: 5 });
           [-1, 1].forEach(j => kit.f.sphere(.015, 'brass', px - j * dz * (cw / 2 + .04), y + .025, pz + j * dx * (cw / 2 + .04), { seg: 5 }));
@@ -1216,7 +1216,7 @@ MMG.L = MMG.L || {};
       for (let k = 0; k < 2; k++) { const s = F.against(kit, r, 1.6, { kind: 'tall', depth: .5, rng: ctx.rng }); if (s) D.storageShelf(s); }
       for (let k = 0; k < 3; k++) { const fr = F.against(kit, r, 1, { depth: .6, rng: ctx.rng }); if (fr) (k % 2 ? P.trunk : D.sheetFurniture)(fr); }
       const c = F.center(kit, r); P.crate(c.sub(-.5, 0, .3, .2)); P.crate(c.sub(-.5, .6, .3, .5), .4); if (P.suitcase) P.suitcase(c.sub(.6, 0, -.4, .4));
-      P.pendant(c, r.h - .05, { i: 2.5, range: 6 });
+      // 吊灯由 MMG.ROOMS.storage 挂在同一位置（以前两盏灯完全重叠）
     } catch (e) { console.warn('[island] store', e); }
   }
   RM.salon = RM.salon || ((kit, room, ctx) => { // 沙龙：壁炉、钢琴、留声机、成组沙发
@@ -1505,7 +1505,7 @@ MMG.L = MMG.L || {};
       });
       df.box(w + .7, .16, .1, trim, 0, archTop + .12, hz + .05); df.box(w + .86, .08, .18, trim, 0, archTop + .28, hz + .09);
       df.box(.12, .12, .02, 'brass', w / 2 + .14, 1.2, hz + .08); df.sphere(.025, 'brass', w / 2 + .14, 1.26, hz + .1);
-      df.box(1.5, .015, .7, '#5a3a24', 0, .005, hz + .45, { cast: false });
+      df.box(1.5, .015, .7, '#5a3a24', 0, .022, hz + .45, { cast: false }); // 门垫放在前廊石面上（以前顶面与石面齐平）
     }
 
     /* —— 正门上方：带山花窗楣的盲窗（大厅挑高，墙内没有楼板） —— */
@@ -1625,7 +1625,7 @@ MMG.L = MMG.L || {};
     /* —— 角塔侧走廊上方的屋顶平台（铅皮、栏杆） —— */
     {
       const xa = Math.min(X(xi), X(-H)), xb = Math.max(X(xi), X(-H)), z0 = tz0 - .05, z1 = zF + .15;
-      kit.f.box(xb - xa + .3, .26, z1 - z0, 'iron', (xa + xb) / 2, TOP - .02, (z0 + z1) / 2, L);
+      kit.f.box(xb - xa + .288, .26, z1 - z0 - .012, 'iron', (xa + xb) / 2, TOP - .02, (z0 + z1) / 2, L); // 四边比墙面缩进 6mm，端面不与室内墙面共面
       kit.f.box(xb - xa + .4, .08, .3, trim, (xa + xb) / 2, TOP + .2, z1, L);
       FAC.balustrade(kit.f.sub(xa + .1, TOP + .24, z1 - .05), xb - xa - .2, .9, trim, Object.assign({ lite: true }, L));
       [xa + .1, xb - .1].forEach(x => { kit.f.box(.3, 1.0, .3, trim, x, TOP + .24, z1 - .05, L); kit.f.sphere(.1, trim, x, TOP + 1.36, z1 - .05, Object.assign({ seg: 8 }, L)); });

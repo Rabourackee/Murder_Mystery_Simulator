@@ -278,7 +278,7 @@ MMG.LOC = MMG.LOC || {};
           JX.bar(kit, a, b, .07, .08, 'darkTimber', L);
         }
         // 軒桁（墙线外侧的桁）
-        const a = pt(Math.min(ov, Lx / 2), ov - .05, y + sl * ov - .32), b = pt(Math.max(Lx - ov, Lx / 2), ov - .05, y + sl * ov - .32);
+        const a = pt(Math.min(ov, Lx / 2), ov - .044, y + sl * ov - .32), b = pt(Math.max(Lx - ov, Lx / 2), ov - .044, y + sl * ov - .32); // 比墙线外移 6mm：桁的侧面不与墙面共面
         R.parts(a, b).forEach(([p, q]) => { if (!cov(lerp3(p, q, .5))) JX.bar(kit, p, q, .16, .2, 'darkTimber', L); });
       }
       if (o.icicles && o.rng) {
@@ -433,7 +433,7 @@ MMG.LOC = MMG.LOC || {};
       const lo = Math.min(...hs) - .02, hi = Math.max(...hs);
       if (hi - lo > .14 || lo - topY < .06 || lo - topY > 2.2) return; // 山墙三角由屋顶自己处理；太高的不是小壁
       const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
-      kit.f.box(w.len + t, lo - topY - .02, t, (typeof matArg === 'function' ? matArg(A) : matArg) || 'plasterWhite', mx, topY, mz, { ry, layer: 'roof' });
+      kit.f.box(w.len + t - .012, lo - topY - .02, t - .012, (typeof matArg === 'function' ? matArg(A) : matArg) || 'plasterWhite', mx, topY, mz, { ry, layer: 'roof' }); // 四面各缩进 6mm：不与桁、墙面共面
       kit.f.box(w.len + t + .04, .16, t + .06, 'darkTimber', mx, topY - .02, mz, { ry, layer: 'roof' });
     });
   };
@@ -682,8 +682,8 @@ MMG.LOC = MMG.LOC || {};
       }
     }
     f.box(L, .44, .44, '#55524b', 0, -.05, 0); // 石缝的暗底
-    f.box(L, DOBE_H - .43, .32, 'plasterSand', 0, .41, 0);
-    f.box(L, .5, .33, '#8f7b5e', 0, .41, 0); // 下部溅泥
+    f.box(L, DOBE_H - .435, .32, 'plasterSand', 0, .415, 0);
+    f.box(L + .012, .5, .33, '#8f7b5e', 0, .41, 0); // 下部溅泥（两端比墙身多出 6mm，底面不与墙身共面）
     // 每隔一段的控柱（贯穿墙身的木柱头）与一道水平的瓦带
     for (let s = -L / 2 + 1.8; s < L / 2 - .5; s += 3.6) [-1, 1].forEach(k => f.box(.14, DOBE_H - .9, .03, 'darkTimber', s, .85, k * .165));
     [-1, 1].forEach(k => f.box(L, .05, .04, '#3b3e44', 0, 1.2, k * .17));
@@ -960,7 +960,7 @@ MMG.LOC = MMG.LOC || {};
       f.box(.66, .32, .015, '#4a2e1c', x, y, .255); f.box(.12, .025, .02, 'iron', x, y + .15, .27);
     }
     [-.36, .36].forEach(x => {
-      f.box(.68, .82, .01, era.id === 'taisho' ? 'shoji' : 'glass', x, .98, .185, { cast: false });
+      f.box(.68, .82, .01, era.id === 'taisho' ? 'shoji' : 'glass', x, .98, .19, { cast: false }); // 离柜体正面 5mm
       f.box(.7, .03, .03, 'darkTimber', x, 1.39, .19);
     });
     for (let k = 0; k < 6; k++) f.cyl(.06, .045, .05, k % 2 ? 'porcelain' : 'celadon', -.6 + k * .24, 1.0, 0, { seg: 8 });
@@ -978,7 +978,7 @@ MMG.LOC = MMG.LOC || {};
       const g = f.sub(k * .58, 0, (k % 2) * .08, k);
       g.cyl(.25, .23, .55, 'sugi', 0, 0, 0, { seg: 14 });
       [.08, .3, .5].forEach(y => g.cyl(.255, .255, .035, 'bamboo', 0, y, 0, { seg: 14 }));
-      g.cyl(.21, .21, .03, 'lightWood', 0, .52, 0, { seg: 12 });
+      g.cyl(.21, .21, .035, 'lightWood', 0, .52, 0, { seg: 12 }); // 盖面高出桶口 5mm
       g.sphere(.15, 'mossStone', .02, .6, 0, { sy: .6, seg: 8, seg2: 5 });
     }
     f.block(n * .58, .55, (n - 1) * .29, 0);
@@ -1484,7 +1484,6 @@ MMG.LOC = MMG.LOC || {};
       }
       const toriiZ = zS + 13;
       P.torii(kit.f.sub(gateX, kit.groundFn(gateX, toriiZ), toriiZ, 0));
-      kit.circle(gateX - 1.4, toriiZ, .25); kit.circle(gateX + 1.4, toriiZ, .25);
       for (let s = 0; s < 6; s++) { const z = zS + 18 + s * 1.2; kit.f.box(3, .25, 1.3, 'stoneGrey', gateX, kit.groundFn(gateX, z) - .18, z); }
       if (tricks.includes('mitate') || flavor === 'folk') hokora(kit, kit.f.sub(ex1 - 2, 0, zS - 2, PI));
       const bridge = new THREE.Group();

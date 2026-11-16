@@ -69,8 +69,11 @@ window.MMG = window.MMG || {};
     torus(r, t, mat, x, y, z, o) { const g = new THREE.TorusGeometry(r, t, 6, (o && o.seg) || 16, (o && o.arc) || Math.PI * 2); return this._put(g, mat, x, y, z, o); }
     /* 竖直平面（正面朝 +z） */
     plane(w, h, mat, x, y, z, o) { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, Object.assign({ cast: false }, o)); }
-    /* 地面贴片 */
+    /* 贴片（不与所贴的面共面，避免 Z-fighting）：
+       decal  = 地面贴片，面朝上，比 y 高 12mm
+       decalV = 墙面贴片（海报、告示、名牌……），面朝 +z，比 z 向外 6mm；z 取所贴墙面 / 板面的位置 */
     decal(w, d, mat, x, y, z, o) { const g = new THREE.PlaneGeometry(w, d); g.rotateX(-Math.PI / 2); return this._put(g, mat, x, y + .012, z, Object.assign({ cast: false, local: true }, o)); }
+    decalV(w, h, mat, x, y, z, o) { const g = new THREE.PlaneGeometry(w, h); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z + .006, Object.assign({ cast: false, local: true }, o)); }
     geom(g, mat, x, y, z, o) { return this._put(g, mat, x, y, z, o); }
     /* 家具占地：长方形碰撞 */
     block(w, d, cx, cz) {
@@ -93,6 +96,7 @@ window.MMG = window.MMG || {};
         // 世界坐标 UV 在世界空间里算，和静止的家具本体纹理连续
         if (!o.local && !(mat.userData && mat.userData.localUV)) { g.applyMatrix4(M); worldUV(g, o.vOff); g.applyMatrix4(Mi); }
         ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+        if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
         if (!bag.has(mat)) bag.set(mat, []);
         bag.get(mat).push(g);
       };
@@ -106,6 +110,20 @@ window.MMG = window.MMG || {};
     angle() { const e = new THREE.Euler().setFromRotationMatrix(this.m, 'YXZ'); return e.y; }
   }
   MMG.Frame = Frame;
+
+  // 合批后每块来源几何占的三角形区间（只在 MMG.ZTRACE 时记录，供 MMG.zcheck 指名道姓）。
+  // lo = 本地 UV（同一材质重叠也看得出来）。zsrc 顶点属性 = 区间序号，GPU 检查据此区分同一网格里的不同部件
+  function srcRanges(list, merged) {
+    const out = []; let s = 0, v = 0;
+    const zs = merged ? new Float32Array(merged.attributes.position.count) : null;
+    list.forEach((g, i) => {
+      const n = ((g.index ? g.index.count : g.attributes.position.count) / 3) | 0, nv = g.attributes.position.count;
+      out.push({ s, n, tag: g.userData.src || '?', lo: !!g.userData.lo }); s += n;
+      if (zs) zs.fill(i, v, v + nv); v += nv;
+    });
+    if (zs) merged.setAttribute('zsrc', new THREE.BufferAttribute(zs, 1));
+    return out;
+  }
 
   /* ---------- Kit ---------- */
   class Kit {
@@ -138,6 +156,8 @@ window.MMG = window.MMG || {};
       const b = this.batches.get(key);
       // 合批要求属性一致
       ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+      // Z-fighting 检查（MMG.zcheck）：记下是哪个函数造的这块几何，合批之后仍能按三角形查回来源
+      if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
       b.list.push(g.index ? g : g);
     }
     /* 动态物体（门扇、线索道具、火焰等） */
@@ -152,6 +172,7 @@ window.MMG = window.MMG || {};
             const g = THREEX.mergeGeometries(L, false); if (!g) return;
             g.computeBoundingSphere();
             const m = new THREE.Mesh(g, mat); m.castShadow = false; m.receiveShadow = true; P.grp.add(m);
+            if (MMG.ZTRACE) m.userData.src = srcRanges(L, g);
             L.forEach(q => q.dispose());
           });
         }
@@ -166,6 +187,7 @@ window.MMG = window.MMG || {};
             if (!merged) { console.warn('merge failed', b.mat.name); continue; }
             merged.computeBoundingSphere();
             const mesh = new THREE.Mesh(merged, b.mat);
+            if (MMG.ZTRACE) mesh.userData.src = srcRanges(list.slice(i, i + 400), merged);
             mesh.castShadow = b.cast && !b.mat.transparent;
             mesh.receiveShadow = true;
             mesh.matrixAutoUpdate = false;
@@ -585,7 +607,7 @@ window.MMG = window.MMG || {};
     const pairRange = (A, B) => A.level === B.level && (!A.ramp && !B.ramp) && Math.abs(A.top - B.top) < 1.6
       ? [Math.min(A.y, B.y), Math.max(A.top, B.top)]                                     // 同一层（含高床与土间的高差）
       : A.level === B.level ? [Math.min(A.y, B.y), Math.min(A.top, B.top)]
-        : [Math.max(A.y, B.y) - (Math.max(A.y, B.y) > 1 ? .35 : 0), Math.min(A.top, B.top)];  // 跨楼层：只建重叠段
+        : [Math.max(A.y, B.y) - (Math.max(A.y, B.y) > 1 ? .344 : 0), Math.min(A.top, B.top)];  // 跨楼层：只建重叠段（从楼板下沿之上 6mm 起，墙底不与 0.35m 楼板的底面共面）
     runs.forEach(r => {
       const A = r.A, B = r.B;
       const ax = r.p[0] + r.dx * r.a, az = r.p[1] + r.dz * r.a, bx = r.p[0] + r.dx * r.b, bz = r.p[1] + r.dz * r.b;

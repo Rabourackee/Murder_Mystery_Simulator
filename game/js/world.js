@@ -27,6 +27,13 @@ window.MMG = window.MMG || {};
   const PALETTE = 'endesga32', DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
   const PORTRAIT_PIXEL = 2; // 肖像套用调色板前先缩小的倍数（像素颗粒）
   const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, 1.75);
+  // 近裁剪面（米）。24 位深度缓冲的精度几乎只取决于 near：两层面相距 g 时，大约从 √(g·near·2²⁴/2) 米开始“打架”
+  // （near 0.04 时 5 mm 的线脚 41 m 外就闪；0.12 时 71 m；0.3 时 112 m）。所以 near 按镜头处境取尽量大的值：
+  //   fp：第一人称在室内或贴近墙、树（玩家碰撞半径 0.28 m，近平面四角离眼睛约 near×1.9，不能穿过墙面）
+  //   out：第一人称在室外、1.4–3 m 内有碰撞体；open：3 m 内都没有（四角约 0.95 m，低头时不会切到脚边的草）
+  //   tp：第三人称；cine：室内过场（镜头离墙 ≥ 0.32 m、离家具 ≥ 0.22 m）；fly：室外飞越镜头（离地、树冠、屋顶 ≥ 1.2 m）
+  const NEAR = { fp: .12, out: .3, open: .5, tp: .2, cine: .15, fly: .6 };
+  MMG.NEAR = NEAR;
 
   /* ---------- 调色板 ---------- */
   MMG.PALETTES = {
@@ -162,7 +169,7 @@ window.MMG = window.MMG || {};
       r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
       r.outputColorSpace = THREE.SRGBColorSpace;
       el.appendChild(r.domElement);
-      this.camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, .04, 900);
+      this.camera = new THREE.PerspectiveCamera(52, innerWidth / innerHeight, NEAR.fp, 900);
       this.resize();
       this.cam = { yaw: PI, pitch: .78, dist: 8.5, tYaw: PI, tPitch: .78, tDist: 8.5, target: new THREE.Vector3(), cine: null, fpPitch: -.08, bob: 0 };
       // 视角：fp 第一人称（默认）/ tp 第三人称俯瞰
@@ -848,10 +855,24 @@ window.MMG = window.MMG || {};
       const want = Math.max(lo, Math.min(hi, (this._aeExp || this.autoExp) * Math.pow(target / Math.max(4, L), .9)));
       this.autoExp += (want - this.autoExp) * Math.min(1, dt * .9);
     }
+    setNear(n) { const cam = this.camera; if (Math.abs(cam.near - n) > 1e-4) { cam.near = n; cam.updateProjectionMatrix(); } }
+    // 第一人称的近平面：室内、或 1.4 m 内有墙 / 树 / 家具碰撞体时用小值，室外越空旷越大
+    fpNear(p) {
+      const r = this.playerRoom;
+      if (r && !r.outdoor) return NEAR.fp;
+      let dm = 1e9;
+      for (const s of this.kit.nearby(p.x, p.z)) {
+        if (s.y1 != null && (s.y1 < p.y - .5 || s.y0 > p.y + 3)) continue;
+        dm = Math.min(dm, (s.ax !== undefined ? segDist(p.x, p.z, s) : Math.hypot(p.x - s.x, p.z - s.z)) - s.r);
+        if (dm < 1.4) return NEAR.fp;
+      }
+      return dm < 3 ? NEAR.out : NEAR.open;
+    }
     updateCamera(dt) {
       const c = this.cam, cam = this.camera;
       if (c.cine) {
         const k = c.cine;
+        this.setNear(k.free ? NEAR.fly : NEAR.cine);
         k.t = Math.min(1, (k.t || 0) + dt / (k.dur || 6));
         const e = k.t < .5 ? 2 * k.t * k.t : 1 - Math.pow(-2 * k.t + 2, 2) / 2;
         cam.position.lerpVectors(k.from, k.to, e);
@@ -884,8 +905,10 @@ window.MMG = window.MMG || {};
         const cp = Math.cos(lp);
         cam.lookAt(c.target.x - Math.sin(ly) * cp, c.target.y + Math.sin(lp), c.target.z - Math.cos(ly) * cp);
         if (cam.fov !== 70) { cam.fov = 70; cam.updateProjectionMatrix(); }
+        this.setNear(this.fpNear(p));
         return;
       }
+      this.setNear(NEAR.tp);
       if (cam.fov !== 52) { cam.fov = 52; cam.updateProjectionMatrix(); }
       c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 10);
       c.pitch += (c.tPitch - c.pitch) * Math.min(1, dt * 10);
@@ -1048,12 +1071,14 @@ window.MMG = window.MMG || {};
     const ry = room.y || 0, onLv = s => s.y0 == null || !(ry + 1.6 < s.y0 || ry + .3 > s.y1);
     const segs = kit.segs.filter(s => onLv(s) && Math.max(s.ax, s.bx) > x0 - 1 && Math.min(s.ax, s.bx) < x1 + 1 && Math.max(s.az, s.bz) > z0 - 1 && Math.min(s.az, s.bz) < z1 + 1);
     const circ = kit.circles.filter(c => onLv(c) && c.x > x0 - 1 && c.x < x1 + 1 && c.z > z0 - 1 && c.z < z1 + 1);
+    const foot = (kit.foot || []).filter(f => Math.abs(f.y - ry) < .6 && f.pts.some(p => p[0] > x0 - 1 && p[0] < x1 + 1 && p[1] > z0 - 1 && p[1] < z1 + 1));
     const block = new Uint8Array(nx * nz);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + (i + .5) * NAV_CELL, z = z0 + (j + .5) * NAV_CELL;
       let b = !MMG.pip(x, z, room.poly);
       if (!b) for (const s of segs) if (segDist(x, z, s) < s.r + NAV_R) { b = true; break; }
       if (!b) for (const c of circ) if (Math.hypot(x - c.x, z - c.z) < c.r + NAV_R) { b = true; break; }
+      if (!b) for (const f of foot) if (MMG.pip(x, z, f.pts)) { b = true; break; } // 大家具（桌子、浴槽）的内部也不能走：以前只挡住边缘一圈，目的地可能落在桌子中间
       block[j * nx + i] = b ? 1 : 0;
     }
     return (room._nav = { x0, z0, nx, nz, block });
@@ -1155,14 +1180,28 @@ window.MMG = window.MMG || {};
     walkTo(x, z, then) { this.path = this.refine([[x, z]]); this.onArrive = then || null; }
     /* 门与门之间的直线换成房间内绕开家具的折线（跨门的那一段仍是直线） */
     refine(raw) {
+      // 门口的路点正好落在墙线上，以前用两端点查房间常常查不到同一间，于是整段走直线、穿过茶几和书桌。
+      // 现在用离两端各 15% 处（已在房间内）的点来判断这一段属于哪个房间，再在那个房间里寻路，最后仍经过门口本身
       const kit = this.w.kit, out = []; let cur = [this.pos.x, this.pos.z], y = this.pos.y;
-      for (const pt of raw) {
-        const r1 = kit.roomAt(cur[0], cur[1], y + .3), r2 = kit.roomAt(pt[0], pt[1], y + .3);
-        const loc = r1 && r1 === r2 && !r1.outdoor ? navPath(kit, r1, cur, pt) : null;
-        if (loc && loc.length) loc.forEach(q => out.push(q)); else out.push(pt);
+      raw.forEach((pt, idx) => {
+        const at = t => [cur[0] + (pt[0] - cur[0]) * t, cur[1] + (pt[1] - cur[1]) * t];
+        const qa = at(.15), qb = at(.85);
+        let r1 = kit.roomAt(qa[0], qa[1], y + .3), r2 = kit.roomAt(qb[0], qb[1], y + .3);
+        if (r1 !== r2) { // 取样点落进了叠在大厅里的楼梯“房间”（馆的楼梯）时，以两端点所在的房间为准
+          const e1 = kit.roomAt(cur[0], cur[1], y + .3), e2 = kit.roomAt(pt[0], pt[1], y + .3);
+          if (e1 && e1 === e2 && !e1.ramp) r1 = r2 = e1;
+        }
+        let loc = r1 && r1 === r2 && !r1.outdoor ? navPath(kit, r1, cur, pt) : null;
+        if (!loc && r1 && r1 === r2 && !r1.outdoor) { // 起点或终点落在家具围出的死角里时 A* 会失败：两端挪到最近的空位再试，免得退回直线穿过家具
+          const a2 = navSnap(kit, r1, cur[0], cur[1]), b2 = navSnap(kit, r1, pt[0], pt[1]);
+          loc = navPath(kit, r1, a2, b2);
+          if (loc && idx === raw.length - 1) pt = b2;
+        }
+        if (loc && loc.length) { loc.forEach(q => out.push(q)); const l = loc[loc.length - 1]; if (idx < raw.length - 1 && Math.hypot(l[0] - pt[0], l[1] - pt[1]) > .05) out.push(pt); } // 中间的门口路点要真正经过；终点若在家具里就停在最近的空位
+        else out.push(pt);
         if (r2 && !r2.outdoor) y = r2.ramp ? MMG.rampY(r2, pt[0], pt[1]) : r2.y;
         cur = pt;
-      }
+      });
       return out;
     }
     drive(dt, keys, yaw) {
@@ -1192,22 +1231,42 @@ window.MMG = window.MMG || {};
     update(dt) {
       const ch = this.ch, p = this.pos;
       if (this.follow && !this.p.busy) {
+        // 松散跟随（华生）：只要在同一层、离得不太远就待在原地。玩家换了楼层、走出 12m 以上、或隔了两个以上房间，
+        // 才在 1.2–3 秒的迟疑之后动身，走到离玩家 3.5–5m、自己这一侧的地方停下；太远（> 9m）才小跑追上
         const t = this.follow.pos;
         const d = Math.hypot(t.x - p.x, t.z - p.z);
-        const myRoom = this.room(), tRoom = this.follow.room();
-        if (d > 2.6 && (!this.path.length || this.repath <= 0)) {
-          this.repath = .8;
-          if (myRoom && tRoom && myRoom !== tRoom) { const pth = MMG.findPath(this.w.kit, myRoom, tRoom); this.path = this.refine((pth || []).concat([[t.x - Math.sin(this.follow.face) * 1.2, t.z - Math.cos(this.follow.face) * 1.2]])); }
-          else this.path = this.refine([[t.x - Math.sin(this.follow.face) * 1.3 + 0.6, t.z - Math.cos(this.follow.face) * 1.3]]);
-        }
-        this.repath -= dt;
-        if (d < 1.6) this.path = [];
-        if (d > 22) { this.place(t.x - 1, t.z - 1, null, t.y); }
+        const myRoom = this.room(), tRoom = this.follow.room(), other = !!(myRoom && tRoom && myRoom !== tRoom);
+        if (this.stopD == null) this.stopD = 3.5 + Math.random() * 1.5;
+        const goal = () => {
+          if (other) {
+            const pth = MMG.findPath(this.w.kit, myRoom, tRoom) || [], door = pth.length ? pth[pth.length - 1] : [p.x, p.z];
+            const ex = door[0] - t.x, ez = door[1] - t.z, el = Math.hypot(ex, ez) || 1, k = Math.min(this.stopD - .4, el * .8);
+            if (el < 3 && pth.length > 1) return this.refine(pth.slice(0, -1)); // 玩家在小房间里（离门口不到 3m）：在门外等着，不挤进去
+            return this.refine(pth.concat([[t.x + ex / el * k, t.z + ez / el * k]]));
+          }
+          const ex = p.x - t.x, ez = p.z - t.z, el = Math.hypot(ex, ez) || 1;
+          return this.refine([[t.x + ex / el * (this.stopD - .2), t.z + ez / el * (this.stopD - .2)]]);
+        };
+        const floorDiff = Math.abs(t.y - p.y) > 1.5 || !!(myRoom && tRoom && (myRoom.level || 0) !== (tRoom.level || 0));
+        let hops = 0;
+        if (other && !floorDiff && (!this._hopT || (this._hopT -= dt) <= 0)) { this._hopT = 1; this._hops = (MMG.findPath(this.w.kit, myRoom, tRoom) || []).length; }
+        if (other) hops = this._hops || 0;
+        const far = floorDiff || d > 12 || hops >= 2;
+        if (!this.path.length) {
+          if (far) {
+            if (this.lag == null) this.lag = 1.2 + Math.random() * 1.8;
+            this.lag -= dt;
+            if (this.lag <= 0) { this.lag = null; this.repath = 1.5; this.path = goal(); }
+          } else this.lag = null;
+        } else if ((this.repath -= dt) <= 0 && d > this.stopD + .4) { this.repath = 1.5; this.path = goal(); }
+        if (this.path.length && !floorDiff && d < this.stopD) { this.path = []; ch.setPose(this.restPose || 'idle'); this.stopD = 3.5 + Math.random() * 1.5; }
+        if (d > 26) { this.place(t.x - 1.5, t.z - 1.5, null, t.y); this.unstick && this.unstick(); this.path = []; }
+        if (!this.lookAt) this.lookAt = t;
       }
       if (this.path.length) {
         const [tx, tz] = this.path[0];
         const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz);
-        const sp = this.follow && Math.hypot(this.follow.pos.x - p.x, this.follow.pos.z - p.z) > 5 ? 3.6 : this.speed;
+        const sp = this.follow && Math.hypot(this.follow.pos.x - p.x, this.follow.pos.z - p.z) > 9 ? 3.6 : this.speed;
         if (d < .12) { this.path.shift(); if (!this.path.length) { ch.setPose(this.restPose || 'idle'); if (this.onArrive) { const f = this.onArrive; this.onArrive = null; f(this); } } }
         else {
           const s = Math.min(d, sp * dt);

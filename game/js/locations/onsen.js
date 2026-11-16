@@ -155,7 +155,7 @@ MMG.L = MMG.L || {};
     slots.forEach(s => {
       const ry = Math.atan2(s.nx, s.nz), mx = s.ax + s.dx * s.L / 2, mz = s.az + s.dz * s.L / 2;
       const f = kit.f.sub(mx, 0, mz, ry);
-      if (o.nageshi !== false) f.box(s.L, .1, .05, wood, 0, y + DH + .02, s.t + .025);
+      if (o.nageshi !== false) f.box(s.L, .1, .056, wood, 0, y + DH + .02, s.t + .028); // 比门楣（厚 .05）凸出 6mm
       f.box(s.L, .06, .05, wood, 0, top - .07, s.t + .025);           // 回缘
       f.box(s.L, .035, .03, wood, 0, y, s.t + .015, { cast: false });  // 畳寄
       [[s.ax, s.az, 1], [s.ax + s.dx * s.L, s.az + s.dz * s.L, -1]].forEach(([ex, ez, sg]) => {
@@ -292,7 +292,7 @@ MMG.L = MMG.L || {};
       P.roundTable(hr.sub(0, 0, 0), { r: .3, wood: 'bamboo' }); D.teaSet(hr.sub(0, .74, 0), true);
     }
     const c = F.center(kit, room, 0, .6);
-    P.lowTable(c, { w: 1.4, d: .8 }); [[-.45, .7, PI], [.45, .7, PI], [-.45, -.7, 0], [.45, -.7, 0]].forEach(([x, z, r]) => P.zabuton(c.sub(x, 0, z, r)));
+    P.lowTable(c, { w: 1.4, d: .8, tea: false }); [[-.45, .7, PI], [.45, .7, PI], [-.45, -.7, 0], [.45, -.7, 0]].forEach(([x, z, r]) => P.zabuton(c.sub(x, 0, z, r)));
     D.teaSet(c.sub(0, .36, 0), true); D.newspaper(c.sub(.4, .36, .1), ctx.era);
     const sh = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng: ctx.rng }); if (sh) { P.bookshelf(sh, { w: 1.4, h: 1.7, wood: 'hinoki' }); D.kokeshi(sh.sub(-.4, 1.7, 0)); }
     const gb = F.against(kit, room, .8, { depth: .6, rng: ctx.rng }); if (gb) D.goBoard(gb);
@@ -308,14 +308,18 @@ MMG.L = MMG.L || {};
   RM.naiyu = (kit, room, ctx) => {
     const P = MMG.P, D = MMG.D, F = MMG.F, rng = ctx.rng, y = room.y;
     const [x0, z0, x1, z1] = room.bb, W = x1 - x0, Dp = z1 - z0, lg = Math.max(W, Dp), sh = Math.min(W, Dp);
-    const tw = Math.min(4.2, lg - 2.4), td = Math.min(2.6, sh - 1.7);
-    const t = kit.f.sub((x0 + x1) / 2 + (W > Dp ? .4 : -.15), y, (z0 + z1) / 2 + (Dp > W ? .4 : -.15), W >= Dp ? 0 : PI / 2);
+    // 浴槽靠向远离门的那面长墙（离墙 0.45m），另一侧留出宽的洗身处与走道；窄房间里浴槽也收窄些（以前居中，两侧都过不去人）
+    const tw = Math.min(4.2, lg - 2.4), td = Math.max(1.1, Math.min(2.6, sh - 2.7));
+    const cx0 = (x0 + x1) / 2, cz0 = (z0 + z1) / 2, alongX = W >= Dp;
+    const ds = (room.links || []).filter(l => l.x != null).reduce((s, l) => s + (alongX ? l.z - cz0 : l.x - cx0), 0);
+    const off = Math.max(0, sh / 2 - .11 - .45 - (td + .25) / 2) * (ds > 0 ? -1 : 1);
+    const t = kit.f.sub(cx0 + (alongX ? .4 : off), y, cz0 + (alongX ? off : .4), alongX ? 0 : PI / 2);
     // 浴槽：御影石的缘 + 桧的内衬 + 热汤
     [[0, -td / 2, tw + .3, .22], [0, td / 2, tw + .3, .22]].forEach(([x, z, w, d]) => t.box(w, .52, d, 'stoneGrey', x, 0, z));
     [[-tw / 2, 0], [tw / 2, 0]].forEach(([x]) => t.box(.22, .52, td - .22, 'stoneGrey', x, 0, 0));
     t.box(tw - .2, .02, td - .2, 'hinoki', 0, .02, 0); t.box(tw - .22, .4, .04, 'hinoki', 0, .04, -td / 2 + .13); t.box(tw - .22, .4, .04, 'hinoki', 0, .04, td / 2 - .13);
     const wg = new THREE.PlaneGeometry(tw - .22, td - .22); wg.rotateX(-PI / 2);
-    t.geom(wg, 'onsenWater', 0, .44, 0, { local: true, cast: false });
+    t.geom(wg, 'onsenWater', 0, .43, 0, { local: true, cast: false }); // 水面低于内衬板顶 1cm
     [-1, 1].forEach(sg => { t.box(tw + .36, .05, .27, 'mossStone', 0, .52, sg * td / 2); t.box(.27, .05, td - .2, 'mossStone', sg * tw / 2, .52, 0); }); // 缘石
     t.block(tw + .3, td + .25);
     // 汤口：岩石上的竹筒，热汤落下
@@ -693,7 +697,7 @@ MMG.L = MMG.L || {};
           const isWin = /win/.test(o.kind), base = o.base != null ? o.base : A.y, oh = o.hh || o.h || 1.4, sill = isWin ? (o.sill != null ? o.sill : .9) : 0;
           const [cx, cz] = P(o.at), of = kit.f.sub(cx, base, cz, Math.atan2(f.nx, f.nz)), fz = t / 2, lxs = Math.sign(f.nz * f.dx - f.nx * f.dz) || 1;
           if (o.kind === 'arch' && A.gallery) { // 二楼回廊：外侧高栏 + 内侧的硝子戸（两扇错轨的玻璃拉门），回廊才算室内
-            koran(kit, [cx - f.dx * o.w / 2, cz - f.dz * o.w / 2], [cx + f.dx * o.w / 2, cz + f.dz * o.w / 2], base, { h: .8, snow: true });
+            { const ko = Math.max(0, .145 - t / 2); koran(kit, [cx - f.dx * o.w / 2 + f.nx * ko, cz - f.dz * o.w / 2 + f.nz * ko], [cx + f.dx * o.w / 2 + f.nx * ko, cz + f.dz * o.w / 2 + f.nz * ko], base, { h: .8, snow: true }); } // 高栏在玻璃拉门外侧，木条不与玻璃面共面
             const gw = o.w, gh = oh - .02, zi = -(t / 2 - .06), sw = gw / 2 + .03;
             of.box(gw, .035, .1, 'darkTimber', 0, 0, zi); of.box(gw, .05, .1, 'darkTimber', 0, gh - .04, zi); // 敷居、鸭居
             [-1, 1].forEach(k => {
@@ -701,7 +705,7 @@ MMG.L = MMG.L || {};
               [-1, 1].forEach(e => g.box(.04, H, .03, 'hinoki', e * (sw / 2 - .02), .035, 0)); // 框
               [.035, .5, H * .62 + .035, H - .01].forEach(y => g.box(sw, .035, .03, 'hinoki', 0, y, 0)); // 上下框与横栈
               g.box(.018, H - .07, .02, 'hinoki', 0, .07, 0); // 竖栈
-              g.box(sw - .08, .46, .006, 'frostedGlass', 0, .07, 0); g.box(sw - .08, H - .58, .006, 'glass', 0, .535, 0); // 下段磨砂、上段透明
+              g.box(sw - .07, .455, .006, 'frostedGlass', 0, .065, 0); g.box(sw - .07, H - .57, .006, 'glass', 0, .53, 0); // 下段磨砂、上段透明（四边嵌进框里 5mm）
             });
             const pa = of.world(-gw / 2, 0, zi), pb = of.world(gw / 2, 0, zi); kit.seg(pa.x, pa.z, pb.x, pb.z, .05, null, base - .2, base + gh);
             return;

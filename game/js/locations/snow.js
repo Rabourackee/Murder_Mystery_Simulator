@@ -124,7 +124,7 @@ MMG.LOC = MMG.LOC || {};
     if (ctx.era.phone === 'wall') { const ph = F.onWall(kit, room, .5, { rng }); if (ph) D.phone(ph.sub(0, 1.35, 0), ctx.era); }
     const cl = F.onWall(kit, room, .5, { rng }); if (cl) D.wallClock(cl, 2.3);
     const ss = F.onWall(kit, room, .6, { rng }); if (ss) [-.15, .15].forEach(x => { ss.torus(.13, .015, 'bark', x, 1.65, .03, { sy: 1.6 }); ss.box(.2, .01, .3, 'rope', x, 1.5, .03, { rx: PI / 2 }); }); // 雪鞋
-    const bar = F.onWall(kit, room, .3, { rng }); if (bar) { bar.cyl(.11, .11, .03, 'walnut', 0, 1.55, .02, { rx: PI / 2, seg: 16 }); bar.cyl(.09, .09, .01, 'paper', 0, 1.55, .04, { rx: PI / 2, seg: 16 }); } // 晴雨表
+    const bar = F.onWall(kit, room, .3, { rng }); if (bar) { bar.cyl(.11, .11, .03, 'walnut', 0, 1.55, .02, { rx: PI / 2, seg: 16 }); bar.cyl(.09, .09, .01, 'paper', 0, 1.55, .046, { rx: PI / 2, seg: 16 }); } // 晴雨表 // 表盘比表壳正面凸出 6mm
     D.slippers(F.center(kit, room, -.4, .3), 6);
     const c = F.center(kit, room); c.box(Math.min(2.4, room.bb[2] - room.bb[0] - 1), .02, 1.2, 'gravel', 0, 0, .6, { cast: false }); // 门口的靴垫
     P.rug(F.center(kit, room, 0, -.6), { w: 1.8, d: 1.2, mat: 'carpetGreen' });
@@ -249,8 +249,8 @@ MMG.LOC = MMG.LOC || {};
     t.block(1.6, 2.9); MMG.searchSpot(t, 'table', { y: .8, z: .85, w: 1.2, label: '撞球台' });
     [[-.65, -1.25], [.65, -1.25], [-.65, 1.25], [.65, 1.25], [-.65, 0], [.65, 0]].forEach(([x, z]) => lathe(t, [[0, 0], [.08, 0], [.07, .1], [.1, .3], [.07, .55], [.08, .62], [0, .62]], 'mahogany', x, 0, z, { seg: 8 }));
     t.box(1.62, .14, 2.92, 'mahogany', 0, .62, 0); t.box(1.4, .02, 2.7, '#24553a', 0, .76, 0);
-    [[-1, 0], [1, 0]].forEach(([s]) => t.box(.11, .06, 2.92, 'mahogany', s * .755, .76, 0)); [-1, 1].forEach(s => t.box(1.62, .06, .11, 'mahogany', 0, .76, s * 1.405));
-    [[-.7, -1.35], [.7, -1.35], [-.7, 1.35], [.7, 1.35], [-.73, 0], [.73, 0]].forEach(([x, z]) => t.cyl(.05, .05, .02, 'black', x, .8, z, { seg: 10 }));
+    [[-1, 0], [1, 0]].forEach(([s]) => t.box(.11, .06, 2.92, 'mahogany', s * .755, .76, 0)); [-1, 1].forEach(s => t.box(1.4, .06, .11, 'mahogany', 0, .76, s * 1.405)); // 短边库边夹在长边之间
+    [[-.7, -1.35], [.7, -1.35], [-.7, 1.35], [.7, 1.35], [-.73, 0], [.73, 0]].forEach(([x, z]) => t.cyl(.05, .05, .015, 'black', x, .8, z, { seg: 10 })); // 袋口低于库边顶面 5mm
     ['white', '#c8a020', '#a02020', '#1a1a1a'].forEach((m, i) => t.sphere(.03, m, -.3 + i * .22, .81, -.4 + (i % 2) * .5, { seg: 8, seg2: 6 }));
     t.box(.02, .02, 1.4, 'lightWood', .3, .79, .4, { ry: .3 });
     // 吊灯：三盏绿色灯罩
@@ -264,9 +264,23 @@ MMG.LOC = MMG.LOC || {};
   };
   /* 吸烟室 / 谈话室 */
   R.smoking = (kit, room, ctx) => {
-    const F = Fn(), P = Pn(), D = Dn(), rng = ctx.rng, c = F.center(kit, room);
+    const F = Fn(), P = Pn(), D = Dn(), rng = ctx.rng;
+    // 圆桌 + 三张扶手椅：试几个位置与张开度，取四周都留得出 0.85m 走道的；窄房间里三张摆不下，就改成沿房间长向相对的两张
+    // （以前固定在房间正中，小房间里把路整个堵死）
+    const [bx0, bz0, bx1, bz1] = room.bb, a0 = bx1 - bx0 > bz1 - bz0 ? PI / 2 : 0;
+    let best = null;
+    for (const angs of [[0, 2.1, 4.2], [a0, a0 + PI]]) {
+      for (const [ox, oz] of [[0, 0], [.4, 0], [-.4, 0], [0, .4], [0, -.4], [.6, .6], [-.6, -.6], [.6, -.6], [-.6, .6]]) for (const R of [1.05, .95, .88]) {
+        if (best && best.g >= .85) break; // 找到够宽的就停（优先三张椅、靠近房间正中）
+        const cc = F.center(kit, room, ox, oz), qs = [F.quadAt(cc, 1.0, 1.0)].concat(angs.map(a => F.quadAt(cc.sub(Math.sin(a) * R, 0, Math.cos(a) * R, a + PI), .9, .85)));
+        const g = Math.min(...qs.map(q => F.gap(kit, room, q)));
+        if (!best || g > best.g + .05) best = { g, c: cc, R, angs };
+      }
+      if (best && best.g >= .85) break;
+    }
+    const c = best.c, R0 = best.R;
     P.roundTable(c, { r: .45, wood: 'mahogany' }); D.ashtray(c.sub(0, .75, 0)); D.decanter(c.sub(.2, .75, .1));
-    [0, 2.1, 4.2].forEach(a => P.armchair(c.sub(Math.sin(a) * 1.05, 0, Math.cos(a) * 1.05, a + PI), { mat: a ? 'velvetGreen' : 'leather' }));
+    best.angs.forEach((a, i) => P.armchair(c.sub(Math.sin(a) * R0, 0, Math.cos(a) * R0, a + PI), { mat: i ? 'velvetGreen' : 'leather' }));
     P.rug(c, { w: 3, d: 2.4, mat: 'carpetRed' });
     const hm = F.against(kit, room, .8, { depth: .45, rng }); if (hm) { P.cabinet(hm, { w: .8, h: .9, wood: 'mahogany' }); hm.box(.4, .14, .26, 'walnut', -.15, .9, 0); for (let k = 0; k < 4; k++) hm.cyl(.006, .006, .14, 'darkTimber', .2 + k * .04, .9, 0, { rz: .4, seg: 4 }); }
     const bs = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng }); if (bs) P.bookshelf(bs, { w: 1.4 });
@@ -611,14 +625,14 @@ MMG.LOC = MMG.LOC || {};
     const f = kit.f, x0 = -M.LW, x1 = M.LW - SW + .3, z = -.08;
     // 楼板边的封檐梁与线脚（大厅一侧）
     f.box(x1 - x0 - .3, .5, .14, 'darkTimber', (x0 + x1 - .3) / 2, G + H0 - .1, .07);
-    f.box(x1 - x0 - .3, .06, .2, 'walnut', (x0 + x1 - .3) / 2, Y1, .04);
+    f.box(x1 - x0 - .3, .06, .21, 'walnut', (x0 + x1 - .3) / 2, Y1, .045); // 比封檐梁正面多出 1cm
     // 托架（牛腿）
     for (let x = x0 + .6; x < x1 - .6; x += 1.8) { f.box(.18, .5, .5, 'darkTimber', x, G + H0 - .6, .25); beam(kit, [x, G + H0 - 1.4, .02], [x, G + H0 - .55, .45], .16, .14, 'darkTimber'); }
     // 栏杆：车削的栏杆柱、扶手、每 3m 一根望柱
     for (let x = x0 + .12; x < x1 - .1; x += .2) lathe(f, BAL, 'darkTimber', x, Y1 + .06, z, { seg: 7 });
-    f.box(x1 - x0, .06, .14, 'darkTimber', (x0 + x1) / 2, Y1, z);
+    f.box(x1 - x0, .06, .14, 'darkTimber', (x0 + x1) / 2, Y1 + .006, z); // 底档比楼板边线脚高 6mm
     f.box(x1 - x0, .08, .16, 'walnut', (x0 + x1) / 2, Y1 + .98, z);
-    for (let x = x0 + .1; x < x1; x += 3) { f.box(.16, 1.16, .16, 'darkTimber', x, Y1, z); f.box(.2, .06, .2, 'walnut', x, Y1 + 1.16, z); }
+    for (let x = x0 + .1; x < x1; x += 3) { f.box(.172, 1.16, .172, 'darkTimber', x, Y1, z); f.box(.2, .06, .2, 'walnut', x, Y1 + 1.16, z); } // 望柱比扶手两侧各宽 6mm
     kit.seg(x0, z, x1 - .04, z, .07, 'low', Y1 - .5, Y1 + 1.3);
   }
 
@@ -895,7 +909,7 @@ MMG.LOC = MMG.LOC || {};
       const doors = ops.filter(p => !/win|glass/.test(p.o.kind) || p.o.kind === 'glassdoor');
       /* 石砌基座（门洞处只到门槛） */
       if (ground) {
-        fr.box(L + .1, A.y + FOUND, .12, 'stoneWall', L / 2, -FOUND, .06);
+        fr.box(L + .1, A.y + FOUND + .006, .12, 'stoneWall', L / 2, -FOUND, .06); // 顶面比门廊地板高 6mm（以前共面）
         let s0 = -.05; const band = (a, b) => { if (b - a < .1) return; fr.box(b - a, .4, .14, 'stoneWall', (a + b) / 2, A.y, .07); fr.box(b - a, .06, .22, 'stoneGrey', (a + b) / 2, A.y + .4, .1); fr.box(b - a, .04, .2, 'snowCap', (a + b) / 2, A.y + .46, .1, { cast: false }); };
         doors.slice().sort((a, b) => a.at - b.at).forEach(p => { band(s0, p.at - p.o.w / 2 - .12); s0 = p.at + p.o.w / 2 + .12; });
         band(s0, L + .05);
@@ -925,7 +939,7 @@ MMG.LOC = MMG.LOC || {};
         wins.forEach(p => { fr.box(p.o.w + .5, .16, .05, 'darkTimber', p.at, sillY - .12, z); fr.box(p.o.w + .5, .16, .05, 'darkTimber', p.at, headY, z); });
         for (let i = 0; i < all.length - 1; i++) {
           const a = all[i] + .09, b = all[i + 1] - .09; if (b - a < .5) continue;
-          const mid = (a + b) / 2; if (wins.some(p => Math.abs(mid - p.at) < p.o.w / 2 + .1)) continue;
+          const mid = (a + b) / 2; if (wins.some(p => Math.abs(mid - p.at) < p.o.w / 2 + .1 || (a < p.at + p.o.w * 1.1 + .1 && b > p.at - p.o.w * 1.1 - .1))) continue; // 也避开窗两侧打开的百叶窗
           const up = i % 2 === 0;
           beam(kit, fr.world(up ? a : b, y0 + .36, z + .025), fr.world(up ? b : a, sillY, z + .025), .05, .16, 'darkTimber');
           beam(kit, fr.world(up ? b : a, sillY + .08, z + .025), fr.world(up ? a : b, y1 - .34, z + .025), .05, .16, 'darkTimber');
@@ -954,7 +968,7 @@ MMG.LOC = MMG.LOC || {};
         const op = p.o, ww = op.w, hh = op.hh || 2.4, base = op.base != null ? op.base : A.y;
         const df = fr.sub(p.at, 0, 0), porchSide = !!(w.out && w.out.id === 'porch');
         const wDoor = ww;
-        [-1, 1].forEach(s => df.box(.18, hh + .05, .1, 'darkTimber', s * (wDoor / 2 + .09), base, .05));
+        [-1, 1].forEach(s => df.box(.18, hh + .05, .1, 'darkTimber', s * (wDoor / 2 + .096), base, .05)); // 内侧面离洞口 6mm
         df.box(wDoor + .56, .26, .12, 'darkTimber', 0, base + hh + .02, .06);
         if (!porchSide) {
           const cy = base + hh + .45, cw = wDoor + 1.1, cd = 1.0;
@@ -964,7 +978,7 @@ MMG.LOC = MMG.LOC || {};
           for (let k = 0; k < 6; k++) cf.cone(.03, .15 + rng() * .3, ICE, -cw / 2 + .2 + k * (cw - .4) / 5, -.2 - rng() * .1, cd + .02, { rx: PI, cast: false });
           // 石阶：从地板降到地面
           const n = Math.max(1, Math.round(base / .16));
-          for (let k = 0; k < n; k++) df.box(wDoor + .7 - k * .1, base - k * base / n, .36, 'stoneGrey', 0, 0, .12 + k * .36);
+          for (let k = 0; k < n; k++) df.box(wDoor + .7 - k * .1, base - k * base / n + .005, .36, 'stoneGrey', 0, 0, .12 + k * .36); // 比石砌基座顶面高 5mm
           // 靴刮与门边的灯
           df.box(.3, .06, .04, 'iron', wDoor / 2 + .45, base, .2); [-1, 1].forEach(s => df.box(.03, .2, .03, 'iron', wDoor / 2 + .45 + s * .14, base - .2, .2));
           const lw = df.sub(-(wDoor / 2 + .45), base + 2.0, .12);

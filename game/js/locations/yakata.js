@@ -190,7 +190,8 @@ MMG.LOC = MMG.LOC || {};
       const X = s * (w / 2 + .03);
       const wall = wallAt(s);
       // 斜梁（封闭式侧板）
-      const sh = new THREE.Shape([new THREE.Vector2(0, y0), new THREE.Vector2(0, nose(0) + .12), new THREE.Vector2(L, nose(L) + .12 - rise), new THREE.Vector2(L, soff(L) - .02), new THREE.Vector2(zS, y0)]);
+      // 起端缩进 6mm：端面不与楼梯口墙的另一面共面
+      const sh = new THREE.Shape([new THREE.Vector2(.006, y0), new THREE.Vector2(.006, nose(0) + .12), new THREE.Vector2(L, nose(L) + .12 - rise), new THREE.Vector2(L, soff(L) - .02), new THREE.Vector2(zS, y0)]);
       const g = new THREE.ExtrudeGeometry(sh, { depth: .06, bevelEnabled: false });
       g.applyMatrix4(new THREE.Matrix4().set(0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1));
       fr.geom(g, wall ? str : wood, X + .03, 0, 0);
@@ -1162,7 +1163,7 @@ MMG.LOC = MMG.LOC || {};
     [plan.commons[0].id, plan.commons[1].id].forEach(id => { const r = kit.roomById[id]; const fr = F.against(kit, r, .5, { depth: .5 }); if (fr) P.doll(fr); });
     kit.rooms.filter(r => r.kind === 'ringCorr').forEach(r => { if (MMG.rng(r.id)() < .4) { const fr = F.against(kit, r, .5, { depth: .4 }); if (fr) D.bust(fr); } });
     if (v === 'mirror') { // 镜子回廊：两层走廊都挂满一模一样的镜子；二楼走廊尽头是一面整墙的镜子
-      kit.rooms.filter(r => r.kind === 'ringCorr').forEach(cr => { for (let k = 0; k < 4; k++) { const fr = F.onWall(kit, cr, .9, {}); if (fr) P.mirror(fr, { w: .7, h: 1.9, y: .45 }); } });
+      kit.rooms.filter(r => r.kind === 'ringCorr').forEach(cr => { const y = 1.14, h = Math.max(.9, Math.min(1.9, F.railY(cr) - .32 - y)); for (let k = 0; k < 4; k++) { const fr = F.onWall(kit, cr, .9, {}); if (fr) P.mirror(fr, { w: .7, h, y }); } }); // 挂在护墙腰线之上、挂镜线之下（以前镜面压在腰线上，与腰线正面共面）
       const uc = kit.roomById.ucorr; if (uc) { const f = kit.f.sub(0, uc.y, uc.bb[1] + .1); f.box(2.5, 3.4, .04, 'mirror', 0, .2, 0); f.box(2.66, .1, .08, 'gold', 0, .14, .02); f.box(2.66, .1, .08, 'gold', 0, 3.6, .02); [-1, 1].forEach(s => f.box(.08, 3.56, .08, 'gold', s * 1.29, .14, .02)); }
     }
     if (v === 'windowless') kit.rooms.filter(r => !r.outdoor && !r.manual && !r.laylight && r.kind !== 'porch').forEach(r => { const fr = F.onWall(kit, r, .4, {}); if (fr) P.sconce(fr, Math.min(2.4, r.h - .6)); });
