@@ -189,7 +189,8 @@ window.MMG = window.MMG || {};
     if (c.src === 'secret') { const o = C.byPid[c.who]; return { b: 'secret', i: o ? o.secretIdx : -1 }; }
     if (c.src === 'motive') return { b: 'motive', id: C.gen.motive.id };
     if (c.src === 'chance') return { b: 'herring', i: bestIdx(c.text, MM.HERRINGS) };
-    if (c.src === 'frame' || c.src === 'witness' || c.src === 'dying') return { b: 'twist', id: c.src };
+    // 口封じ留下的死前留言是后加的线索（late）；诡计「死前留言」本身的线索也叫 dying，走诡计库
+    if (c.src === 'frame' || c.src === 'witness' || (c.src === 'dying' && c.late)) return { b: 'twist', id: c.src };
     if (c.src === 'weapon') return { b: 'weapon', id: Dg().weaponKind(C) };
     if (c.kind === 'decisive') return { b: 'tell', id: c.src };
     const t = MM.TRICKS.find(x => x.id === c.src);
@@ -199,16 +200,23 @@ window.MMG = window.MMG || {};
   }
   /* 线索里被点名的人（{S}） */
   function personIn(C, text) {
-    let best = null, bi = 1e9;
-    C.people.filter(p => p.kind !== 'detective').sort((a, b) => b.name.length - a.name.length).forEach(p => { const i = text.indexOf(p.name); if (i >= 0 && i < bi) { bi = i; best = p; } });
-    return best;
+    // 诡计里的证人（{S1}/{S2}）只是“说这件事的人”；同一条线索里还点了别人的名字时，线索说的是那个人
+    // （例：时间差密室的决定性观察「{S1}记得……遇见{C}时，对方的袖口是湿的」）
+    const ctx = (C.gen && C.gen.ctx) || {};
+    const wit = new Set([ctx.S1, ctx.S2].filter(Boolean));
+    const find = skip => {
+      let best = null, bi = 1e9;
+      C.people.filter(p => p.kind !== 'detective' && !(skip && (wit.has(p.name) || p.kind === 'victim'))).sort((a, b) => b.name.length - a.name.length).forEach(p => { const i = text.indexOf(p.name); if (i >= 0 && i < bi) { bi = i; best = p; } });
+      return best;
+    };
+    return find(true) || find(false);
   }
   R.mapClue = function (C, c) {
     if (c.tpl) return c.tpl;
     if (c.src === 'shadow' && c.shadowOf && C.clueByNo[c.shadowOf]) c.tpl = Object.assign({}, R.mapClue(C, C.clueByNo[c.shadowOf]), { shadow: true });
     else c.tpl = tplOf(C, c);
     c.S = c.who ? C.byPid[c.who] : c.place && (c.place.type === 'observe' || c.place.type === 'body') ? C.byPid[c.place.pid] : personIn(C, c.text) || null;
-    if (c.src === 'dying' && c.place) c.S = C.byPid[c.place.pid];
+    if (c.src === 'dying' && c.late && c.place) c.S = C.byPid[c.place.pid];
     if (c.src === 'witness' && c.place) c.S = C.byPid[c.place.pid];
     return c.tpl;
   };
@@ -269,8 +277,9 @@ window.MMG = window.MMG || {};
     st.push(mk('din', actPick(C, p, 'din', din), dinPlace, ''));
     st[1].kind = din;
     // 3. {T2}
-    const t2k = r.pick(['sleep', 'read', 'awake', 'write', 'pack', 'bath']);
-    st.push(mk('t2', actPick(C, p, 't2', t2k), own, ctx.T2));
+    const t2k = r.pick(C.schedule === 'day' ? ['read', 'read', 'awake', 'write', 'pack', 'bath'] : ['sleep', 'read', 'awake', 'write', 'pack', 'bath']); // 白天的{T2}不睡觉
+    const bathPlace = (NB().core.bath || {})[C.loc.id] || '浴室';
+    st.push(mk('t2', actPick(C, p, 't2', t2k), t2k === 'bath' ? bathPlace : own, ctx.T2)); // 泡澡的那一句，地点是浴室
     st[2].kind = t2k;
     // 4. {T1}：不在场证明
     const al = p.alib;
@@ -283,8 +292,9 @@ window.MMG = window.MMG || {};
       if (!a) { st[3].text = p.alibi; st[3].press = R.pickOne(C, (NB().core.tm || {}).pressRaw, 'pr', p.pid) || []; }
     } else st.push({ slot: 't1', text: p.alibi, press: R.pickOne(C, (NB().core.tm || {}).pressT1solo, 'pr1', p.pid) || [], vars: {}, kind: 'raw' });
     // 5. 发现尸体时
-    const fk = C.N.finder === p.pid ? 'first' : r.pick(['heard', 'heard', 'called', 'first']);
-    const fa = rb.find ? { t: rb.find, p: R.pickOne(C, (NB().core.tm || {}).pressFind, 'pf', p.pid) || [] } : actPick(C, p, 'find', fk);
+    const fk = C.N.finder === p.pid ? 'finder' : r.pick(['heard', 'heard', 'called', 'first']);
+    // 发现尸体的人用 act.find.first：角色的 find 台词写的都是“赶到时门口已经有人”
+    const fa = rb.find && C.N.finder !== p.pid ? { t: rb.find, p: R.pickOne(C, (NB().core.tm || {}).pressFind, 'pf', p.pid) || [] } : actPick(C, p, 'find', fk);
     st.push(mk('find', fa, '', ''));
     // 秘密：在某一句上说谎
     if (sec && p.secret && st.find(s => s.slot === sec.slot)) {
@@ -518,7 +528,9 @@ window.MMG = window.MMG || {};
     const out = [];
     const finder = C.byPid[C.N.finder];
     // 人间蒸发 / 失踪：没有“到了钟点去叫人”这回事，由诡计的描写交代
-    const noFinder = C.gen.tricks.some(t => t.id === 'vanish' || t.id === 'plainsight');
+    // 预告杀人：众人一直守在{R}里等着那个钟点，也没有人“去叫”（灯亮以后的一幕在 core.announceOpen）
+    const announce = C.gen.tricks.some(t => t.id === 'announce');
+    const noFinder = announce || C.gen.tricks.some(t => t.id === 'vanish' || t.id === 'plainsight');
     let fb = !noFinder && finder && ((sc.finder || {})[finder.rk] || (sc.finder || {})._);
     const storyT = C.gen.tricks.filter(t => !(MM.TRICKS.find(x => x.id === t.id) || {}).note);
     const entryT = storyT.find(t => R.incAt(t) === 'entry' && ((N.trick || {})[t.id] || {}).inc);
@@ -533,7 +545,10 @@ window.MMG = window.MMG || {};
     const cul = new Set((C.gen.culprits || []).map(p => p.name));
     const pool = C.suspects.filter(p => !cul.has(p.name) && p !== C.victim2 && p.alive);
     const X = pool.length ? pool[MMG.rng(C.seed + '|incX').int(pool.length)] : C.W;
-    const sus = C.suspects.filter(p => p.alive && p !== finder);
+    // A / B 是旁观的人：诡计里有名字的证人（{S1}/{S2}）另有台词，不让他们再去说旁人的话（例如自己看见了陌生人，又跟着问「哪里来的这样一个人」）
+    const wit = new Set([C.gen.ctx.S1, C.gen.ctx.S2].filter(Boolean));
+    const sus0 = C.suspects.filter(p => p.alive && p !== finder);
+    const sus = sus0.filter(p => !wit.has(p.name)).length >= 2 ? sus0.filter(p => !wit.has(p.name)) : sus0;
     const rr = MMG.rng(C.seed + '|inc');
     const A = sus[rr.int(Math.max(1, sus.length))] || C.W, B = sus.filter(p => p !== A)[0] || C.W;
     const culP = C.people.find(p => p.isCulprit && p.kind !== 'victim');
@@ -550,13 +565,16 @@ window.MMG = window.MMG || {};
     });
     // 进门：密室类的经过本身就是“众人赶到”；否则播放众人赶到的一幕
     if (entry.length) out.push(...entry);
+    else if (announce && (N.core || {}).announceOpen) out.push(...R.cards(C, N.core.announceOpen, { A, B }));
     else if (sc.gather) out.push(...R.cards(C, sc.gather, { A, B }));
     // 众人的第一反应
     const reacts = [];
     C.suspects.filter(p => p.alive).forEach(p => { const rb = roleBank(p); if (rb.react) reacts.push(Dg().sayCard(p, fill(rb.react, R.vars(C, { S: p }, p)))); });
     out.push(...MMG.rng(C.seed + '|react').shuffle(reacts).slice(0, 4));
     // 尸体的样子（凶器只说种类）
-    const body = (sc.body || {})[Dg().weaponKind(C)] || (sc.body || {})._;
+    const noFace = C.gen.tricks.some(t => t.id === 'faceless' || t.id === 'swapvictim'); // 脸认不出来的尸体
+    const wk = Dg().weaponKind(C);
+    const body = (noFace && (sc.body || {})[wk + 'NoFace']) || (sc.body || {})[wk] || (sc.body || {})._;
     // 死而复生：只有 {S1} 碰过“尸体”，侦探没能亲手检查（由诡计的描写交代）
     const noBody = C.gen.tricks.some(t => t.id === 'deadalive' || t.id === 'plainsight'); // 人偶之间站着的那一个：没有人去碰
     if (body && !noBody) {
@@ -634,7 +652,7 @@ window.MMG = window.MMG || {};
       // 可疑的事 → 新的疑点
       if (C.discovered && (c.kind === 'herring' || c.src === 'shadow') && !c.explained && c.src !== 'chance') R.addQ(this, { id: 'c:' + c.no, kind: 'clue', clue: c.no, text: fill(NB().core.qHerring, { t: c.text }) });
       if (c.src === 'frame') R.addQ(this, { id: 'frame', kind: 'frame', text: fill(NB().core.qFrame, { F: (C.byPid[c.who] || {}).name || '' }) });
-      if (c.src === 'dying') R.addQ(this, { id: 'dying', kind: 'none', text: fill(NB().core.qWitness, { F: (c.S || {}).name || '' }) });
+      if (c.src === 'dying' && c.late) R.addQ(this, { id: 'dying', kind: 'none', text: fill(NB().core.qWitness, { F: (c.S || {}).name || '' }) });
       R.checkQ(this);
       return r;
     },
@@ -1335,7 +1353,7 @@ window.MMG = window.MMG || {};
       const dl = Dg().detLine(C, 'body');
       if (dl) { UI().speaker({ name: C.D.name, role: T('narr.think'), face: this.portraits.D, thought: true }); await UI().say(dl, p === C.V ? esc(R.weaponNote(C)) : null); await UI().waitNext(); UI().speaker(back); }
     } else await UI().say(T('bodyIntro', { n: p.name }) + (p === C.V ? ' ' + R.weaponNote(C) : ''));
-    for (const c of cl) await this.clueScene(c, T('src.body', { n: p.name }), c.src === 'dying' ? T('twist.dmFound') : '你蹲下来，仔细检查……');
+    for (const c of cl) await this.clueScene(c, T('src.body', { n: p.name }), c.src === 'dying' && c.late ? T('twist.dmFound') : '你蹲下来，仔细检查……');
     if (!cl.length && p.examined) await UI().say(T('bodyNothing'));
     UI().speaker(back);
     p.examined = true;

@@ -162,7 +162,7 @@ window.MMG = window.MMG || {};
       this.wanderT = 20;
     }
     async introCine() {
-      const C = this.C, w = this.world, ctx = this.ctx;
+      const C = this.C, w = this.world, ctx = this.ctx, sp = C.plan.spawn;
       w.controlsOn = false;
       const p = w.player.pos;
       const kitCenter = w.kit.roomById[C.plan.spawn.gather].c;
@@ -595,7 +595,7 @@ window.MMG = window.MMG || {};
         const dl = Dg.detLine(C, 'body'); if (dl) await UI().say(dl, p === C.V ? esc(MM.fill(T('bodyWeapon'), C.gen.ctx)) : null);
         else if (p === C.V) await UI().say(MM.fill(T('bodyWeapon'), C.gen.ctx));
       } else await UI().say(T('bodyIntro', { n: p.name }) + (p === C.V ? ' ' + MM.fill(T('bodyWeapon'), C.gen.ctx) : ''));
-      for (const c of cl) { await UI().say(c.src === 'dying' ? T('twist.dmFound') + '……' : '你蹲下来，仔细检查……', esc(c.text)); this.findClue(c, T('src.body', { n: p.name })); }
+      for (const c of cl) { await UI().say(c.src === 'dying' && c.late ? T('twist.dmFound') + '……' : '你蹲下来，仔细检查……', esc(c.text)); this.findClue(c, T('src.body', { n: p.name })); }
       if (!cl.length && p.examined) await UI().say(T('bodyNothing'));
       p.examined = true;
       this.spend(3);

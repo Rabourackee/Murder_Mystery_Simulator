@@ -41,7 +41,8 @@ window.MMG = window.MMG || {};
   const YARD_ROOMS = { snow: ['study', 'stoveRoom'], island: ['study', 'conservatory'], village: ['kura', 'wellhut'], onsen: ['boiler'] };
   /* 没有能上锁的门的房间（从楼梯口直接上去的阁楼、塔顶，一面敞开的塔楼大厅，井边的棚子）：
    * “门从里面锁着 / 闩着”“门口一直有人守着”的诡计不能放在这里 */
-  const NO_LOCK = { snow: ['attic'], island: ['tower'], yakata: ['towerHall'], village: ['wellhut'] };
+  // 温泉的露天浴池是露天的（只有几扇拉门通向屋里，头顶是天），说不上“门窗都锁着”
+  const NO_LOCK = { snow: ['attic'], island: ['tower'], yakata: ['towerHall'], village: ['wellhut'], onsen: ['rotenburo'] };
   const LOCK_TRICKS = new Set(['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage', 'vanish']);
   function unstageable(g, locId) {
     const loc = MMG.LOC[locId], set = MM.SETTINGS.find(s => s.id === locId);
@@ -53,12 +54,15 @@ window.MMG = window.MMG || {};
     return !(YARD_ROOMS[locId] || []).includes(kind) || /二楼|楼上|阁楼|塔|顶层/.test(g.ctx.R);
   }
   MMG.YARD_ROOMS = YARD_ROOMS;
+  const BLOOD_TRICKS = { accident: ['blunt'], timelag: ['blade', 'blunt', 'gun'] };
   function incoherent(g) {
 
     if (g.culpritRule === 'all' && g.tricks.some(t => t.id !== 'allcrime' && /\{(C|S1|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
     // 被害者自己就是凶手（死而复生）时，其他诡计里不能再有一个动手的 {C}
     if (g.culpritRule === 'victim' && g.tricks.some(t => t.id !== 'deadalive' && /\{(C|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
     if (g.ctx && g.ctx.S1 && g.ctx.S1 === g.ctx.C && g.tricks.some(t => { const s = trickText(t.id); return s.includes('{S1}') && s.includes('{C}'); })) return true;
+    // 诡计的文字离不开血（意外的血泊与花瓶碎片、时间差密室的血迹）时，凶器不能是绳子或毒
+    if (MMG.dlg && g.tricks.some(t => BLOOD_TRICKS[t.id] && !BLOOD_TRICKS[t.id].includes(MMG.dlg.weaponKind({ gen: g })))) return true;
     return false;
   }
 
@@ -123,6 +127,8 @@ window.MMG = window.MMG || {};
     planClues(C);
     planTimeline(C);
     // 剧情加工：嫌疑均衡、转折、口封じ、栽赃、昼夜与多日的日程
+    // 日式的舞台客房里没有壁炉，烧信的是火钵（MM.SECRETS[7] 的提示）
+    if (C.loc.style === 'jp') C.clues.forEach(c => { if (c.src === 'secret') c.text = c.text.replace(/的壁炉里/g, '的火钵里'); });
     if (MMG.plot) MMG.plot.plan(C);
     return C;
   };

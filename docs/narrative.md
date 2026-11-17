@@ -16,16 +16,16 @@ The owner's complaint about the old text: *it reads as random lines stitched tog
 nothing forms a conversation, and it feels AI-written.* Concretely:
 
 **Do**
-- **Concrete over abstract.** A cold cup of black tea with the spoon still in it, a train timetable folded in
-  four, the third stair that creaks, 七点四十分的那班渡船, 一张印着「三越」的包装纸. Objects, times, numbers, brands
-  and places of the era (大正 / 昭和初年 / 战后).
+- **Concrete where it matters.** Times, numbers, places and objects of the era (大正 / 昭和初年 / 战后) that the story
+  or the evidence needs: 七点四十分的那班渡船, the third stair that creaks when it is a clue. Not decorative touches
+  for atmosphere (§7.1, round 4).
 - **Conversation, not monologue.** Lines answer the previous line. People dodge, correct each other, interrupt
   (「——不，等一下。」), misunderstand, come back to something said earlier, ask the detective a question back.
 - **Each speaker sounds like their role.** A butler uses formal, self-effacing language (「在下」「老爷」「恕我多嘴」);
   a maid is quick, polite and frightened; an heir is careless and a little rude; a doctor speaks in short clinical
   sentences; a lawyer qualifies everything; a journalist asks questions instead of answering.
 - **Plain, spoken Chinese** with a light Japanese-period flavour (称呼 such as 先生 / 小姐 / 夫人 / 老爷 / 少爷,
-  place names, foods, customs). Short sentences. Most lines are 10–40 characters; a long line is a story being told.
+  place names, foods, customs). Complete, unhurried sentences (see §7: round 4 replaced the old "short sentences" rule).
 - **Information is specific and checkable.** Not 「我听到了一些动静」 but 「大概一点前后吧，走廊那头有门响了两下，
   像是有人想关门又没关上」.
 - **Let things be ordinary.** People are tired, hungry, worried about trains, embarrassed. Not every line needs
@@ -38,7 +38,7 @@ nothing forms a conversation, and it feels AI-written.* Concretely:
   命运 / 宿命 / 不是……而是…… / 既……又…… parallel pairs / three-item rhetorical lists / 心中五味杂陈.
 - Don't overuse 「——」 and 「……」: at most one of either per line, and most lines need neither.
 - Don't make everyone witty, melancholy or mysterious. Don't end scenes on an ominous one-liner every time.
-- Don't explain feelings (「他感到很害怕」); show the action (「他把茶杯放回碟子里，放了两次才放稳」).
+- (Round 4 overrides this.) Plainly stated feelings are fine; don't decorate lines with small gestures (§7.1).
 - Don't invent names of extra people who could be mistaken for suspects. Unnamed staff (船老大, 司机, 村里的邮差)
   are fine.
 
@@ -307,3 +307,132 @@ talks with the victim), `private` (the private appointment with the victim, §6.
     victim's room before the dinner. Here the victim shows or tells one thing nobody else knows (give it `[+private]`
     on the key beat). Must not name the culprit.
   - `privateMissed: ['V:…', …]` — 1–2 beats at dinner if the detective didn't come.
+
+---
+
+## 7. 文风 (rounds 3–4: de-AI, the voice of translated period mysteries)
+
+The owner found the text still read as AI-written and asked for the voice of the Chinese translations of 绫辻行人,
+岛田庄司, 横沟正史, 江户川乱步 and 东野圭吾. After a first pass that aimed at short plain sentences, the owner tested
+it and corrected the direction (round 4):
+
+> 这种短小的语句连在一起，依旧感觉非常 AI。没有必要追求语言的简洁，实际上这些作家写作都是絮絮叨叨的、注水很多的。
+> 「就那一下，个个都是白的」这种用法基本只有 AI 用。所有这些话应该平实一点，即使长也没关系。
+
+and then added: 「当然也不要过分的长，差不多就行了。」
+
+So the target is **plain, complete, unhurried prose of natural length**. Write about as much as a person would
+actually say or a translator would actually write, and no more. Don't pad, and don't stack clauses to sound
+literary. These books explain, digress,
+repeat, give reasons and circumstances, and let people talk at length. The AI tell is *compression*: chains of tiny
+full-stop sentences, dropped subjects, clipped punchline endings and lines built for effect.
+`node tools/stylecheck.cjs` flags these patterns (it is a heuristic: a hit is a prompt to reread the line, not
+proof). These rules add to §1; §6 still holds. Where §1 says "short sentences", round 4 overrides it.
+
+### 7.1 How it should read
+
+**Narration** is a storyteller's plain account, in complete sentences joined by commas and connectives
+(于是、这才、原来、因为……所以、虽然……可是、说起来、这也难怪、据说、后来才知道). One sentence can carry a whole
+chain of actions together with the reason for them. Give the subject, keep the 了 / 的 / 地 / 着, and use measure
+words and 的时候 / 之后 / 以前.
+
+**Dialogue** sounds like people talking, not like lines written to be quoted. People:
+- begin with a preamble (「这个嘛，怎么说才好呢」「您要是问我的话」「我也是听人说的，不一定准」);
+- explain why they mention something, and add a circumstance or two;
+- correct themselves and repeat what someone else said;
+- answer at the length a real person would. A servant asked a simple question gives three sentences of context
+  before the answer.
+
+**Short is still fine where people really are short**: a shout, 「是吗」, an interrupted line, a brusque detective
+voice. What is not fine is a whole text made of them.
+
+The voices:
+
+| voice | use it for | what to imitate |
+|---|---|---|
+| 东野圭吾 | dialogue, testimony, ordinary narration, Watson | Everyday spoken Chinese, ordinary words, people explaining their circumstances in full sentences (where they were, why, what they thought at the time). Feelings come through what people do and say, told in a full sentence. |
+| 横沟正史 | village and onsen, old families, rumours, lore, the arrival | A talkative chronicler. Long sentences that wander through who married whom, what the villagers say, and when the old incident happened, always with a source (「据村里的老人说」「这是我后来听那位老板娘讲的」). Locals ramble, repeat themselves and use old-fashioned words. |
+| 绫辻行人 | the yakata, architecture, rooms at the discovery | Patient, orderly description of a room: what you see first, then the next thing, with materials, sizes and the direction of doors and windows, in full connected sentences. No lyrical comment. |
+| 江户川乱步 | dolls, the séance, masks, a body arranged by a rhyme | A narrator who lingers on one strange object and describes it at length and calmly, saying what is odd about it in plain words. 诡异 / 阴森 / 毛骨悚然 are never the point. |
+| 岛田庄司 | the solution (`ded`, `told`, `tellUse`, `explain`) | The detective explains at length and in order: 「请大家看这里」, numbers, minutes, a small demonstration, with every step spelled out. Listeners object in full sentences, and the detective answers each objection patiently. |
+
+**Decorative detail is the other AI tell.** The owner again:
+> 「个个都是白的」「扔进了炉子」这种，好像是提供了更多细节、渲染了氛围，实际上给人的感觉非常廉价，很 AI。正常作家的行文不会是这样的，会更加自然。
+
+Writers don't decorate every line with a small vivid touch. They tell what happened in an ordinary way and keep
+details for what matters to the story: the evidence, the layout, a fact someone will refer back to. In practice:
+- Don't add a colour, a gesture, a sound or a texture just to give a line atmosphere.
+- Don't give every beat an action note (「（把手套重新拉平）」「（攥着袖口）」「放了两次才放稳」). An action note is the
+  exception, used when the action matters.
+- Stating a feeling plainly is fine and often better (「她显然吓坏了」「他有些不高兴」「大家都很不安」). This overrides
+  §1's "show the action, don't explain feelings".
+- End a line on its content, not on an image.
+- Clue write-ups (`look`) keep their evidence details: those are facts. Tell them plainly, without dressing them up.
+
+**Before → after** (the owner's examples):
+- ✗「抄了四十三天。她翻了翻，说字写得太急，扔进了炉子。」
+  ✓「我整整抄了四十三天，好不容易抄完了，拿去给她看。她也只是随手翻了几页，说字写得太急，看着不像样子，就那么扔进炉子里烧掉了。」
+- ✗「窗外打了一道闪电。就那一下，玻璃上映出了满桌人的脸，个个都是白的。」
+  ✓「这时窗外忽然划过一道闪电。大家都吓了一跳，有好一会儿谁也没有说话。」 (or drop the image entirely: the
+  lightning happened, people reacted; the faces in the glass were decoration.)
+
+### 7.2 What reads as AI (stylecheck reports these)
+
+- **Compression (round 4, the main one)**:
+  - Runs of short full-stop sentences (「门开着。灯亮着。没有人。」), especially two or more in a row under about
+    eight characters.
+  - Dropped subjects in narration.
+  - Noun-phrase or adverb fragments standing as sentences (「就那一下。」「三次。」).
+  - Clipped punchline endings (「个个都是白的」「一个字也没有。」「谁都没动。」 as the last beat).
+  - Compressed poetic parallels (「灯是黄的，人是冷的」).
+  - Telegram-style lines (「抄了四十三天。」 with no subject).
+- **Aphorisms and closers**:
+  - Generalisations about people (「……的人，往往……」「有些事，一旦……」「……就是这样」).
+  - Ominous last lines (「明天，一切都会不一样」「谁也没有想到……」「这时候还没有人知道……」).
+  - Lightning or a gust used as punctuation right after a line. Keep it only where the engine really makes it happen
+    (`omenCard`), and then write it out in a full sentence.
+- **Structures**:
+  - 「不是 A，而是 B」 / 「与其说 A，不如说 B」 / 「不仅 A，更是 B」, unless the line corrects something a character
+    has actually just said.
+  - Three-item lists and paired 「既……又……」.
+  - An adjective verdict before a colon (「原因很简单：」).
+  - An abstract noun as the subject with an evaluative ending (「这里的安静比风声更让人不安」).
+- **Theatre**:
+  - Watson's leading questions (「您注意到了吗？」).
+  - A detective who speaks in epigrams.
+  - Characters naming the theme (秘密, 真相, 过去).
+  - Everyone being mysterious or witty.
+- **AI vocabulary**:
+  - 一丝 / 一抹 / 某种, 嘴角勾起, 眼神中闪过, 空气中弥漫, 心头一紧, 难以言喻, 意味深长, 命运 / 宿命, 深邃,
+    透着 / 带着一种.
+  - Ordinary novel words used normally are fine, and these translations use them: 似乎, 仿佛, 好像, 渐渐, 轻轻,
+    那一瞬间, 默默.
+- **Punctuation**:
+  - 「——」 only where speech is really cut off.
+  - 「……」 only for real hesitation, at most one per line. A reply that is only 「……」 is used once per scene at most.
+- **Translationese**: 进行 + verb, stacked 被, 作为……, 对……进行, 「使得」 / 「让人感到」.
+- **Length**: natural, neither clipped nor padded. A typical spoken beat is one to three full sentences (roughly 25–80
+  characters). There is no target length. Beats may run to about 130 characters (the dialogue box grows; textcheck warns
+  over 140), and write-ups (`look`) to about 250.
+
+### 7.3 Rewriting without breaking logic (hard rules)
+
+- **Structure stays.** Keep every key, every array's length and order, and every beat's position. The engine indexes
+  `ded` steps, clue write-ups, `vchat`, rumours, and `inc` cards (`TRICKSET.cards` acts on a given card). Rewrite inside
+  each string.
+- **Markup stays.** Keep conditions (`[night]`, `[+key]`, `[knew:…]`, `[cl:…]`), speaker prefixes, `#in` / `#both`
+  markers, event `[tag]` prefixes and rumour `by` values. Keep every placeholder that carries information (the same set
+  per line; it may move inside the line).
+- **Facts stay.** Keep every object, time, place, number, colour, mark and action that a line states: who saw what,
+  what is withheld, what the clue shows. **Never add** an object, a person, a sound, a light, a smell, weather or a
+  pose that the line did not already name. Scenes build what the text names (§ "Text must match the scene" in
+  CLAUDE.md), and a new object would be missing on screen.
+- **Fairness and knowledge stay.** Never make a line point more (or less) at anyone. Newcomers and Watson still know
+  only what they knew.
+- **Day schedules.** Some pools are retimed for daytime cases by word substitution (`plot.js` `DAY_WORDS`,
+  `dialogue.js` `D.tw`: 深夜, 半夜, 夜里, 昨晚, 今晚, 那天夜里, 睡不着, 早早就睡了, 晚饭后, 晚饭时, 那么晚了,
+  缩在被子里, 用被子蒙着头, 我睡得很沉, 翻了个身又睡了). Where a line already uses one of these, keep that exact
+  phrase or switch to a placeholder (`{after}`, `{ago}`, `{tonight}`). Never add a new hard time-of-day word
+  (晚上, 天黑, 凌晨, 半夜, 灯下…) to a line that had none, unless the line carries `[night]`.
+- **Strings the code matches.** Some strings are matched by code: `REASONS` regexes in `plot.js`, generator clue text
+  in `story.js`, and `[cl:…]` patterns against the closure paragraph. Leave the generator (`js/`) alone.

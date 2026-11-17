@@ -72,6 +72,8 @@ Global user preference: never add Claude as author or co-author in commits or PR
 - **Text checks** (run after any text or narrative change):
   - `node tools/textcheck.cjs [--bank trick|secret|motive|herring|role|act|talk|scene] [--quiet]` validates the narrative banks against `docs/narrative.md`: required keys, beat prefixes, unknown placeholders, banned "AI" phrases, ——/…… overuse and long lines. It must report 0 errors.
   - `node tools/narrsweep.cjs [n]` generates n cases offline and renders every scene, testimony, confession, lead fact and clue write-up, then reports leftover `{placeholders}` and exceptions. `node tools/narrsweep.cjs --dump <loc> <det> <seed>` prints one case's text for reading.
+  - `node tools/stylecheck.cjs [files] [--list|--top n]` scores AI-flavoured phrasing (docs/narrative.md §7.2) per 1000 characters in every text file, `i18n.js` and `search.js`. It is a heuristic: a hit is a prompt to reread the line. Keep the score low when writing new text.
+  - `node tools/structcheck.cjs [files] [--ref HEAD]` compares text files with a git ref: keys, array lengths, beat prefixes, conditions, placeholder sets and newly added time-of-day words. Run it after any rewording pass; a pure rewrite must report "structure unchanged".
   - `tools/sim.cjs` loads every script of `index.html` in Node with a DOM stub. `node tools/sim.cjs <loc> <det> <seed>` dumps a case as JSON.
 - Debug a case by inspecting `MMG.game.C`. The `[case]` console log prints seed, title, core trick and culprit (spoilers).
 
@@ -158,6 +160,11 @@ The root `index.html` loads the generator scripts from `js/`, then the game scri
 
 The owner's brief for this layer: Ace Attorney-scale text; no random-feeling lines; people answer each other; every fact arrives with context; nothing that reads as AI-written. The atelier generator still decides the skeleton (tricks, motive, secrets, roles, settings). Every detail the player reads is authored on the game side. The owner allowed rebuilding the plot side freely, but `js/` stays untouched because `atelier.html` uses it.
 
+- **Voice** (rounds 3–4, owner's request: the text read as AI-written): write like the Chinese translations of 东野圭吾 (everyday dialogue and narration), 横沟正史 (village / onsen lore and rumours, a talkative chronicler with sources), 绫辻行人 (architecture, patient and orderly), 江户川乱步 (one uncanny object, dwelt on calmly) and 岛田庄司 (the solution, explained step by step with objections answered).
+  - **Plain, complete sentences of natural length.** The owner found chains of short full-stop sentences and clipped punchlines (「就那一下，个个都是白的」) the most AI-like thing of all. Write full sentences joined with connectives, with subjects present and reasons given, and people talking at the length real people do. Don't pad either (「差不多就行了」).
+  - **No decoration.** Little vivid touches added for atmosphere (「个个都是白的」「扔进了炉子」) and an action note on every line read as cheap and AI to the owner. Tell things in an ordinary way; it's fine to state a feeling plainly. Keep details for what the story or the evidence needs.
+  - No aphorisms, ominous closers, weather as punctuation, eye-and-mouth acting or mirrored 「不是…而是…」. Ordinary novel words (似乎, 仿佛, 渐渐) are fine.
+  - Full rules are in `docs/narrative.md` §7.
 - **Spec**: `docs/narrative.md` holds the style rules (with banned phrasing), the beat syntax (`>` narration, `D:` `W:` `V:` `S:` `A:` `B:` `C:` `O:` speakers, `@名字:` unnamed minor characters), the placeholders, and the schema of every bank. Read it before writing any text.
 - **Banks** (`MMG.LINES.zh.N`):
   - `trick[id]` (`zh-n-trick-a/b/c.js`), one per game trick: open question `q`, pre-murder `plant`, discovery scene `inc`, write-ups for each clue and the tell, solution steps `ded` (each asks for one clue), method retelling `told`, and `tellUse`.
@@ -214,6 +221,12 @@ Round 2 (owner's play-test feedback; same weight as the rules above):
   6. The weapon line.
   7. `incLater`.
   8. At the start of the investigation: the rules and the question list.
+- **Discovery special cases**:
+  - The announce trick has no finder: everyone was already waiting in {R}. `core.announceOpen` replaces the finder and gather scenes.
+  - Faceless or swapped-victim bodies use `scene.body.<kind>NoFace` when it exists, so the examination never describes a face nobody can recognise.
+  - The finder's own testimony comes from `act.find.finder`.
+  - A/B bystanders are not the trick's named witnesses ({S1}/{S2}).
+  - When a clue names a witness ({S1}/{S2}) or the victim together with someone else, `personIn` takes the other person as the clue's {S}.
 - **The weapon** is unknown at the discovery: only its kind (`{WPK}`, `R.wpKind`). Outside weapon-trick cases, the real weapon is a findable clue (`src: 'weapon'`, write-ups in `core.weapon`), with its own question.
 - **New topics after events**:
   - "{V}在晚餐上说的那件事" (`motive.talkAfter`): insiders give a new fact, newcomers their impressions.
