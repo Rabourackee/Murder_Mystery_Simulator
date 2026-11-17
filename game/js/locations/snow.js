@@ -113,9 +113,9 @@ MMG.LOC = MMG.LOC || {};
   /* 玄关：雪国的出入口（脱靴、挂外套、滑雪板） */
   R.entry = (kit, room, ctx) => {
     const F = Fn(), P = Pn(), D = Dn(), rng = ctx.rng;
+    const sk = F.against(kit, room, 1.1, { depth: .25, blockDecor: true, rng }); if (sk) P.skis(sk, { pairs: 2 }); // 进门脱下的滑雪板（屋里只有玄关和滑雪用具间放）
     const cr = F.against(kit, room, .5, { depth: .5, rng }); if (cr) D.coatRack(cr, 'leather');
     const cr2 = F.against(kit, room, .5, { depth: .5, rng }); if (cr2) D.coatRack(cr2);
-    const sk = F.against(kit, room, 1.1, { depth: .25, rng }); if (sk) P.skis(sk);
     const ub = F.against(kit, room, .4, { depth: .3, rng }); if (ub) D.umbrellaStand(ub);
     const bn = F.against(kit, room, 1.4, { depth: .4, rng });
     if (bn) { P.bench(bn, { w: 1.4 }); [-.45, -.05, .35].forEach(x => { bn.box(.12, .34, .27, 'leather', x, 0, .28); bn.box(.12, .34, .27, 'leather', x + .15, 0, .28); bn.box(.14, .05, .3, 'leather', x, 0, .32); bn.box(.14, .05, .3, 'leather', x + .15, 0, .32); }); }
@@ -152,8 +152,8 @@ MMG.LOC = MMG.LOC || {};
       D.candle(fp.sub(-1.2, 2.03, .55)); D.candle(fp.sub(1.2, 2.03, .55)); D.photo(fp.sub(.4, 2.03, .55)); D.photo(fp.sub(-.5, 2.03, .55));
       P.deerHead(fp.sub(0, 0, .27), 3.4);                                          // 暖炉上方的鹿角标本
       // 交叉的旧滑雪板与山岳会的徽章
-      [-1, 1].forEach(s => fp.box(.08, 2.2, .03, 'lightWood', s * .35, 4.6, .27, { rz: s * .5 }));
-      fp.cyl(.28, .28, .04, 'walnut', 0, 5.3, .28, { rx: PI / 2, seg: 16 }); fp.cyl(.2, .2, .02, 'brass', 0, 5.3, .31, { rx: PI / 2, seg: 16 });
+      [-1, 1].forEach(s => MMG.P.ski(fp, s * .35, 4.6, .27 + (s > 0 ? .036 : 0), { rz: s * .5, L: 2.0, bind: false, mat: s > 0 ? 'walnut' : 'lightWood' }));
+      fp.cyl(.28, .28, .04, 'walnut', 0, 5.3, .32, { rx: PI / 2, seg: 16 }); fp.cyl(.2, .2, .02, 'brass', 0, 5.3, .35, { rx: PI / 2, seg: 16 });
       // 炉前的沙发组与熊皮地毯
       const LG = F.fitLounge(kit, room, fp, { dists: [3.4, 3.15, 3.7, 2.9], sofa: [.5, 2.4], arms: [[-1.8, -.5, PI / 2 + .5], [1.8, -.5, -PI / 2 - .5]] }); // 四周留出走道
       const c = LG.c, [a0, a1] = LG.arms;
@@ -164,17 +164,16 @@ MMG.LOC = MMG.LOC || {};
       const bear = c.sub(0, 0, -1.9); bear.box(1.4, .02, 2.0, '#4a3326', 0, 0, 0, { cast: false }); bear.sphere(.2, '#4a3326', 0, .05, -1.05, { sy: .6 }); [-1, 1].forEach(s => [-.7, .7].forEach(z => bear.box(.35, .02, .18, '#4a3326', s * .82, 0, z, { ry: s * .4, cast: false })));
       { const fl = F.pick(kit, room, [[2.6, .6], [-2.6, .6], [2.4, -1.4], [-2.4, -1.4], [1.6, 1.3], [-1.6, 1.3]].map(([x, z]) => c.sub(x, 0, z)), .5, .5); if (fl) P.floorLamp(fl); } // 避开门口与家具
     }
+    ctx.piano = MMG.F.piano(kit, room, { rng }, { depth: 2.0, grandP: .5 }); // 山庄的起居室：立式钢琴更常见（先放：后面的长桌、书架会占满墙）
     // 长桌（写信、下棋、读报）
     const lt = F.against(kit, room, 2.4, { depth: 1.0, rng, gap: .6 });
     if (lt) { P.table(lt, { w: 2.4, d: 1.0, h: .78, wood: 'walnut' }); [-.7, .1, .8].forEach(x => P.chair(lt.sub(x, 0, .75, PI))); D.newspaper(lt.sub(-.6, .78, 0), ctx.era); D.books(lt.sub(.5, .78, -.1), 3); D.inkwell(lt.sub(.1, .78, .2)); D.oilLamp(lt.sub(.9, .78, -.2)); }
-    ctx.piano = MMG.F.piano(kit, room, { rng }, { depth: 2.0, grandP: .5 }); // 山庄的起居室：立式钢琴更常见
     const gr = F.against(kit, room, .6, { blockDecor: true, depth: .45, rng }); if (gr) { P.cabinet(gr, { w: .6, h: .75 }); if (ctx.era.id !== 'taisho') D.radio(gr.sub(0, .75, 0), ctx.era); else D.gramophone(gr.sub(0, .75, 0)); }
     const ch = F.against(kit, room, .7, { kind: 'tall', depth: .45, rng }); if (ch) { ctx.clock = P.grandClock(ch, { hh: 3, mm: 10 }); ctx.clockFrame = ch; } // 停在三点十分的古董座钟
     for (let k = 0; k < 2; k++) { const bs = F.against(kit, room, 1.6, { kind: 'tall', depth: .4, rng }); if (bs) P.bookshelf(bs, { w: 1.6, h: 2.4, wood: 'walnut' }); }
     const cs = F.against(kit, room, .9, { depth: .9, rng, gap: .4 }); if (cs) P.chessTable(cs);
     const bc = F.against(kit, room, .8, { depth: .45, rng }); if (bc) D.barCart(bc);
     const gun = F.onWall(kit, room, 1.4, { rng }); if (gun) { gun.box(1.3, .08, .06, 'walnut', 0, 1.9, .03); gun.box(1.3, .08, .06, 'walnut', 0, 1.5, .03); [-.35, 0, .35].forEach(x => { gun.box(.05, .9, .04, 'walnut', x, 1.15, .1, { rz: .03 }); gun.box(.025, .55, .025, 'iron', x, 1.9, .11); }); }
-    const sk = F.onWall(kit, room, 1.1, { rng }); if (sk) P.skis(sk.sub(0, .4, 0));
     const mp = F.onWall(kit, room, 1.3, { rng }); if (mp) P.painting(mp, { w: 1.2, h: .9, y: 1.7, v: 2 });
     F.wallDecor(kit, room, ctx, 3);
     // 鹿角吊灯：挂在桁架的系梁上
@@ -223,7 +222,7 @@ MMG.LOC = MMG.LOC || {};
   /* 滑雪用具间（乾燥室）：滑雪板架、晾着的毛衣、烧得通红的铁炉 */
   R.skiRoom = (kit, room, ctx) => {
     const F = Fn(), P = Pn(), D = Dn(), rng = ctx.rng;
-    for (let k = 0; k < 3; k++) { const s = F.against(kit, room, 1.1, { depth: .3, rng }); if (!s) break; P.skis(s); s.box(1.1, .05, .2, 'walnut', 0, .5, .08); }
+    for (let k = 0; k < 2; k++) { const s = F.against(kit, room, 1.1, { depth: .3, blockDecor: true, rng }); if (!s) break; P.skis(s, { back: -.15, pairs: 3 - k }); }
     const bn = F.against(kit, room, 1.6, { depth: .45, rng }); if (bn) { P.bench(bn, { w: 1.6 }); for (let k = 0; k < 4; k++) { bn.box(.12, .3, .28, 'leather', -.6 + k * .38, .46, 0); bn.box(.12, .3, .28, 'leather', -.45 + k * .38, .46, 0); } }
     const wt = F.against(kit, room, 1.2, { depth: .6, rng }); if (wt) { P.table(wt, { w: 1.2, d: .6, h: .85, wood: 'lightWood' }); wt.box(.12, .08, .08, 'iron', -.3, .85, 0); wt.box(.2, .04, .08, '#c8a060', .1, .85, .1); wt.box(.06, .06, .14, '#8a3a2a', .35, .85, -.1); D.oilLamp(wt.sub(.45, .85, .15)); }
     const pl = F.against(kit, room, .5, { depth: .4, rng }); if (pl) { for (let k = 0; k < 6; k++) pl.cyl(.012, .012, 1.4, k % 2 ? 'bamboo' : 'walnut', -.12 + k * .05, 0, (k % 3) * .04, { rz: (k - 3) * .03, seg: 4 }); pl.torus(.18, .04, 'rope', .15, .5, .1, { rx: PI / 2 }); }
@@ -1210,19 +1209,18 @@ MMG.LOC = MMG.LOC || {};
     MMG.P.bench(f.sub(-PW + .55, G, zE + 1.4, PI / 2), { w: 1.4, wood: 'darkTimber' });
     MMG.D.umbrellaStand(f.sub(1.7, G, zE + .4));
     [-.25, .25].forEach(x => f.torus(.15, .015, 'bark', 1.8 + x, G + 1.7, zE + .2, { sy: 1.6 }));
-    MMG.P.skis(f.sub(-1.8, G, zE + .22, 0));
+    MMG.P.skis(f.sub(-1.8, G, zE + .22, 0), { back: -.05, pairs: 2 }); // 到达场景里说“玄关的屋檐下靠着一排滑雪板”
     for (let k = 0; k < 2; k++) MMG.D.firewood(f.sub(PW - .55, G + k * .33, zE + 1.6 - k * .05, PI / 2), 12);
     f.decal(1.2, .8, 'gravel', 0, G, zE + .7);
     // 雪橇、木桶、立在雪里的滑雪板、钟、百叶箱、邮箱
     const sl = f.sub(4.6, 0, zP + .6, .4); sl.box(.5, .05, 1.3, 'lightWood', 0, .22, 0); [-1, 1].forEach(s => sl.box(.04, .04, 1.4, 'iron', s * .22, .04, .05)); [-1, 1].forEach(s => [-.4, .4].forEach(z => sl.box(.04, .2, .04, 'lightWood', s * .22, .04, z))); sl.box(.5, .2, .04, 'lightWood', 0, .27, -.62); sl.box(.46, .06, 1.2, 'snowCap', 0, .27, 0, { cast: false }); kit.circle(4.6, zP + .6, .5);
     const kd = kit.roomById.kitchen;
     if (kd) { const bx = kd.bb[2] - .5, bz = zN - TE / 2 - .7; MMG.P.barrel(f.sub(bx, 0, bz)); f.cyl(.31, .31, .08, 'snowCap', bx, .86, bz, { seg: 14 }); kit.circle(bx, bz, .32); }
-    const rk = f.sub(3.7, 0, zP + 1.6, -.2); rk.box(1.8, .1, .1, 'darkTimber', 0, 1.1, 0); [-.85, .85].forEach(x => rk.cyl(.05, .06, 1.2, 'bark', x, 0, 0, { seg: 6 })); for (let k = 0; k < 5; k++) rk.box(.08, 1.8, .02, k % 2 ? 'redLacquer' : 'lightWood', -.6 + k * .3, -.2, .08, { rz: (k - 2) * .04 }); rk.box(1.6, .3, .5, 'snow', 0, -.1, .1, { cast: false }); kit.circle(3.7, zP + 1.6, .9);
     const bl = f.sub(-3.6, 0, zP + 1.8); [-.45, .45].forEach(x => bl.box(.14, 2.6, .14, 'darkTimber', x, 0, 0)); bl.box(1.2, .16, .22, 'darkTimber', 0, 2.55, 0); bl.box(1.3, .1, .3, 'snowCap', 0, 2.71, 0, { cast: false }); lathe(bl, [[0, 0], [.04, 0], [.1, -.05], [.16, -.3], [.19, -.42], [0, -.42]], 'brass', 0, 2.55, 0, { seg: 12 }); bl.cyl(.005, .005, 1.6, 'rope', .1, .95, 0, { seg: 3 }); kit.circle(-3.6, zP + 1.8, .6); // 遇难救助的钟
     const ws = f.sub(8.5, 0, zP + 4.5, .2); [-1, 1].forEach(a => [-1, 1].forEach(b => ws.box(.06, 1.2, .06, 'white', a * .3, 0, b * .22))); ws.box(.7, .6, .55, 'white', 0, 1.2, 0); for (let k = 0; k < 6; k++) ws.box(.62, .02, .04, '#cfcfc6', 0, 1.25 + k * .09, .29, { rx: .5 }); ws.box(.8, .06, .65, 'white', 0, 1.82, 0, { rx: .08 }); ws.box(.8, .1, .62, 'snowCap', 0, 1.88, 0, { rx: .08, cast: false }); kit.circle(8.5, zP + 4.5, .5); // 百叶箱
     const mb = f.sub(1.9, 0, zP + 10.2, PI); mb.box(.08, 1.1, .08, 'darkTimber', 0, 0, 0); mb.box(.32, .26, .22, 'redLacquer', 0, 1.1, 0); mb.box(.34, .06, .26, 'snowCap', 0, 1.36, 0); kit.circle(1.9, zP + 10.2, .12);
     // 西侧滑雪者的出入口旁：滑雪板插在雪里
-    for (let k = 0; k < 4; k++) { const x = -XL - TE / 2 - 1.6 - (k % 2) * .4, z = zN + 1 + k * .45; f.box(.08, 1.8, .02, k % 2 ? '#7a2a24' : 'lightWood', x, -.3, z, { rz: .08 - k * .05, ry: .2 }); }
+    { const x = -XL - TE / 2 - 1.7, z = zN + 1.4, gy = kit.groundFn ? kit.groundFn(x, z) : 0; [[0, .06, 'lightWood'], [.13, -.04, '#7a2a24']].forEach(([dx, rz, m]) => MMG.P.ski(f, x + dx, gy - .28, z, { rz, ry: PI / 2 + .2, mat: m, L: 2.05 })); [-.25, .4].forEach((dx, i) => { MMG.P.skiPole(f, x + dx, gy - .08, z + .35, { rz: i ? -.1 : .12, L: 1.32 }); f.sphere(.09, 'snow', x + dx, gy - .05, z + .35, { sy: .5, seg: 7, cast: false }); }); f.sphere(.32, 'snow', x + .07, gy - .14, z, { sy: .45, sz: .7, seg: 9, cast: false }); kit.circle(x + .06, z, .35); } // 板插进雪里，根部堆着一点雪
     // 院子里与林边的雪堆、石头
     for (let k = 0; k < 40; k++) {
       const a = rng() * PI * 2, e = .78 + rng() * .3, x = CX + Math.cos(a) * RX * e, z = CZ + Math.sin(a) * RZ * e;

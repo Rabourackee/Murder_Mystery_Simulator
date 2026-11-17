@@ -36,6 +36,23 @@ window.MMG = window.MMG || {};
    *  - 全员共犯（culprit = all）时，其它诡计的文字里不能再出现“{C}”“{S1}”这种单个凶手 / 共犯（否则会写出“在场的每一个人被某某误伤”）
    *  - 需要“{S1}”与“{C}”是两个人的诡计（共犯、守门人……），S1 不能就是凶手 */
   const trickText = id => { const t = (MM.TRICKS || []).find(x => x.id === id); return t ? [].concat(t.setup || [], t.steps || [], t.clues || [], t.tell || []).join('\n') : ''; };
+  /* 舞台上做不出来的诡计：雪地足迹要求现场在一楼、有一扇对着院子的门（屋外的地面上才留得下脚印）。
+   * 这些房间在各个舞台都在地面层，并且能开一扇通往屋外的门 */
+  const YARD_ROOMS = { snow: ['study', 'stoveRoom'], island: ['study', 'conservatory'], village: ['kura', 'wellhut'], onsen: ['boiler'] };
+  /* 没有能上锁的门的房间（从楼梯口直接上去的阁楼、塔顶，一面敞开的塔楼大厅，井边的棚子）：
+   * “门从里面锁着 / 闩着”“门口一直有人守着”的诡计不能放在这里 */
+  const NO_LOCK = { snow: ['attic'], island: ['tower'], yakata: ['towerHall'], village: ['wellhut'] };
+  const LOCK_TRICKS = new Set(['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage', 'vanish']);
+  function unstageable(g, locId) {
+    const loc = MMG.LOC[locId], set = MM.SETTINGS.find(s => s.id === locId);
+    const kindOf = name => { const i = set.rooms.indexOf(name); return i >= 0 ? loc.kinds[i] : null; };
+    const kind = kindOf(g.ctx.R), noLock = NO_LOCK[locId] || [];
+    if (g.tricks.some(t => LOCK_TRICKS.has(t.id)) && noLock.includes(kind)) return true;
+    if (g.tricks.some(t => t.id === 'deadalive') && noLock.includes(kindOf(g.ctx.R2))) return true; // {R2} 门内侧要装门闩
+    if (!g.tricks.some(t => t.id === 'snowprint')) return false;
+    return !(YARD_ROOMS[locId] || []).includes(kind) || /二楼|楼上|阁楼|塔|顶层/.test(g.ctx.R);
+  }
+  MMG.YARD_ROOMS = YARD_ROOMS;
   function incoherent(g) {
 
     if (g.culpritRule === 'all' && g.tricks.some(t => t.id !== 'allcrime' && /\{(C|S1|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
@@ -97,7 +114,7 @@ window.MMG = window.MMG || {};
       gen = MM.generate({ seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false });
       tries++;
     } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen) ||
-      gen.tricks.some(t => !fits('trick', t.id, locId) || NO_TRICK.has(t.id)) || !fits('motive', gen.motive.id, locId)) && tries < 60);
+      gen.tricks.some(t => !fits('trick', t.id, locId) || NO_TRICK.has(t.id)) || !fits('motive', gen.motive.id, locId) || unstageable(gen, locId)) && tries < 60);
     const rng = MMG.rng(seed + '|world');
     const era = MMG.ERAS[rng.pick(['taisho', 'showa', 'showa', 'postwar'])];
     const C = { seed, gen, loc, era, rng, flavor };
@@ -290,7 +307,7 @@ window.MMG = window.MMG || {};
      *  - 名字里写明在楼上的房间（二楼…、阁楼、塔）
      *  - 需要高度的诡计：秘密通道、建筑机关、从屋外远程杀人、没有足迹的现场、移动尸体、人间蒸发、针线密室、延时机关 → 现场放在楼上
      *  - 西式宅邸的客房按惯例在二楼；和式建筑以平屋为主 */
-    const UP_TRICKS = new Set(['architecture', 'passage', 'remote', 'snowprint', 'movebody', 'vanish', 'thread', 'timer']);
+    const UP_TRICKS = new Set(['architecture', 'passage', 'remote', 'movebody', 'vanish', 'thread', 'timer']); // 雪地足迹的现场必须在一楼（门开向院子）
     const upper = new Set();
     all.forEach(r => { if (/二楼|楼上|阁楼|塔|钟楼|顶层|屋顶/.test(r.name)) upper.add(r.id); });
     if (g.tricks.some(t => UP_TRICKS.has(t.id)) && !/dining|kitchen|lounge|hall|cellar|bath|lobby|banquet|genkan|rotenburo|boiler|yard|garden|well|pier|conservatory/.test(crime.kind || '')) upper.add(crime.id);
@@ -298,6 +315,8 @@ window.MMG = window.MMG || {};
     C.plan.upper = upper;
     C.plan.wantsUpper = r => upper.has(r.id || r);
     C.plan.passageBetweenFloors = g.tricks.some(t => t.id === 'passage');
+    // 雪地足迹：现场要有一扇通往院子的门（建筑没有的话，MMG.buildRooms 会在它的外墙上开一扇）
+    C.plan.needExt = g.tricks.some(t => t.id === 'snowprint') ? [crime.id] : [];
   }
 
   /* ================= 线索落位 ================= */
@@ -406,8 +425,12 @@ window.MMG = window.MMG || {};
     C.t1 = TIME_MIN[ti] != null ? TIME_MIN[ti] : 26 * 60;
     C.t2 = TIME_MIN[tj] != null ? TIME_MIN[tj] : 25 * 60;
     const incident = (g.chapters.find(c => c.key === 'incident') || { paras: [] }).paras;
-    C.morning = incident.some(p => /第二天|清晨|早餐|早上/.test(p));
-    C.investStart = C.morning ? 31 * 60 : Math.max(C.t1, C.t2) + 15;
+    // 发现尸体的时刻：晚上十点半以前（大家还没睡）当场发现；过了午夜，人都睡了——第二天早上有人去叫{V}时才发现（06:30–07:40）。
+    // 只有“预告杀人”这种大家守着钟点等的，才在半夜发现
+    const late = C.t1 >= 24 * 60 && !g.tricks.some(t => t.id === 'announce');
+    C.morning = late || incident.some(p => /第二天|清晨|早餐|早上/.test(p));
+    C.tFind = C.morning ? 30 * 60 + 30 + MMG.rng(C.seed + '|find').int(8) * 10 : C.t1;
+    C.investStart = C.morning ? C.tFind + 25 : Math.max(C.t1, C.t2) + 15;
     C.deadline = C.investStart + 7 * 60;
     // 午后抵达（13:40–14:50），天黑之前有足够的时间认识每一个人、在宅子里走一走
     C.arriveTime = 13 * 60 + 40 + MMG.rng(C.seed + '|arrive').int(8) * 10;

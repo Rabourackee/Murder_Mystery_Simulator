@@ -86,7 +86,7 @@ window.MMG = window.MMG || {};
         rewriteCase(C, C.retime);
         ctx.T1 = DAY_T[b]; ctx.T2 = DAY_T[a];
         C.t2 = DAY + DAY_M[a]; C.t1 = DAY + DAY_M[b];
-        C.morning = false;
+        C.morning = false; C.tFind = C.t1;
         C.investStart = C.t1 + 20;
         C.deadline = C.investStart + 7 * 60;
         C.day2 = { breakfast: DAY + 7 * 60 + 40, roam: DAY + 8 * 60 + 10, retire: C.t2 - 45 };

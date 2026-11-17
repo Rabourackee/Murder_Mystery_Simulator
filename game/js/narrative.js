@@ -80,6 +80,8 @@ window.MMG = window.MMG || {};
       if (c === 'pre') return !C.discovered;
       if (c === 'post') return !!C.discovered;
       if (c.startsWith('loc:')) return c.slice(4).split('|').includes(C.loc.id);
+      if (c.startsWith('cl:')) return new RegExp(c.slice(3)).test(C.closurePara || '');   // 封闭方式（序章里那一段）
+      if (c.startsWith('!cl:')) return !new RegExp(c.slice(4)).test(C.closurePara || '');
       if (c.startsWith('!knew:')) return !R.knows(C, c.slice(6));
       if (c.startsWith('knew:')) return R.knows(C, c.slice(5));
       return true;
@@ -542,6 +544,7 @@ window.MMG = window.MMG || {};
       const e = tr && (N.trick || {})[tr.id];
       if (i < extra && fb) return; // 已经由发现者的一幕代替
       const cards = e && e.inc && e.inc.length ? R.cards(C, e.inc, { A, B, S: finder, X, C: culP }, Object.assign({ X: X.name }, R.wpSafe(C))) : [{ text: t, log: t }];
+      if (tr && MMG.TRICKSET && MMG.TRICKSET.cards) MMG.TRICKSET.cards(G, tr.id, cards); // 描写里的动作（例如把盖着毯子的尸体抬进 {R2}）
       if (tr && R.incAt(tr) === 'entry') { if (tr === entryT) entry.push(...cards); } // 进门的经过只演一次
       else after.push(...cards);
     });
@@ -555,8 +558,14 @@ window.MMG = window.MMG || {};
     // 尸体的样子（凶器只说种类）
     const body = (sc.body || {})[Dg().weaponKind(C)] || (sc.body || {})._;
     // 死而复生：只有 {S1} 碰过“尸体”，侦探没能亲手检查（由诡计的描写交代）
-    const noBody = C.gen.tricks.some(t => t.id === 'deadalive');
-    if (body && !noBody) { C.N.bodySeen = true; out.push(...R.cards(C, body, { A, B, S: C.V }, Object.assign({ dead: true }, R.wpSafe(C)))); }
+    const noBody = C.gen.tricks.some(t => t.id === 'deadalive' || t.id === 'plainsight'); // 人偶之间站着的那一个：没有人去碰
+    if (body && !noBody) {
+      C.N.bodySeen = true;
+      const bc = R.cards(C, body, { A, B, S: C.V }, Object.assign({ dead: true }, R.wpSafe(C)));
+      // 验尸的一幕：侦探在尸体旁蹲下，助手站在身后（文字里是这样写的）
+      if (bc[0] && G.stageExam) { const f0 = bc[0].fx; bc[0].fx = () => { G.stageExam(); if (f0) f0(); }; }
+      out.push(...bc);
+    }
     // 然后才是现场的其他发现（纸条、比拟、陌生人的说法……）
     out.push(...after);
     if (!R.weaponTrick(C)) out.push(...R.cards(C, (N.core || {}).weaponLine || [], { A, B }, { dead: true }));

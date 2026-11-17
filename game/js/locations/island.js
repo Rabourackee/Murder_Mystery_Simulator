@@ -871,6 +871,8 @@ MMG.L = MMG.L || {};
       /* —— 外观细部（在陈设之后，使用同一条 plan.rng 序列） —— */
       if (!DBG.ext) islandExterior(kit, plan, I);
       plan.spawn = { arrive: [0, 48], arriveFace: PI, porch: [0, zF + 1.8], gather: hallR.id, dinner: dining.id, front: [0, zF + 6] };
+      // 到达之后：渡船掉头开走（“渡船被浪打碎在码头”的封闭方式除外——那时船还系在码头上）
+      plan.afterArrival = (world, text) => { if (!(/渡船/.test(text) && /碎|浪/.test(text))) plan.ferry.leave(); };
       plan.closureFx = (world, text) => {
         if (/渡船/.test(text) && /碎|浪/.test(text)) plan.ferry.smash();
         else plan.ferry.leave();

@@ -2258,7 +2258,7 @@ window.MMG = window.MMG || {};
       const ps = this.pose, G = this.targets(ps, this.G, dt);
       const dead = ps === 'dead' || ps === 'deadFace';
       // 视线
-      if (!dead && ps !== 'collapse') {
+      if (!dead && ps !== 'collapse' && !this.frozen) { // frozen：站在人偶中间的遗体，不看人、不眨眼
         if (this.gaze && this.root.parent) {
           const v = Character._v || (Character._v = new THREE.Vector3());
           v.copy(this.gaze); this.root.worldToLocal(v); v.y -= this.height * .9;
@@ -2268,7 +2268,7 @@ window.MMG = window.MMG || {};
         if (this.look != null) G.nry = this.look;
       }
       // 眨眼
-      this.blinkT -= dt;
+      if (!this.frozen) this.blinkT -= dt;
       if (this.blinkT < 0) { this.blinkP = .16; this.blinkT = 1.8 + Math.random() * 4.2; if (Math.random() < .15) this.blinkT = .3; }
       if (this.blinkP > 0) { this.blinkP -= dt; G.lid = Math.max(G.lid, Math.sin(clamp(1 - this.blinkP / .16, 0, 1) * PI)); }
       const S = this.S, r = dead ? 60 : 9;

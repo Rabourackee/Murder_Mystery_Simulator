@@ -76,7 +76,7 @@ window.MMG = window.MMG || {};
   /* 家具调用：f 为家具的 Frame（正面朝 +z），y 为搜查点高度，z 为前缘 */
   MMG.searchSpot = function (f, kind, o) {
     o = o || {};
-    const kit = f.kit; if (!kit) return;
+    const kit = f.kit; if (!kit || kit.noBlock) return; // 隐藏的布置（tricksets.js）不设搜查点
     const p = f.world(o.x || 0, o.y != null ? o.y : .6, o.z != null ? o.z : .3);
     (kit.search = kit.search || []).push({ x: p.x, y: p.y, z: p.z, ry: f.angle(), kind, label: o.label || LABEL[kind] || kind, w: o.w || .6, drawer: o.drawer, clues: [], searched: 0 });
   };

@@ -159,6 +159,15 @@ window.MMG = window.MMG || {};
   D.seen = (C, speaker, o) => D.pick(C, rp(o, 'seen'), { who: o, salt: 'seen|' + (speaker ? speaker.pid : ''),
     vars: Object.assign(D.vars(C, o), D.ov(o), speaker === C.V ? { V: '我', Vhe: '我', Vhim: '我', Vhis: '我的', Vcall: '我' } : {}) });
   D.gossip = (C, o) => (o.secretIdx >= 0 ? D.pick(C, get('gossip')[o.secretIdx] || [], { key: 'gossip.' + o.secretIdx, salt: o.pid, vars: Object.assign(D.vars(C, o), D.ov(o)) }) : '');
+  /* 晚餐 / 聚会上的不祥之兆：文字里说灯闪、打闪、雪大了，场景里就真的这样 */
+  D.omenCard = function (text) {
+    const c = D.narCard(text), G = MMG.game, w = G && G.world;
+    if (!w) return c;
+    if (/电灯忽然闪/.test(text)) c.fx = () => { [[0, .15], [140, 1], [280, .04], [2400, 1]].forEach(([t, v]) => setTimeout(() => { w.lampDim = v; }, t)); };
+    else if (/电光|闪电/.test(text)) c.fx = () => { w.bolt = 1; if (MMG.audio.thunder) MMG.audio.thunder(1.6); };
+    else if (/雪忽然大/.test(text)) c.fx = () => { if (G.applyWeather) G.applyWeather(Math.min(1, (G.storm || 0) + .4), .5); };
+    return c;
+  };
   D.weaponKind = function (C) {
     const w = C.gen.ctx.WP || '', k = (C.gen.weapon || {}).k;
     if (/枪|子弹/.test(w)) return 'gun';
@@ -213,7 +222,7 @@ window.MMG = window.MMG || {};
     if (sus[0]) cards.push(sayCard(s(0), dline(s(0))));
     cards.push(Object.assign(sayCard(V, hook()), { hook: 1 }));
     if (sus[1]) cards.push(sayCard(s(1), dline(s(1))));
-    const omen = get(LOCP(C, 'omen')); if (omen) cards.push(narCard(D.pick(C, LOCP(C, 'omen'), { vars: D.vars(C, V) })));
+    const omen = get(LOCP(C, 'omen')); if (omen) cards.push(D.omenCard(D.pick(C, LOCP(C, 'omen'), { vars: D.vars(C, V) })));
     if (sus[2]) cards.push(sayCard(s(2), dline(s(2))));
     // 一场小小的冲突
     const clashes = get('dinner.clash') || [];

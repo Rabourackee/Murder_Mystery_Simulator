@@ -47,7 +47,7 @@ function checkBeats(where, arr, o = {}) {
     if (typeof b !== 'string') { E(w, 'beat not a string'); return; }
     const cm = b.match(/^\[([^\]]+)\]/);
     if (cm) {
-      cm[1].split(',').map(x => x.trim()).forEach(c => { if (!/^(night|day|pre|post|loc:[a-z|]+|!?knew:[A-Za-z0-9_.]+|\+[A-Za-z0-9_.]+)$/.test(c)) E(w, 'bad condition [' + c + ']'); });
+      cm[1].split(',').map(x => x.trim()).forEach(c => { if (!/^(night|day|pre|post|loc:[a-z|]+|!?cl:[^\]]+|!?knew:[A-Za-z0-9_.]+|\+[A-Za-z0-9_.]+)$/.test(c)) E(w, 'bad condition [' + c + ']'); });
       b = b.slice(cm[0].length);
     }
     const m = b.match(/^(>|([DWVSABCO]):|@[^:：]{1,6}:)/);

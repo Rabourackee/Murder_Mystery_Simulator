@@ -1334,7 +1334,7 @@ window.MMG = window.MMG || {};
       [[-.3, '#5b4a39', .95], [-.02, 'clothIndigo', 1.1], [.3, '#56585c', .85]].forEach(([x, m, hh]) => { wb(f, .012, .05, .012, 'brass', x, 1.75, .236); wb(f, .3, .025, .012, 'walnut', x, 1.74, .236); wb(f, .34, hh, .028, m, x, 1.74 - hh, .238); });
     }
     drawer(f, 1.0, .18, wood, 0, .22, .27);
-    const mir = fseed(f, 0, 0, 0) < .6;
+    const mir = o.mirror != null ? o.mirror : fseed(f, 0, 0, 0) < .6;
     [-1, 1].forEach(s => { const pd = doorM(f, .49, 1.5, wood, s * .25, .44, .27, s, { mirror: mir && s > 0, open: 1.6 }); const px = s * .495; escutcheon(pd, s * .04 - px, .71, .03); if (s > 0) wb(pd, .03, 1.5, .02, wood, -px, 0, .03); });
     [-1, 1].forEach(s => wb(f, .05, 1.72, .03, wood, s * .53, .3, .27));
     wb(f, 1.16, .06, .6, wood, 0, 2.05, 0); wb(f, 1.2, .05, .64, wood, 0, 2.11, .01); wb(f, 1.24, .03, .66, wood, 0, 2.16, .02);
@@ -1637,10 +1637,99 @@ window.MMG = window.MMG || {};
       sw(f, [[s * .21, y + .4, .1, .008], [s * .3, y + .48, .14, .005], [s * .34, y + .52, .14, .002]], 'paperOld', { seg: 4 });
     });
   };
-  P.skis = (f) => {
-    for (let k = 0; k < 4; k++) { const x = -.36 + k * .24; wb(f, .075, 1.75, .02, k % 2 ? 'redLacquer' : 'lightWood', x, 0, 0, { rz: .05 }); sw(f, [[x + .09, 1.72, 0, .01], [x + .1, 1.82, .03, .008], [x + .1, 1.85, .07, .005]], k % 2 ? 'redLacquer' : 'lightWood', { seg: 4 }); wb(f, .08, .06, .05, 'leather', x + .045, .9, .02, { rz: .05 }); }
-    [-.5, .5].forEach(x => { f.cyl(.008, .006, 1.3, 'bamboo', x, 0, .04, { seg: 5, rz: x * .1 }); ring4(f, .05, .004, 'leather', x, .15, .04, { rx: PI / 2, seg: 8 }); });
-    wb(f, 1.2, .06, .1, 'walnut', 0, 1.25, .02); for (let k = 0; k < 5; k++) f.cyl(.012, .012, .08, 'walnut', -.48 + k * .24, 1.28, .06, { rx: PI / 2, seg: 6 });
+  /* —— 滑雪板（大正、昭和初年的木板：山胡桃木，前端烤弯翘起，中间是金属趾铁 + 皮带的固定器） ——
+   * skiGeo：竖着的一只板，y 沿板长（0 = 板尾），+z 是板面（装固定器的一面），板头向 +z 翘。
+   * 宽度有腰身（板头最宽、腰最窄），厚度在固定器下面最厚、两头薄；截面上缘倒角。各面分开（沿板长平滑、棱角分明） */
+  const lerpTab = (tab, t) => { for (let i = 1; i < tab.length; i++) if (t <= tab[i][0]) { const [t0, v0] = tab[i - 1], [t1, v1] = tab[i]; return v0 + (v1 - v0) * (t - t0) / (t1 - t0); } return tab[tab.length - 1][1]; };
+  const SKI_W = [[0, .78], [.015, 1.0], [.06, 1.06], [.38, .97], [.6, .97], [.84, 1.13], [.92, 1.04], [.97, .7], [1, .3]];
+  const SKI_T = [[0, .55], [.08, .75], [.36, 1.5], [.62, 1.5], [.82, .7], [1, .5]];
+  const SKI_RISE = .13;
+  const skiZ = (t, rise) => t > .8 ? rise * ((t - .8) / .2) ** 2 : 0;
+  function skiGeo(L, w, th, rise) {
+    const N = 44, rows = [];
+    const dz = t => t > .8 ? 2 * rise * (t - .8) / .04 / L : 0;
+    for (let i = 0; i <= N; i++) {
+      const t = i / N, hw = w * lerpTab(SKI_W, t) / 2, ht = th * lerpTab(SKI_T, t) / 2, d = dz(t), n = Math.hypot(1, d), ny = -d / n, nz = 1 / n;
+      const sec = [[-hw, -ht], [hw, -ht], [hw, ht * .3], [hw * .78, ht], [-hw * .78, ht], [-hw, ht * .3]];
+      rows.push(sec.map(([x, u]) => [x, t * L + ny * u, skiZ(t, rise) + nz * u]));
+    }
+    const pos = [], uv = [], idx = [];
+    for (let k = 0; k < 6; k++) {               // 六个面：底、右侧、右倒角、面、左倒角、左侧
+      const k2 = (k + 1) % 6, b0 = pos.length / 3;
+      for (let i = 0; i <= N; i++) [k, k2].forEach((j, e) => { const p = rows[i][j]; pos.push(p[0], p[1], p[2]); uv.push(i / N * L, e * .03 + k * .05); });
+      for (let i = 0; i < N; i++) { const q = b0 + i * 2; idx.push(q, q + 1, q + 3, q, q + 3, q + 2); }
+    }
+    [[0, -1], [N, 1]].forEach(([i, sg]) => {      // 两端封口
+      const b0 = pos.length / 3; rows[i].forEach(p => { pos.push(p[0], p[1], p[2]); uv.push(p[0], p[2]); });
+      for (let j = 1; j < 5; j++) sg > 0 ? idx.push(b0, b0 + j, b0 + j + 1) : idx.push(b0, b0 + j + 1, b0 + j);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    g.computeVertexNormals();
+    // 绕向检查：底面（第一个面）中段的法线应朝 −z；反了就把所有三角形翻过来
+    const nz0 = g.attributes.normal.getZ(N);
+    if (nz0 > 0) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } g.computeVertexNormals(); }
+    return g;
+  }
+  /* 倾斜的子 Frame（Frame.sub 只能转 y） */
+  const tiltF = (f, x, y, z, rx, ry, rz) => new MMG.Frame(f.kit, f.m.clone().multiply(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx || 0, ry || 0, rz || 0, 'YXZ')), new THREE.Vector3(1, 1, 1))));
+  /* 一只滑雪板：板尾在 (x, y, z)，o.lean 向 −z 倾（靠墙），o.ry / o.rz 转向；o.bind = false 不装固定器。返回板的 Frame */
+  P.ski = (f, x, y, z, o = {}) => {
+    const L = o.L || 2.0, w = o.w || .074, th = o.th || .017, mat = o.mat || 'lightWood', rise = o.rise != null ? o.rise : SKI_RISE;
+    const sf = tiltF(f, x, y, z, -(o.lean || 0), o.ry, o.rz);
+    sf.geom(skiGeo(L, w, th, rise), mat, 0, 0, 0, { local: true });
+    if (o.bind !== false) {
+      const s0 = L * .37, top = th * .75, hw = w * .97 / 2;           // 固定器一段的板面高度与半宽（这一段厚度、宽度不变）
+      wb(sf, w * .74, .27, .013, o.pad || 'leatherRed', 0, s0, top - .0005);                                       // 脚踏皮垫（高出板面 6mm）
+      const s1 = s0 + .21;
+      [-1, 1].forEach(k => {
+        sf.box(.012, .075, .04, 'iron', k * hw, s1, top);                                              // 趾铁的两片侧板（压进板里）
+        sf.box(.012, .05, .04, 'leather', k * (hw + .009), s1 + .012, top + .015);                      // 脚尖皮带的两侧
+        sf.cyl(.005, .005, .016, 'brass', k * (hw + .012), s1 + .068, top + .008, { rz: k * PI / 2, seg: 6 });   // 侧板上的铆钉
+      });
+      sf.box(2 * hw + .042, .05, .01, 'leather', 0, s1 + .012, top + .035);                                // 跨过脚尖的皮带
+      sf.box(.022, .03, .008, 'brass', -.012, s1 + .022, top + .042);                                         // 皮带扣
+      // 脚跟皮带：松着搭在板面上，从两侧绕到脚踏垫后面
+      { const hp = [[-(hw + .016), s1 + .02, top + .02, .0045], [-(hw + .016), s0 + .1, top + .016, .0045]], rx = hw + .016;
+        for (let i = 0; i <= 8; i++) { const a = i / 8 * PI; hp.push([-rx * Math.cos(a), s0 + .04 - .085 * Math.sin(a), top + .016 - .008 * Math.sin(a), .0045]); }
+        hp.push([hw + .016, s0 + .1, top + .016, .0045], [hw + .016, s1 + .02, top + .02, .0045]);
+        sw(sf, hp, 'leather', { seg: 5 }); }
+    }
+    // 板头的小铜片：贴着翘起的板面（板面法线方向抬高 6mm）
+    { const t = .955, sl = 2 * rise * (t - .8) / .04 / L, a = Math.atan(sl), u = th * lerpTab(SKI_T, t) / 2 + .003;
+      sf.box(w * .3, .016, .006, 'brassAged', 0, t * L - Math.sin(a) * u, skiZ(t, rise) + Math.cos(a) * u, { rx: a }); }
+    return sf;
+  };
+  /* 一根滑雪杖：竹竿、竹节、皮握把与腕带、藤编的雪轮（四根皮条连到竿上）、铁尖 */
+  P.skiPole = (f, x, y, z, o = {}) => {
+    const L = o.L || 1.32, sf = tiltF(f, x, y, z, -(o.lean || 0), o.ry, o.rz);
+    sf.cone(.0075, .05, 'iron', 0, .05, 0, { rx: PI, seg: 6 }); sf.cyl(.0108, .0108, .045, 'iron', 0, .03, 0, { seg: 6 });           // 铁尖与箍
+    sf.cyl(.0095, .0115, L - .22, o.mat || '#9a7442', 0, .05, 0, { seg: 7 });                                                         // 竹竿
+    for (let k = 1; k < 5; k++) ring4(sf, .0118, .0022, o.mat || '#9a7442', 0, .06 + k * (L - .26) / 5, 0, { rx: PI / 2, seg: 8 }); // 竹节
+    sf.cyl(.016, .014, .17, 'leather', 0, L - .19, 0, { seg: 8 });                                                     // 握把
+    sw(sf, [[0, L - .03, .012, .003], [.03, L - .01, .02, .003], [.05, L - .1, .025, .003], [.04, L - .2, .02, .003], [.014, L - .16, .013, .003]], 'leather', { seg: 4, caps: false }); // 腕带
+    const by = .14;
+    ring4(sf, .068, .0045, '#a8874f', 0, by, 0, { rx: PI / 2, seg: 14 });                                                     // 雪轮
+    for (let k = 0; k < 4; k++) { const a = k * PI / 2 + .4; sf.box(.056, .004, .008, 'leather', Math.cos(a) * .04, by - .002, Math.sin(a) * .04, { ry: -a }); }
+    return sf;
+  };
+  /* 靠墙的滑雪板架：墙上一条挂板（1cm 离墙）带木栓分开每一副，地上一条挡脚木；o.pairs 副板（默认 2，最多 3），o.poles = false 不放雪杖。
+   * o.back：墙在本 Frame 的 z（默认 −0.125，即 F.against 的 depth 0.25）。整个架子宽 1.1m */
+  const SKI_MATS = ['lightWood', 'lightWood', 'walnut', 'redLacquer', '#3d5a44'];
+  P.skis = (f, o = {}) => {
+    const back = o.back != null ? o.back : -.125, n = Math.max(1, Math.min(3, o.pairs || 2)), r = fseed(f, 0, 0, 0), poles = o.poles !== false && n < 3;
+    const wood = o.wood || 'walnut', W = 1.1, zt = back + .175;               // 板尾离墙 17.5cm，板头靠在挂板上
+    wb(f, W, .11, .024, wood, 0, 1.42, back + .017);                           // 挂板
+    wb(f, W, .045, .07, wood, 0, 0, zt + .006);                                 // 地上的挡脚木（板尾落在它后面的槽里）
+    const x0 = -(n * .26 + (poles ? .14 : 0)) / 2 + .13;
+    const peg = px => { f.cyl(.013, .016, .12, wood, px, 1.475, back + .02, { rx: PI / 2, seg: 8 }); f.sphere(.019, wood, px, 1.475, back + .145, { seg: 8, seg2: 5 }); };
+    for (let k = 0; k <= n; k++) peg(x0 - .13 + k * .26);
+    for (let k = 0; k < n; k++) {
+      const cx = x0 + k * .26, mat = o.mat || SKI_MATS[Math.floor(((r * 7.3 + k * .37) % 1) * SKI_MATS.length)], L = 1.92 + ((r * 13 + k * .29) % 1) * .2;
+      const lean = Math.atan((zt - .02 - (back + .04)) / 1.475);   // 板底在挂板的高度靠在挂板上
+      [-1, 1].forEach(sd => P.ski(f, cx + sd * .056, .008, zt - .02, { lean, L, mat }));
+    }
+    if (poles) { const px = x0 + n * .26 - .02; [-1, 1].forEach(sd => P.skiPole(f, px + sd * .03, .005, zt - .03, { lean: Math.atan((zt - .03 - (back + .022)) / 1.3), rz: sd * .035, L: 1.3 })); }
   };
   P.suitcase = (f, o = {}) => {
     MMG.searchSpot(f, 'suitcase', { y: .25, z: .16 });
@@ -1764,8 +1853,9 @@ window.MMG = window.MMG || {};
       const x = (k - (per - 1) / 2) * gap;
       [[1.0, PI], [-1.0, 0]].forEach(([z, ry]) => {
         const s = f.sub(x, 0, z, ry);
-        P.zabuton(s.sub(0, 0, .3), 'clothIndigo');
-        const t = s.sub(0, 0, -.15);
+        // 坐垫在外侧、膳在坐垫前面（朝着两排之间的过道）：人跪坐在坐垫上，面前是自己的膳
+        P.zabuton(s.sub(0, 0, -.28), 'clothIndigo');
+        const t = s.sub(0, 0, .2);
         t.geom(extGeo(rrect(.5, .4, .03, 2), .02, 0), 'redLacquer', 0, .23, 0, { local: true, rx: -PI / 2 });
         wb(t, .52, .012, .42, 'blackLacquer', 0, .218, 0);
         [-1, 1].forEach(a => ex(t, [[-.18, 0], [.18, 0], [.17, .04], [.12, .07], [.14, .2], [-.14, .2], [-.12, .07], [-.17, .04]], .025, 'blackLacquer', a * .2, .02, 0, { ry: PI / 2 }));
@@ -1775,7 +1865,7 @@ window.MMG = window.MMG || {};
         t.cyl(.06, .05, .012, 'blueWhite', 0, top, -.1, { seg: 12 }); t.sphere(.02, '#c87040', 0, top + .02, -.1, { sy: .6, seg: 6 });
         t.cyl(.04, .035, .01, 'celadon', -.15, top, -.1, { seg: 10 }); t.cyl(.03, .025, .025, 'porcelain', .16, top, -.1, { seg: 10 });
         [-.008, .008].forEach(dz => t.box(.22, .006, .006, 'hinoki', .02, top + .012, .16 + dz, { ry: .05 })); t.box(.03, .01, .015, 'celadon', .13, top, .16);
-        seats.push({ p: f.world(x, 0, z * 1.28), face: f.angle() + ry, kneel: true });
+        seats.push({ p: f.world(x, 0, z * 1.28), face: f.angle() + ry, kneel: true, tray: t.world(0, 0, 0), mat: s.world(0, 0, -.28) }); // tray / mat：膳与坐垫的位置（聚会的布置要避开）
       });
     }
     return seats;

@@ -37,6 +37,8 @@ window.MMG = window.MMG || {};
 
   /* ---------- 调色板 ---------- */
   MMG.PALETTES = {
+    // 见取图 / 小地图专用：Endesga 32 里纸面与墨色的那几种（没有灰蓝）。字边缘的过渡色落到褐色上，像墨迹，不发蓝
+    endesgaPaper: ['181425', '3e2731', '733e39', 'a22633', 'e43b44', 'b86f50', 'c28569', 'e4a672', 'e8b796', 'ead4aa', 'ffffff', 'fee761', 'f6757a', 'feae34', '3e8948', '124e89', '262b44'],
     endesga32: ['be4a2f', 'd77643', 'ead4aa', 'e4a672', 'b86f50', '733e39', '3e2731', 'a22633', 'e43b44', 'f77622', 'feae34', 'fee761', '63c74d', '3e8948', '265c42', '193c3e',
       '124e89', '0099db', '2ce8f5', 'ffffff', 'c0cbdc', '8b9bb4', '5a6988', '3a4466', '262b44', '181425', 'ff0044', '68386c', 'b55088', 'f6757a', 'e8b796', 'c28569']
   };
@@ -282,10 +284,13 @@ window.MMG = window.MMG || {};
       const scene = this.scene = new THREE.Scene();
       MMG.setTexRng(MMG.rng(C.seed + '|tex'));
       this.kit = new MMG.Kit(scene); this.kit.seed = C.seed;
+      this.kit.needExt = C.plan.needExt || []; // 剧情要求的“开向院子的门”（buildRooms 里补上）
       C.loc.build(this.kit, C.plan);
       this.placeClues();
       this.placeItems();
+      if (MMG.events && MMG.events.prepare) MMG.events.prepare(this); // 聚会的布置（茶车、筝、圆桌……）
       this.kit.finalize();
+      if (MMG.TRICKSET) MMG.TRICKSET.after(this); // 案发后才出现的布置先藏起来
       this.applyCutaway();
       this.setupSky();
       this.setupLights();
@@ -495,7 +500,7 @@ window.MMG = window.MMG || {};
       const ls = this.lampScale != null ? this.lampScale : 1;
       // 镜头切换（过场、传送）后的第一刻：直接换灯，不做淡入淡出
       const snap = this._lampSnap > 0; if (snap) this._lampSnap--;
-      const target = a => want.has(a) ? a.intensity * ls * (a.outdoor ? this.outdoorLamp || 1 : 1) : 0;
+      const target = a => want.has(a) && (!a.ev || this.evLit) ? a.intensity * ls * (a.outdoor ? this.outdoorLamp || 1 : 1) : 0; // ev：聚会用的灯（降灵会的蜡烛、百物语的行灯），只在那时点着
       // 本房间的灯若在排队，抢占一个最不重要的槽位（正在淡出的、或离得最远的非本房间灯）
       for (const a of queue.slice()) {
         if (!(this._lampRoom && a.room === this._lampRoom) && !snap) continue;
@@ -520,7 +525,8 @@ window.MMG = window.MMG || {};
         let out = u.cur;
         // 烛火 / 炉火的摇曳用平滑噪声，不用每帧随机数
         if (a.flicker) out *= .86 + Math.sin(this.t * 7.3 + a.x) * .05 + Math.sin(this.t * 13.1 + a.z * 1.7) * .04 + Math.sin(this.t * 2.1 + a.x * .3) * .03;
-        L.intensity = out * (this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗
+        L.intensity = out * (a.ev ? 1 : this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗（聚会自己的灯除外）
+        L.color.set(a.color); if (this.lampTint && !a.ev) L.color.lerp(this.lampTint, .55); // 百物语：青光
       }
     }
     snapLights() { this._lampSnap = 2; this.lampTimer = 0; }
@@ -653,9 +659,9 @@ window.MMG = window.MMG || {};
         [/十字弓/, r => { const fr = F.onWall(kit, r, 1.0); if (!fr) return null; P.crossbow(fr, 1.8); return fr.world(0, 0, .6); }],
         [/国际象棋|棋子/, r => { const fr = F.against(kit, r, .8, { depth: .7 }); if (!fr) return null; P.chessTable(fr); fr.box(.08, .04, .08, 'black', .4, .72, .1); return fr.world(0, 0, .7); }],
         [/鹿角/, r => { const fr = F.onWall(kit, r, .6); if (!fr) return null; P.deerHead(fr, 2.3); return fr.world(0, 0, .6); }],
-        [/滑雪板/, r => { const fr = F.against(kit, r, 1.1, { depth: .2 }); if (!fr) return null; P.skis(fr); return fr.world(0, 0, .5); }],
+        [/滑雪板/, r => { if (C.loc.weather.storm !== 'snow') return null; const fr = F.against(kit, r, 1.1, { depth: .25, blockDecor: true }); if (!fr) return null; P.skis(fr, { pairs: 1 }); return fr.world(0, 0, .5); }], // 没有雪的地方不放滑雪板
         [/设计图|图纸/, r => { const fr = F.against(kit, r, 1.2, { depth: .7 }); if (!fr) return null; P.table(fr, { w: 1.2, d: .7 }); D.blueprint(fr.sub(0, .76, 0)); return fr.world(0, 0, .6); }],
-        [/人偶/, r => { const fr = F.against(kit, r, .5, { depth: .5 }); if (!fr) return null; P.doll(fr); P.doll(fr.sub(.6, 0, 0)); return fr.world(.3, 0, .6); }],
+        [/人偶/, r => { const fr = F.against(kit, r, 1.1, { depth: .5 }); if (!fr) return null; P.doll(fr.sub(-.3, 0, 0)); P.doll(fr.sub(.3, 0, 0)); return fr.world(0, 0, .6); }], // 两个人偶都在占下的位置里（以前第二个摆到位置外面，会和别的家具重叠）
         [/一模一样的房门/, r => { const fr = F.onWall(kit, r, .4); if (!fr) return null; fr.box(.3, .12, .02, 'brass', 0, 1.6, .02); return fr.world(0, 0, .5); }],
         [/古镜|镜/, r => { const fr = F.onWall(kit, r, .9); if (!fr) return null; P.mirror(fr, { w: .6, h: .8, y: 1.2 }); return fr.world(0, 0, .6); }],
         [/石灯笼/, () => null],
@@ -678,11 +684,11 @@ window.MMG = window.MMG || {};
         const m = C.t1 || 0; this.stageClock.userData.setTime(Math.floor(m / 60) % 12, m % 60);
       }
       // 犯罪现场的门：被撞开
-      if (C.gen.tricks.some(t => ['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage'].includes(t.id))) {
+      if (C.gen.tricks.some(t => ['thread', 'timelag', 'firstfinder', 'keyswap', 'fakesuicide', 'remote', 'architecture', 'passage'].includes(t.id))) { // 心理密室是砸窗进去的，门没有撞
         C.brokenDoor = true;
       }
-      if (C.gen.tricks.some(t => t.id === 'passage')) [crime, kit.roomById[C.secondRoom.id]].forEach(r => { if (!r) return; const p = freeSpot(kit, r, MMG.rng('trap' + r.id), []); kit.f.box(.9, .02, .9, 'darkTimber', p.x, r.y, p.z); kit.f.box(.08, .02, .04, 'iron', p.x + .3, r.y + .02, p.z); });
-      if (C.gen.tricks.some(t => t.id === 'remote')) { const w = MMG.F.onWall(kit, crime, .6, {}); if (w) w.box(.45, .3, .03, 'iron', 0, crime.h - .5, .02); }
+      // 诡计需要的布置（暗门书架、人偶、通风口、雪地上的脚印……）：tricksets.js
+      if (MMG.TRICKSET) MMG.TRICKSET.build(this);
     }
 
     /* ================= 人物 ================= */
@@ -952,35 +958,49 @@ window.MMG = window.MMG || {};
           if ((k.dur || 6) > 1.5) {
             if (k.from) k.from = this.fitCam(r, k.look, k.from.clone());
             if (k.to) k.to = this.fitCam(r, k.look, k.to.clone());
+            // 镜头从 from 移到 to 的路上不能穿过家具（两端都合格、中间却从书架顶上穿过去的情况）：不行就原地不动
+            if (k.from && k.to && !this.camPathOk(r, k.look, k.from, k.to)) k.to = k.from.clone();
           }
         }
       }
     }
     /* 室内机位：在房间里、离墙与家具至少 0.45m、与被拍对象之间没有墙 */
+    camPathOk(room, look, a, b) {
+      for (const t of [.2, .4, .6, .8]) { const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t; if (!MMG.pip(x, z, room.poly) || this.camClear(room, x, z) < .3) return false; }
+      return true;
+    }
+    camClear(room, x, z) {
+      const kit = this.kit, y0 = room.y + .2, y1 = room.y + 2.8;
+      let d = 1.6;
+      const P = room.poly;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, z, P[j][0], P[j][1], P[i][0], P[i][1]));
+      for (const s of kit.nearby(x, z)) {
+        if (s.y0 != null && (s.y1 < y0 || s.y0 > y1)) continue;
+        d = Math.min(d, (s.ax !== undefined ? segD(x, z, s.ax, s.az, s.bx, s.bz) : Math.hypot(x - s.x, z - s.z)) - s.r);
+      }
+      // 家具的占地（有些高家具只有占地、没有碰撞线段）
+      for (const f of kit.foot || []) { if (Math.abs(f.y - room.y) > .6) continue; if (MMG.pip(x, z, f.pts)) return 0; }
+      return d;
+    }
     fitCam(room, look, p) {
       const kit = this.kit, y0 = room.y + .2, y1 = room.y + 2.8;
-      const clear = (x, z) => {
-        let d = 1.6;
-        const P = room.poly;
-        for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, z, P[j][0], P[j][1], P[i][0], P[i][1]));
-        for (const s of kit.nearby(x, z)) {
-          if (s.y0 != null && (s.y1 < y0 || s.y0 > y1)) continue;
-          d = Math.min(d, (s.ax !== undefined ? segD(x, z, s.ax, s.az, s.bx, s.bz) : Math.hypot(x - s.x, z - s.z)) - s.r);
-        }
-        return d;
-      };
+      const clear = (x, z) => this.camClear(room, x, z);
       const free = (x, z) => kit.rayBlock(look.x, look.z, x, z, room.y) >= .97;
       if (MMG.pip(p.x, p.z, room.poly) && clear(p.x, p.z) >= .45 && free(p.x, p.z)) return p;
       const d0 = Math.max(2, Math.min(4.5, Math.hypot(p.x - look.x, p.z - look.z))), a0 = Math.atan2(p.x - look.x, p.z - look.z);
-      let best = null, bs = -1e9;
-      for (let i = 0; i < 24; i++) for (const sc of [1, .8, .62, .45]) {
-        const a = a0 + i / 24 * PI * 2, d = d0 * sc, x = look.x + Math.sin(a) * d, z = look.z + Math.cos(a) * d;
-        if (!MMG.pip(x, z, room.poly)) continue;
-        const c = clear(x, z); if (c < .4 || !free(x, z)) continue;
-        const sc2 = Math.min(c, 1.4) + Math.cos(a - a0) * .5 + sc * .6;
-        if (sc2 > bs) { bs = sc2; best = new THREE.Vector3(x, p.y, z); }
+      // 小而满的房间（土藏、书房）找不到合格的机位时，逐步放宽：离家具近一点、看不全也行——总比镜头落在柜子里好
+      for (const [thr, needFree] of [[.4, true], [.22, true], [.22, false], [.06, false]]) {
+        let best = null, bs = -1e9;
+        for (let i = 0; i < 24; i++) for (const sc of [1, .8, .62, .45, .3]) {
+          const a = a0 + i / 24 * PI * 2, d = d0 * sc, x = look.x + Math.sin(a) * d, z = look.z + Math.cos(a) * d;
+          if (!MMG.pip(x, z, room.poly)) continue;
+          const c = clear(x, z); if (c < thr || (needFree && !free(x, z))) continue;
+          const sc2 = Math.min(c, 1.4) + Math.cos(a - a0) * .5 + sc * .6;
+          if (sc2 > bs) { bs = sc2; best = new THREE.Vector3(x, p.y, z); }
+        }
+        if (best) return best;
       }
-      return best || p;
+      return p;
     }
     endCine(lookAt) {
       this.cam.cine = null;
@@ -1373,6 +1393,23 @@ window.MMG = window.MMG || {};
   MMG.Labels = Labels;
 
   /* ================= 小地图 ================= */
+  /* 见取图（像素风界面）的颜色：原来的颜色 → Endesga 32 里的颜色（纸面风格：米色、褐色、红；不用灰蓝） */
+  const MAP_PAL = {
+    '#dcd2bb': '#e8b796',   // 屋外
+    '#e7c4b8': '#f6757a',   // 现场
+    '#f6edd6': '#ffffff',   // 你所在的房间
+    '#efe0a8': '#fee761',   // 目的地
+    '#cfc4ab': '#e4a672',   // 未探索（像素风下不画斜线，只用这个颜色区分）
+    '#e9dfc6': '#ead4aa',   // 已探索
+    '#efe6d1': '#ffffff',   // 门
+    '#2a2017': '#181425',   // 房间名
+    '#b0281d': '#a22633',   // ✕、伏笔圈、遗体
+    'rgba(176,40,29,.85)': '#a22633', // 路线
+    '#2d6a3e': '#3e8948',   // 找到的线索
+    '#6f8fb5': '#124e89',   // 华生
+    '#5a4632': '#3e2731',   // 人、人名
+    '#d23c2c': '#e43b44'    // 你
+  };
   class Minimap {
     constructor(w) { this.w = w; this.c = document.getElementById('minimap'); this.x = this.c.getContext('2d'); this.frame = 0; }
     draw(big, level) {
@@ -1389,10 +1426,45 @@ window.MMG = window.MMG || {};
       } else { S = 5; cx = pp.x; cz = pp.z; }
       const X = px => W / 2 + (px - cx) * S, Z = pz => H / 2 + (pz - cz) * S;
       if (big) this.last = { cx, cz, S, W, H };
+      // 像素风界面：见取图用调色板（Endesga 32）里的颜色直接画，最后不抖动地取最近色——
+      // 以前用抖动套色，米色的房间和斜线变成满屏的粉绿蓝杂点，字也被抖散，看不清
+      const RT = !!(MMG.retro && MMG.retro.on);
+      const PX = col => (RT && big && MAP_PAL[col]) || col;
+      // 像素字在 2 倍尺寸下画、再缩小一半：字的位置对齐到偶数像素，缩小后笔画正好落在整像素上
+      // 像素风：地图本身按 2 倍像素画、再缩小套色；字不跟着缩放——套色之后，用 12px 像素字按原生大小（1 个字体像素 = 1 个画布像素）贴上去，
+      // 先在小画布上画、按透明度二值化成实心墨色，所以笔画一定落在整像素上，不发糊。halo：人名带一圈米色描边，压在墙线、门上也看得清
+      const later = [];
+      const ptext = (t, px, py, fs, halo) => {
+        if (!RT) { x.fillText(t, px, py); return; }
+        later.push({ t, px, py, ink: x.fillStyle, halo });
+      };
+      const drawLater = () => {
+        const fam = MMG.retro.font12, n = 12;
+        const tc = MMG._mapTxt || (MMG._mapTxt = document.createElement('canvas')), tx = tc.getContext('2d', { willReadFrequently: true });
+        const stamp = (t, ink) => {
+          tx.font = `${n}px "${fam}"`; const tw = Math.ceil(tx.measureText(t).width) + 4, th = n + 4;
+          if (tc.width < tw || tc.height < th) { tc.width = Math.max(tc.width, tw); tc.height = Math.max(tc.height, th); }
+          tx.clearRect(0, 0, tc.width, tc.height); tx.font = `${n}px "${fam}"`; tx.textBaseline = 'top'; tx.textAlign = 'left'; tx.fillStyle = '#000'; tx.fillText(t, 2, 2);
+          const ir = parseInt(ink.slice(1, 3), 16), ig = parseInt(ink.slice(3, 5), 16), ib = parseInt(ink.slice(5, 7), 16);
+          const img = tx.getImageData(0, 0, tw, th), d = img.data;
+          for (let i = 0; i < d.length; i += 4) { const on = d[i + 3] >= 100; d[i] = ir; d[i + 1] = ig; d[i + 2] = ib; d[i + 3] = on ? 255 : 0; }
+          tx.putImageData(img, 0, 0);
+          return [tw, th];
+        };
+        x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingEnabled = false; x.globalCompositeOperation = 'source-over';
+        later.forEach(l => {
+          let [tw, th] = l.halo ? stamp(l.t, '#ead4aa') : [0, 0];
+          const at = (w0, h0) => [Math.round(l.px - w0 / 2), Math.round(l.py - h0 / 2)];
+          if (l.halo) { const [ax, ay] = at(tw, th); [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([dx, dy]) => x.drawImage(tc, 0, 0, tw, th, ax + dx, ay + dy, tw, th)); }
+          [tw, th] = stamp(l.t, l.ink); const [ax, ay] = at(tw, th);
+          x.drawImage(tc, 0, 0, tw, th, ax, ay, tw, th);
+        });
+        x.restore();
+      };
       const visited = MMG.game && MMG.game.visited;
       x.clearRect(0, 0, W, H);
       x.save();
-      if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = 'rgba(10,8,6,.78)'; x.fillRect(0, 0, W, H); }
+      if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = PX('rgba(10,8,6,.78)'); x.fillRect(0, 0, W, H); }
       const C = w.C;
       // 只画当前楼层（楼梯间在每一层都画出来）
       const pr = w.playerRoom, lv = level != null ? level : (pr && !pr.outdoor ? (pr.ramp ? nearestLevel(kit, w.player.pos.y) : pr.level || 0) : 0);
@@ -1405,11 +1477,11 @@ window.MMG = window.MMG || {};
         const isCrime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
         const unk = visited && !r.outdoor && !visited.has(r.id);
         const dest = MMG.game && MMG.game.wp && MMG.game.wp.room === r;
-        if (big) { x.fillStyle = r.outdoor ? '#dcd2bb' : isCrime ? '#e7c4b8' : r === w.playerRoom ? '#f6edd6' : dest ? '#efe0a8' : unk ? '#cfc4ab' : '#e9dfc6'; x.fill(); if (unk) { x.save(); x.clip(); x.strokeStyle = 'rgba(42,32,23,.16)'; x.lineWidth = 1; for (let k = -H; k < W; k += 9) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); } x.restore(); } x.strokeStyle = '#2a2017'; x.lineWidth = 2.5; x.stroke(); }
-        else { x.fillStyle = r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'; x.fill(); x.strokeStyle = 'rgba(201,164,99,.55)'; x.lineWidth = 1; x.stroke(); }
+        if (big) { x.fillStyle = PX(r.outdoor ? '#dcd2bb' : isCrime ? '#e7c4b8' : r === w.playerRoom ? '#f6edd6' : dest ? '#efe0a8' : unk ? '#cfc4ab' : '#e9dfc6'); x.fill(); if (unk && !RT) { x.save(); x.clip(); x.strokeStyle = PX('rgba(42,32,23,.16)'); x.lineWidth = 1; for (let k = -H; k < W; k += 9) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); } x.restore(); } x.strokeStyle = PX('#2a2017'); x.lineWidth = 2.5; x.stroke(); }
+        else { x.fillStyle = PX(r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'); x.fill(); x.strokeStyle = PX('rgba(201,164,99,.55)'); x.lineWidth = 1; x.stroke(); }
       });
       // 门
-      kit.portals.forEach(l => { if (l.kind === 'open') return; const ra = kit.roomById[l.a]; if (ra && !onLv(ra)) return; x.fillStyle = big ? '#efe6d1' : 'rgba(10,8,6,.9)'; x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
+      kit.portals.forEach(l => { if (l.kind === 'open') return; const ra = kit.roomById[l.a]; if (ra && !onLv(ra)) return; x.fillStyle = PX(big ? '#efe6d1' : 'rgba(10,8,6,.9)'); x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
       // 房间名
       if (big) {
         x.textAlign = 'center'; x.textBaseline = 'middle';
@@ -1418,25 +1490,25 @@ window.MMG = window.MMG || {};
           if (r.outdoor && !r.floor) return;
           const [w0, d0] = [r.bb[2] - r.bb[0], r.bb[3] - r.bb[1]];
           const RT = MMG.retro && MMG.retro.on;
-          // 像素风：用像素字的整两倍（画完后整张缩小一半套调色板，字正好落回原生像素）
-          const fs = RT ? (S * Math.min(w0, d0) * .22 >= 22 ? 24 : 20) : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
-          x.font = RT ? `${fs}px "${fs === 24 ? MMG.retro.font12 : MMG.retro.font10}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = '#2a2017';
+          // 像素风：房间名一律用 12px 像素字、原生大小（套色之后再贴，见 drawLater）
+          const fs = RT ? 12 : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
+          x.font = RT ? `12px "${MMG.retro.font12}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = PX('#2a2017');
           const name = r.name || '';
           const lines = name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
-          lines.forEach((ln, i) => x.fillText(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * fs * 1.1));
-          if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = '#b0281d'; x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
+          lines.forEach((ln, i) => ptext(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * (RT ? 14 : fs * 1.2), fs));
+          if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = PX('#b0281d'); x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
         });
       }
       // 目的地路线
       if (this.w.wpPath && this.w.wpPath.length > 1) {
-        x.save(); x.strokeStyle = big ? 'rgba(176,40,29,.85)' : 'rgba(240,200,120,.9)'; x.lineWidth = big ? 3 : 2; x.setLineDash([6, 5]);
+        x.save(); x.strokeStyle = PX(big ? 'rgba(176,40,29,.85)' : 'rgba(240,200,120,.9)'); x.lineWidth = big ? 3 : 2; x.setLineDash([6, 5]);
         x.beginPath(); this.w.wpPath.forEach(([px, pz], i) => (i ? x.lineTo : x.moveTo).call(x, X(px), Z(pz))); x.stroke(); x.restore();
       }
       // 线索提示（推理作家的“伏笔”、高中生的“直觉”）
       (C.clues || []).forEach(cl => {
         if (!cl.pos || (cl.spot ? !C.discovered : !cl.obj || !cl.obj.visible)) return;
-        if (cl.found) { x.fillStyle = big ? '#2d6a3e' : 'rgba(120,200,140,.9)'; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 4 : 2, 0, 7); x.fill(); }
-        else if (cl.hinted) { x.strokeStyle = '#b0281d'; x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
+        if (cl.found) { x.fillStyle = PX(big ? '#2d6a3e' : 'rgba(120,200,140,.9)'); x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 4 : 2, 0, 7); x.fill(); }
+        else if (cl.hinted) { x.strokeStyle = PX('#b0281d'); x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
       });
       // 人
       // 人按楼层画：只画站在这一层（所在房间的楼层；楼梯上取最近的一层；屋外算一楼）的人
@@ -1444,20 +1516,20 @@ window.MMG = window.MMG || {};
       Object.values(w.chars).forEach(ch => {
         if (lvOf(ch.root.position) !== lv) return;
         const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
-        x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
+        x.fillStyle = PX(!p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8');
         x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();
-        if (big && p.met) { x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.fillStyle = '#5a4632'; x.fillText(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 10); }
+        if (big && p.met) { x.font = MMG.retro && MMG.retro.on ? `12px "${MMG.retro.font12}"` : '11px serif'; x.fillStyle = PX('#5a4632'); ptext(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 12, 12, true); }
       });
       // 玩家
       x.save(); x.translate(X(pp.x), Z(pp.z)); x.rotate(-w.player.face + PI);
-      x.fillStyle = '#d23c2c'; x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(0, 2); x.lineTo(-5, 5); x.closePath(); x.fill();
+      x.fillStyle = PX('#d23c2c'); x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(0, 2); x.lineTo(-5, 5); x.closePath(); x.fill();
       x.restore();
       x.restore();
       if (!big) { // 视角扇形
-        x.strokeStyle = 'rgba(201,164,99,.5)'; x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
-        x.fillStyle = 'rgba(242,234,216,.8)'; x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
+        x.strokeStyle = PX('rgba(201,164,99,.5)'); x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
+        x.fillStyle = PX('rgba(242,234,216,.8)'); x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
       }
-      if (MMG.retro && MMG.retro.on) MMG.pixelateCanvas(c, 2); // 像素风界面：小地图与见取图也只用调色板颜色
+      if (RT) { MMG.pixelateCanvas(c, 2, { name: big ? 'endesgaPaper' : MMG.PAL.name, dither: 0, colors: 1, size: 2 }); drawLater(); } // 像素风界面：小地图与见取图只用调色板颜色（取最近色、不抖动）；字最后贴
     }
   }
   MMG.Minimap = Minimap;

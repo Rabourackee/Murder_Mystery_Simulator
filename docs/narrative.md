@@ -258,6 +258,7 @@ Write it neutral, or put the condition in front of the beat:
 | `[night]` / `[day]` | the clock is 18:30–06:00 / 06:00–18:30 |
 | `[pre]` / `[post]` | before / after the body is found |
 | `[loc:island]`, `[loc:village\|onsen]` | at that location |
+| `[cl:碎]`, `[!cl:碎]` | the case's closure paragraph (`C.closurePara`) matches / does not match the pattern (e.g. the island ferry smashed at the pier vs. gone until Wednesday) |
 | `[knew:key]` / `[!knew:key]` | the detective has / has not learned `key` |
 | `[+key]` | (marker) this beat tells the detective `key`; if the beat is skipped by its other conditions, `key` is recorded as withheld |
 

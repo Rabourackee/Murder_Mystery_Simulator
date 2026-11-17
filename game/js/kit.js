@@ -77,6 +77,7 @@ window.MMG = window.MMG || {};
     geom(g, mat, x, y, z, o) { return this._put(g, mat, x, y, z, o); }
     /* 家具占地：长方形碰撞 */
     block(w, d, cx, cz) {
+      if (this.kit.noBlock) return; // 隐藏的布置（案发后才出现的翻倒的椅子等）不挡路
       const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => this.world(x + (cx || 0), 0, z + (cz || 0)));
       const y0 = pts[0].y; // 只在家具所在楼层阻挡
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn', y0 - .3, y0 + 2.2); }
@@ -148,6 +149,7 @@ window.MMG = window.MMG || {};
     }
     add(g, matKey, o) {
       o = o || {};
+      if (this.forceLayer && !o.layer) o = Object.assign({}, o, { layer: this.forceLayer }); // 案发后才出现的布置（tricksets.js）：先放进单独的层，平时隐藏
       const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
       if (!o.local && !(mat.userData && mat.userData.localUV)) worldUV(g, o.vOff);
       if (g.index === null) g = g; // all generators are indexed
@@ -565,6 +567,32 @@ window.MMG = window.MMG || {};
       kit.rooms.push(r); kit.roomById[r.id] = r;
       r.links = [];
     });
+    /* 0. 剧情要求“开向院子的门”（雪地足迹）：现场没有通往屋外的门时，在它最长的一段外墙中间开一扇 */
+    (kit.needExt || []).forEach(id => {
+      const R = rooms.find(r => r.id === id);
+      if (!R || R.outdoor || R.level > 0 || conns.some(c => (c.a === id && c.b === '@ext') || (c.b === id && c.a === '@ext'))) return;
+      let best = null;
+      const P = R.poly;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1.8) continue;
+        const dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L, ov = [];
+        rooms.forEach(B => {
+          if (B === R || B.outdoor || !vOverlap(R, B)) return;
+          const Q = B.poly;
+          for (let j = 0; j < Q.length; j++) {
+            const r0 = Q[j], r1 = Q[(j + 1) % Q.length];
+            if (Math.abs((r0[0] - p[0]) * dz - (r0[1] - p[1]) * dx) > EPS || Math.abs((r1[0] - p[0]) * dz - (r1[1] - p[1]) * dx) > EPS) continue;
+            const t0 = (r0[0] - p[0]) * dx + (r0[1] - p[1]) * dz, t1 = (r1[0] - p[0]) * dx + (r1[1] - p[1]) * dz;
+            ov.push([Math.max(0, Math.min(t0, t1)), Math.min(L, Math.max(t0, t1))]);
+          }
+        });
+        ov.sort((u, v) => u[0] - v[0]);
+        let t = 0; const free = [];
+        ov.forEach(([a, b]) => { if (a > t) free.push([t, a]); t = Math.max(t, b); }); if (t < L) free.push([t, L]);
+        free.forEach(([a, b]) => { if (b - a >= 1.8 && (!best || b - a > best.len)) best = { len: b - a, x: p[0] + dx * (a + b) / 2, z: p[1] + dz * (a + b) / 2 }; });
+      }
+      if (best) conns.push({ a: id, b: '@ext', kind: 'door', w: .9, h: Math.min(2.2, R.h - .4), near: [best.x, best.z], yard: true });
+    });
     /* 1. 每条边切分成与邻居共享的区间 */
     const runs = [];
     rooms.forEach(A => {
@@ -747,7 +775,7 @@ window.MMG = window.MMG || {};
     if (c.linkAt) at = Math.max(0, Math.min(L, (c.linkAt[0] - w.ax) * dx + (c.linkAt[1] - w.az) * dz)); // 指定导航点的位置
     const x = w.ax + dx * at, z = w.az + dz * at;
     const sA = sideOf(w, A);
-    const link = { x, z, nx: nx * sA, nz: nz * sA, a: A.id, b: B ? B.id : '@ext', kind: c.kind, conn: c, width: op ? op.w : L };
+    const link = { x, z, nx: nx * sA, nz: nz * sA, a: A.id, b: B ? B.id : '@ext', kind: c.kind, conn: c, width: op ? op.w : L, wall: w }; // wall.t（墙厚）在墙建好后才有
     A.links.push(link);
     if (B) B.links.push(link);
     kit.portals.push(link);

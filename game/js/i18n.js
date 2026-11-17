@@ -225,6 +225,7 @@ MMG.STR.zh = {
     dawnTitle: '黎明', dawnText: '东方的天空渐渐发白。风暴过去了，救援的船（车）就快到了。在那之前——',
     gather: '{D}请所有人到{room}集合。', reveal: '解决篇', timeUp: '时间到了。',
     heard: '{t}前后，你在半梦半醒之间，似乎听到了{s}。风声太大，你没能确定。',
+    morningAfter: '天亮了。宅子里的人陆续起来，走廊上响起了脚步声和说话声。',
     sounds: ['一声沉闷的响动', '有人在走廊里放轻脚步走过的声音', '什么东西倒在地板上的声音', '一扇门被轻轻关上的声音', '短促的、像是被捂住的叫声'],
     quietNight: '第一夜平安无事地过去了。只有风声，一直没有停。', morningTitle: '第二日 · 清晨', breakfast: '早餐时分', breakfastText: '一夜之间，积雪（积水）又深了几分。众人在{room}围坐，谁都没有提起昨晚的事。',
     retire: '我要在{room}待一会儿。谁也不许来打扰——听清楚了吗？', heardDay: '{t}前后，屋子深处传来了{s}。', screamDay: '一声尖叫划破了午后的寂静。',
@@ -262,6 +263,7 @@ MMG.STR.zh.narr = {
 };
 
 /* 趣味互动（fun.js）：准星提示、对话里的选项、旁白与旁人的反应。只写放在任何地点、任何时刻都成立的话（不写天气、钟点） */
+MMG.STR.zh.ts = { dollSign: '人形 七体' }; // tricksets.js：人偶屋门边的木牌
 MMG.STR.zh.fun = {
   prompt: { sit: '坐下', kneel: '跪坐', piano: '弹一曲', phone: '打电话', wind: '上发条', phono: '放唱片', soak: '泡汤', sleep: '睡一觉', drink: { tea: '喝杯茶', sake: '斟一杯酒', spirit: '倒一杯酒' } },
   role: { piano: '钢琴', phono: '留声机', phone: '电话', soak: '温泉', sleep: '床铺', wind: { doll: '机关人偶', box: '八音盒' }, drink: { tea: '茶', sake: '酒', spirit: '洋酒' } },

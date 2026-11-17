@@ -19,7 +19,7 @@ window.MMG = window.MMG || {};
    * o.pose：'sit' | 'kneel'；o.r / o.reach：准星的容差与可用距离；o.attach：挂到同一件家具的搜查点上；o.data：各自的数据 */
   MMG.useSpot = function (f, kind, o) {
     o = o || {};
-    const kit = f && f.kit; if (!kit) return null;
+    const kit = f && f.kit; if (!kit || kit.noBlock) return null; // 隐藏的布置不能用
     const a = f.angle() + (o.face || 0), p = f.world(o.x || 0, o.y != null ? o.y : .5, o.z || 0);
     const seats = (o.seats || []).map(([sx, sz]) => ({ p: f.world(sx, 0, sz), face: a }));
     const u = { kind, x: p.x, y: p.y, z: p.z, face: a, seats, pose: o.pose || 'sit', r: o.r || .34, reach: o.reach || 1.9, attach: !!o.attach, data: o.data || {} };
