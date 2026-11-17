@@ -3,10 +3,11 @@
      因为 file:// 下浏览器不允许载入本地 ES 模块；
    - Google Fonts 与 Fusion Pixel 像素字体换成本地文件（Fontsource 包），只保留 woff2；
    - 只复制 index.html 真正引用的脚本和样式（诡计构筑所与开发工具不进包）；
-   - 在页面里写入版本号（git 提交 + 日期），控制台 [build] 一行可以看到。
+   - 在页面里写入版本号（git 标签 + 提交 + 日期），控制台 [build] 一行可以看到。
    构建时需要联网一次（npm 下载 esbuild、three、字体，缓存在 tools/.pkg-cache/），之后的包完全离线。
 
-   用法：npm run package              构建 dist/honkaku-casebook/ 和 dist/honkaku-casebook-<日期>-<提交>.zip
+   发正式版：先 git tag -a v0.2 -m "Version 0.2"，再 npm run package，得到 dist/honkaku-casebook-v0.2.zip。
+   用法：npm run package              构建 dist/honkaku-casebook/ 和 zip（打了标签：-<标签>.zip，否则 -<日期>-<提交>.zip）
          npm run package -- --check   另外用无头 Chrome / Edge 断网打开 file:// 包，开一局并检查报错
          npm run package -- --no-zip  只出文件夹 */
 import fs from 'node:fs';
@@ -126,7 +127,14 @@ const git = c => { try { return execSync('git ' + c, { cwd: ROOT, stdio: ['ignor
 const commit = git('rev-parse --short HEAD') || 'nogit', branch = git('rev-parse --abbrev-ref HEAD');
 const dirty = git('status --porcelain') ? '+dirty' : '';
 const now = new Date(), day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`, stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-const build = `${commit}${dirty} ${branch} ${stamp} UTC`;
+// 版本号来自 git 标签：进包的文件（index.html、js/、game/）和最近的标签（如 v0.1）完全一样时是正式版，
+// zip 就叫 honkaku-casebook-v0.1.zip（只改了 tools/ 等不进包的文件不算）；
+// 否则是测试中间版，显示 git describe（如 v0.1-3-gabc1234），zip 名带日期和提交
+const SHIP = 'index.html js game';
+const tag = git('describe --tags --abbrev=0');
+const release = tag && !git('status --porcelain -- ' + SHIP) && !git(`diff --name-only ${tag} -- ${SHIP}`) ? tag : '';
+const version = release || (git('describe --tags') || commit) + dirty;
+const build = release ? `${release} (${git(`rev-parse --short ${tag}~0`)} ${stamp} UTC)` : `${version} (${commit}${dirty} ${branch} ${stamp} UTC)`;
 const left = [...html.matchAll(/(?:src|href)="(https?:\/\/[^"]+)"/g)].map(m => m[1]);
 if (left.length) throw new Error('打包后的 index.html 还引用外部地址：\n  ' + left.join('\n  '));
 html = html.replace(/<meta charset="utf-8">/, `$&\n<meta name="build" content="${build}">`)
@@ -134,7 +142,7 @@ html = html.replace(/<meta charset="utf-8">/, `$&\n<meta name="build" content="$
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 
 fs.writeFileSync(path.join(OUT, 'README.txt'), '\ufeff' + [
-  '本格事件簿 · Honkaku Casebook 3D —— 测试版',
+  `本格事件簿 · Honkaku Casebook 3D ${version} —— 测试版`,
   `版本：${build}`,
   '',
   '怎么玩',
@@ -182,8 +190,9 @@ if (!flag('no-zip')) {
   }
   const cd = Buffer.concat(central), end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(all.length, 8); end.writeUInt16LE(all.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(off, 16);
-  const zipFile = path.join(DIST, `${NAME}-${day}-${commit}${dirty}.zip`);
-  for (const old of fs.readdirSync(DIST)) if (old.startsWith(NAME + '-') && old.endsWith('.zip')) fs.rmSync(path.join(DIST, old));
+  const zipFile = path.join(DIST, release ? `${NAME}-${release}.zip` : `${NAME}-${day}-${commit}${dirty}.zip`);
+  // 中间版的旧 zip 删掉，正式版（带标签的）留着
+  for (const old of fs.readdirSync(DIST)) if (old.startsWith(NAME + '-') && old.endsWith('.zip') && !/-v\d[\w.-]*\.zip$/.test(old)) fs.rmSync(path.join(DIST, old));
   fs.writeFileSync(zipFile, Buffer.concat([...parts, cd, end]));
   log(`zip ${rel(zipFile)}：${mb(fs.statSync(zipFile).size)}`);
 }
