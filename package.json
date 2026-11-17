@@ -5,6 +5,7 @@
   "scripts": {
     "zcheck": "node tools/zcheck.mjs",
     "zcheck:update": "node tools/zcheck.mjs --update-baseline",
-    "package": "node tools/package.mjs"
+    "package": "node tools/package.mjs",
+    "trailer": "node tools/trailer/trailer.mjs"
   }
 }
