@@ -464,7 +464,80 @@ window.MMG = window.MMG || {};
     return cards;
   };
   /* 聚会 / 晚餐：把“被害者的预告”换成完整的一场戏 */
-  R.eventCards = function (G, cards, kind) {
+  /* ---- 聚会的整场戏：由完整的「一段对话」（exchange）依次拼成，绝不把几个台词池里的单句穿插在一起 ----
+   * 文本在 N.table（zh-n-table.js）。一段 = beats 数组，或 { if: '标签,!标签', b: [beats] }（标签见 events.js E.feats）。
+   * 晚餐：入席（open）→ 席间闲谈（chat，按舞台）→ 一件小事（omen，按舞台）→ 预告（motive.announce）→ 追问（motive.clash）→ 散席（close）
+   * 其他聚会：开场（open）→ 正题（main）→ 一件小事（omen）→ 散场（close）
+   * 角色：V 主人；A 任意一位客人；B 尽量是家里人（知道这座房子的事）；K 第三位客人；{player} 演奏的人（只在叙述里提）
+   * 每张卡片带 unit（出自哪一段），tools/convcheck.cjs 据此检查有没有「没头没尾的单句」。 */
+  const exOk = (e, ft) => { const c = e && !Array.isArray(e) && e.if; return !c || String(c).split(',').every(k => { k = k.trim(); return k[0] === '!' ? !ft.has(k.slice(1)) : ft.has(k); }); };
+  R.exPick = function (C, pool, key, ft) {
+    const list = (pool || []).map((e, i) => ({ e, i })).filter(x => exOk(x.e, ft || new Set()));
+    if (!list.length) return null;
+    const x = MMG.rng(C.seed + '|ex|' + key).shuffle(list)[0];
+    return { beats: Array.isArray(x.e) ? x.e : x.e.b || [], id: key + '[' + x.i + ']' };
+  };
+  R.unit = (id, cards) => { cards.forEach(c => { c.unit = id; }); return cards; };
+  R.tableCards = function (G, kind, room, info, old) {
+    const C = G.C, TB = NB().table, E = MMG.events, D = Dg();
+    if (!TB || !E || !room) return null;
+    const st = E.style(C, room), loc = C.loc.id;
+    let ft; try { ft = E.feats(G, room, kind === 'short' ? 'dinner' : kind); } catch (e) { ft = new Set([st]); }
+    if (MMG.convFeats) ft = new Set([st].concat(MMG.convFeats)); // tools/convcheck.cjs：离线时指定场景里有什么
+    const meal = kind === 'dinner' || kind === 'short';
+    const bank = meal ? TB[kind] || {} : (TB[kind] || {})[st] || {};
+    const pools = meal ? { open: (bank.open || {})[st], chat: (bank.chat || {})[loc], close: (bank.close || {})[st] } : { open: bank.open, main: bank.main, close: bank.close };
+    const order = kind === 'dinner' ? ['open', 'chat', 'omen', 'ann', 'close'] : kind === 'short' ? ['open', 'ann', 'close'] : ['open', 'main', 'omen', 'close'];
+    if (order.some(k => k !== 'omen' && k !== 'ann' && !(pools[k] || []).length)) return null;
+    // 角色：演奏的人不参加对话；B 尽量是家里人
+    const pl = (info && info.player) || null;
+    const sus = C.suspects.filter(p => p.alive && p !== pl);
+    const r = MMG.rng(C.seed + '|table|' + kind);
+    const sh = r.shuffle(sus.slice());
+    const B = sh.find(p => R.insider(p)) || sh[0] || C.W;
+    // A 是来做客的人：先挑初来乍到的，其次是不住在这里的熟人（旧友、合伙人、律师、医生），再没有才随便挑一位
+    const rest = sh.filter(p => p !== B);
+    const A = rest.find(p => !R.insider(p)) || rest.find(p => /oldfriend|partner|lawyer|doctor/.test(p.rk || '')) || rest[0] || C.W;
+    const roles = { A, B, K: rest.find(p => p !== A) || null };
+    let extra = { room: room.name, player: (pl || C.V).name };
+    try { const ev = E.vars(G, kind === 'short' ? 'dinner' : kind, room, {}); extra = Object.assign({ inst: ev.inst, piece: ev.piece, item: ev.item }, extra); } catch (e) { /* 离线检查时没有场景 */ }
+    const out = [];
+    C.N.clash = null; // 旧拼法里随机挑的「一场小冲突」不算数；饭桌上有没有人追问，以下面的 motive.clash 为准
+    if (old && old[0] && old[0].center) out.push(old[0]);
+    if (meal) { const menu = D.get('dinner.menu.' + st + '.' + C.era.id); if (menu) out.push(R.unit('dinner.menu', [D.narCard(fill(menu, D.vars(C, C.V)))])[0]); }
+    for (const k of order) {
+      if (k === 'ann') {
+        const me = (NB().motive || {})[C.gen.motive.id] || {};
+        if (!me.announce) continue;
+        out.push(...R.unit('motive.' + C.gen.motive.id + '.announce', R.annCards(G, [roles.B, rest.find(p => p !== roles.A && R.insider(p)) || roles.A])));  // 预告里接话的两位都认识主人多年：家里人优先
+        // 预告之后的追问：{A} 就刚才那番话问到底，{V} 正面回答，{B} 打圆场（和预告用同一对 A / B）
+        if (kind === 'dinner' && me.clash && me.clash.length) {
+          const ab = (C.N.annAB || []).map(id => C.byPid[id]);
+          out.push(...R.unit('motive.' + C.gen.motive.id + '.clash', R.cards(C, me.clash, { A: ab[0] || roles.A, B: ab[1] || roles.B }, extra)));
+          if (ab[0]) C.N.clash = [ab[0].pid];
+        }
+        continue;
+      }
+      if (k === 'omen') {
+        // 一件小事（灯闪、打闪、响动）连同在场的人的反应；同一案只发生一次
+        if (C.N.omenDone) continue;
+        const o = R.exPick(C, (TB.omen || {})[loc], 'table.omen.' + loc, ft);
+        if (!o) continue;
+        C.N.omenDone = true;
+        const oc = R.unit(o.id, R.cards(C, o.beats, roles, extra));
+        if (oc[0] && D.omenCard) { const f = D.omenCard(oc[0].text).fx; if (f) oc[0].fx = f; }
+        out.push(...oc);
+        continue;
+      }
+      const key = 'table.' + kind + '.' + (meal ? k + '.' + (k === 'chat' ? loc : st) : st + '.' + k);
+      const x = R.exPick(C, pools[k], key, ft);
+      if (x) out.push(...R.unit(x.id, R.cards(C, x.beats, roles, extra)));
+    }
+    return out;
+  };
+  R.eventCards = function (G, cards, kind, room, info) {
+    const built = R.tableCards(G, kind || 'dinner', room, info, cards);
+    if (built) return built;
     const C = G.C, me = (NB().motive || {})[C.gen.motive.id];
     if (!me || !me.announce) return cards;
     // 预告只在晚餐上说；午后与晚上的其他聚会去掉旧的一句话预告
@@ -483,12 +556,13 @@ window.MMG = window.MMG || {};
     if (!cards.some(c => c.hook === 1)) out.splice(Math.min(3, out.length), 0, ...ann);
     return out;
   };
-  R.annCards = function (G) {
+  R.annCards = function (G, ab) {
     const C = G.C, me = (NB().motive || {})[C.gen.motive.id];
     if (!me || !me.announce) return [];
     const sus = C.suspects.filter(p => p.alive);
     const r = MMG.rng(C.seed + '|ann');
-    const A = sus[r.int(sus.length)] || C.W, B = sus.filter(p => p !== A)[r.int(Math.max(1, sus.length - 1))] || C.W;
+    // 整场戏里说话的是同一批人：聚会的 A / B 接着在预告里出场（ab）
+    const A = (ab && ab[0]) || sus[r.int(sus.length)] || C.W, B = (ab && ab[1]) || sus.filter(p => p !== A)[r.int(Math.max(1, sus.length - 1))] || C.W;
     C.N.annAB = [A.pid, B.pid];
     C.N.announced = true; R.know(C, 'announce');
     const out = R.cards(C, me.announce, { A, B }, {});
@@ -511,7 +585,7 @@ window.MMG = window.MMG || {};
     const roles = {};
     const r = MMG.rng(C.seed + '|recap');
     beats.push(...(rc.announce || []));
-    if (C.N.clash) { roles.A = C.byPid[C.N.clash[0]]; roles.B = C.byPid[C.N.clash[1]]; beats.push(...(rc.clash || [])); }
+    if (C.N.clash) { roles.A = C.byPid[C.N.clash[0]]; roles.B = C.byPid[C.N.clash[1]]; beats.push(...((C.N.clash.length < 2 && rc.clashV) || rc.clash || [])); } // clashV：饭桌上追问{V}的那一位
     else { const q = C.suspects.find(p => p.temper === 'stoic' || p.temper === 'nervous'); if (q) { roles.A = q; beats.push(...(rc.quiet || [])); } }
     const met = C.suspects.filter(p => p.met).length, m = C.suspects.length - met;
     beats.push(...(m ? rc.met || [] : rc.metAll || []).map(b => b.replace('{n}', C.suspects.length).replace('{m}', m)));
@@ -1278,7 +1352,7 @@ window.MMG = window.MMG || {};
       const rec = origSave.call(this), C = this.C;
       rec.narr = {
         qs: (C.N.qs || []).map(q => ({ id: q.id, solved: q.solved, kind: q.kind, text: q.text, clue: q.clue || null, clues: q.clues || null })),
-        rumorsHeard: C.N.rumorsHeard || 0, qInit: !!C.N.qInit, plantsSeen: C.N.plantsSeen || [], heardTalk: (C.N.heardTalk || []).slice(-40),
+        rumorsHeard: C.N.rumorsHeard || 0, qInit: !!C.N.qInit, plantsSeen: C.N.plantsSeen || [], placeSeen: C.N.placeSeen || [], heardTalk: (C.N.heardTalk || []).slice(-40),
         used: [...used(C)],
         tm: C.suspects.filter(p => p.tm).map(p => ({ pid: p.pid, heard: p.tm.heard, rumor: !!p.rumorDone, st: p.tm.st.map(s => ({ b: !!s.broken, pr: !!s.pressed, n: !!s.noted, g: !!s.gapBroken, lead: s.lead || null })) })),
         stmt: C.clues.filter(c => c.stmt).map(c => ({ no: c.no, id: c.stmtId, gap: c.gap || null, label: c.stmtLabel, of: c.of })),
@@ -1292,7 +1366,7 @@ window.MMG = window.MMG || {};
     applySave(rec) {
       origApply.call(this, rec);
       const C = this.C, n = rec.narr; if (!n) return;
-      C.N.qs = n.qs || []; C.N.qInit = n.qInit; C.N.rumorsHeard = n.rumorsHeard || 0; C.N.plantsSeen = n.plantsSeen || []; C.N.heardTalk = n.heardTalk || [];
+      C.N.qs = n.qs || []; C.N.qInit = n.qInit; C.N.rumorsHeard = n.rumorsHeard || 0; C.N.plantsSeen = n.plantsSeen || []; C.N.placeSeen = n.placeSeen || []; C.N.heardTalk = n.heardTalk || [];
       C._nUsed = new Set(n.used || []);
       C.N.appts = (n.appts || []).map(a => Object.assign({}, a, { state: a.state === 'asked' ? 'gone' : a.state }));
       C.N.knew = n.knew || []; C.N.withheld = n.withheld || []; C.N.mentions = n.mentions || []; C.N.announced = !!n.announced;
@@ -1624,13 +1698,55 @@ window.MMG = window.MMG || {};
     origTick.call(this, dt);
     const C = this.C, w = this.world;
     if (C && C.N && w && !UI().dlgActive && !UI().cineActive && !UI().modalOpen && /arrival|day|investigate/.test(this.phase)) this.tickAppts(w.playerRoom);
-    if (!C || !C.N || C.discovered || !w || !w.playerRoom || this.lock || UI().dlgActive || UI().cineActive) return;
-    if (w.playerRoom.id !== C.crimeRoom.id) return;
+    if (!C || !C.N || !w || this.lock || UI().dlgActive || UI().cineActive || UI().modalOpen || UI().ff || !w.controlsOn) return;
+    this.placeNote(w.playerRoom);
+    if (C.discovered || !w.playerRoom || w.playerRoom.id !== C.crimeRoom.id) return;
     const pl = (C.N.plants || []).find(x => /^>/.test(x.beat) && !C.N.plantsSeen.includes(x.id));
     if (!pl) return;
     C.N.plantsSeen.push(pl.id);
     const t = fill(pl.beat.slice(1), R.vars(C, {}, null));
-    UI().toast(esc(t), '', 7000);
+    // 和这间屋子的环境描写是同一种纸条，同时出现就并成一张
+    UI().toast(esc(t), 'place', R.placeMs(t), { title: esc(w.playerRoom.name) });
     this.logp(T('narr.planted') + ' · ' + t);
+  };
+  /* 第一次走进一个地方：弹出一张纸条，写这是什么地方、什么格局（N.place，zh-n-place.js）。
+   * 室内的房间按种类写；客房这类一模一样的房间只在头一回说明；屋外先写这座房子的外观，再写各个院子。 */
+  R.placeMs = t => Math.min(8000, 3500 + String(t).length * 55);
+  R.PLACE_SKIP = /^(porch|watari|entry|genkan|vToritsugi|corridor|ringCorr|landing|stairs|stairwell|stair|deck|lodgeStair|vStair|atticStair|vTsugi|linen|linenRoom|storage|lodgeStore|pantry|empty|servant|guest|bathW)$/;
+  R.placeText = function (C, room) {
+    const PL = NB().place; if (!PL) return null;
+    const st = C.loc.style === 'jp' ? 'jp' : 'west', loc = C.loc.id;
+    const byLoc = e => e && typeof e === 'object' ? (e[loc] || e._ || e[st]) : e;
+    if (!room) return { key: 'out', text: byLoc(PL.out), title: C.gen.ctx.P };
+    // 只介绍主要的房间：门廊、走廊、楼梯间、储物间这类过路和杂用的地方不介绍
+    if (R.PLACE_SKIP.test(room.kind)) return null;
+    if (room.outdoor && !(PL.kind || {})[room.kind]) return { key: 'z:' + room.id, text: byLoc((PL.zone || {})[room.kind]), title: room.name };
+    if (room.id === 'gr_D') return { key: 'r:gr_D', text: byLoc(PL.own), title: room.name };
+    const owner = /^gr_/.test(room.id) ? C.byPid[room.id.slice(3)] : null;
+    const ownKind = owner && !/^(guest|guestEnd|ryokanRoom|hanare)$/.test(room.kind) && byLoc((PL.kind || {})[room.kind]);
+    if (owner && !ownKind) return { key: 'r:' + room.id, text: byLoc(PL.guestOf), title: room.name, vars: { owner: owner.name } };
+    // 走廊、楼梯这类到处都有的地方只说一回；有名字的房间各说各的
+    const generic = /^(tatami)$/.test(room.kind);
+    return { key: generic ? 'k:' + room.kind : 'r:' + room.id, text: byLoc((PL.kind || {})[room.kind]), title: room.name };
+  };
+  P.placeNote = function (room) {
+    const C = this.C, N = C.N;
+    N.placeSeen = N.placeSeen || [];
+    const id = room ? room.id : '@out';
+    // 找不到房间不一定是到了屋外（楼梯上、门槛上也会有一瞬间找不到）：要连续一秒多都在屋外才算
+    if (room) this._nullAt = 0;
+    else { const now = performance.now(); if (!this._nullAt) this._nullAt = now; if (now - this._nullAt < 1200) return; }
+    if (this._placeAt === id) return;
+    this._placeAt = id;
+    const show = pt => {
+      if (!pt || N.placeSeen.includes(pt.key)) return;
+      N.placeSeen.push(pt.key);
+      if (!pt.text) return;
+      const t = fill(pt.text, Object.assign(R.vars(C, {}, null), { room: room ? room.name : '' }, pt.vars || {}));
+      UI().toast(esc(t), 'place', R.placeMs(t), { title: esc(pt.title || '') });
+    };
+    // 头一回到屋外：先写整座房子的样子（同时站在某个院子里的话，两段并成一张）
+    if (!room || room.outdoor) show(R.placeText(C, null));
+    if (room) show(R.placeText(C, room));
   };
 })();

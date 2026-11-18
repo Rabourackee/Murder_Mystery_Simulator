@@ -404,8 +404,11 @@ window.MMG = window.MMG || {};
     w.cineCam({ from: off(a0, 4.2, 2.5), to: off(a0 + .9, 3.6, 2.1), look: new THREE.Vector3(lk.x, room.y + 1.05, lk.z), dur: 18 });
     this.music(kind === 'seance' ? 'tension' : kind === 'gallery' ? 'arrival' : 'dinner');
     this.log(E.title(C, kind, room), room.name);
-    let cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes));
-    if (MMG.narr) cards = MMG.narr.eventCards(this, cards, kind); // 晚餐上：被害者的“重要的事”换成完整的一场戏
+    // 整场戏由 narrative.js 的 R.tableCards 用完整的对话拼成（N.table）；下面是没有那套文本时的旧拼法，只借用它的标题卡
+    let cards;
+    try { cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes)); }
+    catch (e) { cards = [{ ch: MMG.fmtClock(this.minutes), sub: E.title(C, kind, room), text: room.name, center: true }]; }
+    if (MMG.narr) cards = MMG.narr.eventCards(this, cards, kind, room, info); // 晚餐上：被害者的“重要的事”换成完整的一场戏
     cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
     // 降灵会：灯几乎全熄，只有桌上的蜡烛；百物语：灯暗下来，行灯透出青光；音乐会：灯调暗一些
     const set = (C.event && C.event.set) || {}, st = E.style(C, room);
@@ -458,7 +461,7 @@ window.MMG = window.MMG || {};
       w.cineCam({ from: new THREE.Vector3(c[0] + 4, din.y + 2.6, c[1] + 3.5), to: new THREE.Vector3(c[0] - 3, din.y + 2.2, c[1] + 2.6), look: new THREE.Vector3(hp.x, din.y + 1.1, hp.z), dur: 10 });
       this.log(T('cine.dinnerTitle'), din.name);
       let cards = E.shortDinnerCards(this, din, MMG.fmtClock(this.minutes));
-      if (MMG.narr) cards = MMG.narr.eventCards(this, cards, 'short');
+      if (MMG.narr) cards = MMG.narr.eventCards(this, cards, 'short', din, {});
       cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
       await UI().cine(cards);
       if (ev.after && !ev.done) {

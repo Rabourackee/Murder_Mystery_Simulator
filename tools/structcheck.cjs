@@ -6,6 +6,28 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), cp = requi
 const root = path.resolve(__dirname, '..');
 const args = process.argv.slice(2);
 const ref = args.includes('--ref') ? args[args.indexOf('--ref') + 1] : 'HEAD';
+// --beats-free：一段对话（台词数组）里的句数可以变，只比较整段的条件、+key、占位符、说话人和时间词
+const beatsFree = args.includes('--beats-free');
+const BEATP = /^(?:\[[^\]]+\])?(>|[DWVSABCOK]:|@[^:：]{1,6}[:：])/;
+const isBeats = a => Array.isArray(a) && a.length >= 2 && a.every(x => typeof x === 'string') && a.filter(x => BEATP.test(x)).length >= 2;
+function cmpBeats(f, a, b, where) {
+  const info = arr => {
+    const conds = new Set(), ph = new Set(), tw = new Set(), spk = new Set();
+    arr.forEach(s => {
+      const c = (s.match(/^\[([^\]]*)\]/) || [])[1]; if (c) c.split(',').forEach(x => conds.add(x.trim()));
+      (s.match(/\{\w+\}/g) || []).forEach(x => ph.add(x));
+      if (!/^\[[^\]]*night/.test(s)) (s.match(TIMEW) || []).forEach(x => tw.add(x));
+      const m = BEATP.exec(s); if (m) spk.add(m[1][0] === '@' ? '@' : m[1]);
+    });
+    return { conds, ph, tw, spk };
+  };
+  const A = info(a), B = info(b);
+  const lost = [...A.conds].filter(x => !B.conds.has(x)), added = [...B.conds].filter(x => !A.conds.has(x));
+  if (lost.length || added.length) P(f, where, `conditions -[${lost}] +[${added}]`);
+  const nph = [...B.ph].filter(x => !A.ph.has(x)); if (nph.length) P(f, where, `new placeholders ${nph.join('')}`);
+  const ntw = [...B.tw].filter(x => !A.tw.has(x)); if (ntw.length) P(f, where, `new time word ${ntw.join(',')}`);
+  const nsp = [...B.spk].filter(x => !A.spk.has(x)); if (nsp.length) P(f, where, `new speaker ${nsp.join(' ')}`);
+}
 let files = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--ref');
 if (!files.length) files = fs.readdirSync(path.join(root, 'game/js/text')).filter(f => f.endsWith('.js')).map(f => 'game/js/text/' + f).concat(['game/js/i18n.js']);
 
@@ -35,6 +57,7 @@ function cmp(f, a, b, where) {
   if (typeof a === 'function' || typeof b === 'function') return;
   if (typeof a !== typeof b || Array.isArray(a) !== Array.isArray(b)) { P(f, where, `type ${typeof a} → ${typeof b}`); return; }
   if (Array.isArray(a)) {
+    if (beatsFree && isBeats(a) && isBeats(b)) { cmpBeats(f, a, b, where); return; }
     if (a.length !== b.length) P(f, where, `length ${a.length} → ${b.length}`);
     for (let i = 0; i < Math.min(a.length, b.length); i++) cmp(f, a[i], b[i], where + '[' + i + ']');
     return;

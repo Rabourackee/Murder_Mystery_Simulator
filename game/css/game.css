@@ -58,6 +58,9 @@ kbd { font-family: var(--type); font-size: 11px; border: 1px solid rgba(242, 234
 .toast-stack { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; }
 .toast { background: rgba(242, 234, 216, .95); color: var(--paper-ink); padding: 8px 16px; font-size: 14px; box-shadow: 0 4px 16px rgba(0, 0, 0, .5); animation: tin .3s ease-out; max-width: 560px; text-align: center; }
 .toast.clue { border-left: 4px solid var(--red); }
+.toast .tl + .tl { margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(0, 0, 0, .25); }
+.toast.place { max-width: min(560px, 80vw); text-align: left; line-height: 1.7; }
+.toast .tt { font-weight: bold; color: var(--red); margin-bottom: 4px; }
 .toast b { color: var(--red); }
 @keyframes tin { from { opacity: 0; transform: translateY(-8px); } }
 .help { position: absolute; left: 20px; bottom: 16px; font-size: 12px; color: rgba(242, 234, 216, .55); font-family: var(--latin); line-height: 1.6; text-shadow: 0 1px 2px #000; }

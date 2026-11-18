@@ -21,7 +21,7 @@ function run(loc, det, seed, dump) {
   const out = [];
   const take = (name, f) => { try { const cards = f(); scanCards(seed + ' ' + name, cards); if (dump) out.push('==== ' + name, ...cards.map(c => (c.say ? c.say.name + '：' : '') + (c.text || ''))); } catch (e) { errs.push(seed + ' ' + name + ' ' + e.stack.split('\n').slice(0, 3).join(' | ')); } };
   take('intro', () => R.introCards(G));
-  take('event', () => R.eventCards(G, MMG.dlg.dinnerCards(G, { name: '餐厅', kind: 'dining' }, '19:00')));
+  take('event', () => R.eventCards(G, MMG.dlg.dinnerCards(G, { name: '餐厅', kind: 'dining' }, '19:00'), 'dinner', { name: '餐厅', kind: 'dining' }, {}));
   take('closure', () => R.closureCards(G) || []);
   take('recap', () => R.recapCards(G));
   const N = MMG.LINES.zh.N, me = (N.motive || {})[C.gen.motive.id] || {};

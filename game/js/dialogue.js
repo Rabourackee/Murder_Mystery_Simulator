@@ -78,6 +78,7 @@ window.MMG = window.MMG || {};
       tonight: dayPhase ? '今天' : '今晚', ago: C.agoWord || '昨晚', era: C.era.name, np: C.era.newspaper, headline: C.era.headline,
       common: (C.plan.commons[0] || {}).name || '', myroom, snd: C.nightSound || ''
     });
+    if (MMG.narr && MMG.narr.san) v.Vsan = MMG.narr.san(C.V); else v.Vsan = C.V.name; // 姓 + 先生 / 小姐 / 夫人（旧台词库也可以用 {Vsan}）
     return Object.assign(v, extra || {});
   };
 

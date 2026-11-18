@@ -9,11 +9,31 @@ window.MMG = window.MMG || {};
   UI.esc = esc;
 
   /* ---------- HUD ---------- */
-  UI.toast = function (html, cls, ms) {
-    const d = document.createElement('div'); d.className = 'toast ' + (cls || ''); d.innerHTML = html;
-    $('toasts').appendChild(d);
+  /* 屏幕上方的纸条。同一种功能（cls 相同）的纸条要是还在屏幕上，新的内容就并进那一张里，不另起一张：
+   * 例如走进房间时的环境描写和同时注意到的伏笔、接连出现的两条提示。opt.title：纸条的标题（并进去时不重复）。 */
+  UI.TOAST_LINES = 2;   // 一张提示里最多同时留几条
+  UI.TOAST_MAX = 8000;  // 一张提示最长停留多久（毫秒）
+  UI.toast = function (html, cls, ms, opt) {
+    const kind = cls || 'info', box = $('toasts');
+    ms = ms || 3200;
+    const fade = d => { d._gone = true; d.style.transition = 'opacity .5s'; d.style.opacity = 0; setTimeout(() => d.remove(), 600); };
+    // 同一类提示并成一张；一张最多留两条，新的在上面，再来新的就把最底下（最早）的一条去掉。整张到点自己消失，不会越积越久
+    const line = document.createElement('div'); line.className = 'tl';
+    line.innerHTML = (opt && opt.title ? '<div class="tt">' + opt.title + '</div>' : '') + html;
+    let d = [...box.children].find(x => x._kind === kind && !x._gone);
+    if (d) {
+      d.insertBefore(line, d.firstChild); // 新的一条放在最上面，旧的往下排，超出的从底下去掉
+      const ls = d.querySelectorAll('.tl');
+      for (let i = UI.TOAST_LINES; i < ls.length; i++) ls[i].remove();
+      clearTimeout(d._t);
+    } else {
+      d = document.createElement('div'); d.className = 'toast ' + (cls || ''); d._kind = kind;
+      d.appendChild(line); box.appendChild(d);
+    }
+    ms = Math.min(ms, UI.TOAST_MAX);
+    d._until = Date.now() + ms;
+    d._t = setTimeout(() => fade(d), ms);
     if (!UI.ff && cls !== 'clue' && MMG.audio) MMG.audio.ui('note'); // 线索的提示另有铃声（findClue）
-    setTimeout(() => { d.style.transition = 'opacity .5s'; d.style.opacity = 0; setTimeout(() => d.remove(), 600); }, ms || 3200);
   };
   /* cls = 'fun'：趣味互动（坐下、弹琴、喝一杯……）的提示不带底框，与调查、交谈区分开 */
   UI.prompt = function (text, cls) {

@@ -955,10 +955,11 @@ window.MMG = window.MMG || {};
       this.log(ch2.title, ch2.sub);
       const op = MMG.dlg.investOpen(C);
       if (op.text) this.logp(op.text);
-      this.logp(C.method);
       const ic = MMG.narr ? MMG.narr.investCards(this) : [];
+      // 生成器的「侦探登场」那一句（{D}如何如何的一句俏皮话）只在没有叙事层的时候用：它说的事常常和眼前的场面对不上
+      if (!ic.length) this.logp(C.method);
       ic.forEach(cd => { if (cd.log) this.logp(cd.log); });
-      await UI().cine((op.text ? [Object.assign(op, { ch: T('cine.investTitle') })] : []).concat([{ ch: op.text ? '' : T('cine.investTitle'), text: C.method }], ic));
+      await UI().cine((op.text ? [Object.assign(op, { ch: T('cine.investTitle') })] : []).concat(ic.length ? [] : [{ ch: op.text ? '' : T('cine.investTitle'), text: C.method }], ic));
       this.music('investigate');
       this.updateHud();
       UI().toast(T('obj.invest', { n: 0, m: this.clueTotal() }));

@@ -436,3 +436,138 @@ details for what matters to the story: the evidence, the layout, a fact someone 
   (晚上, 天黑, 凌晨, 半夜, 灯下…) to a line that had none, unless the line carries `[night]`.
 - **Strings the code matches.** Some strings are matched by code: `REASONS` regexes in `plot.js`, generator clue text
   in `story.js`, and `[cl:…]` patterns against the closure paragraph. Leave the generator (`js/`) alone.
+
+### 7.4 Dialogue (round 5): people talking, not lines being delivered
+
+The owner, after playing round 4:
+> 短小的句子、最后一句说一句莫名其妙的话，这些依然存在。角色之间的对话给人一种想装酷但是失败了的感觉，依旧很廉价。
+> 角色之间的对话没有逻辑，感觉只是在自说自话。尤其是聚餐等环节，经常冒出一些莫名其妙的句子，很难说与事件有什么关系。
+
+What went wrong in the old text, with examples from it:
+- **The zinger ending.** Nearly every exchange ended on a short clever line: 「我是来吃饭的。」「看谁顺眼罢了。」
+  「是怕来晚了，听不到你在背后说我坏话。」「真要跑的时候，好穿。」「是第二批。」 This is screenwriter banter, and it is
+  the "trying to be cool" the owner means. Real conversations end on something ordinary: an agreement, a practical
+  remark, a change of subject, someone going off to do something (「那我先回房去换件衣服，一会儿饭厅见。」).
+- **Question → one-line answer → echo question → punchline.** 「分房间这种事，{Vsan}向来是有讲究的。」「什么讲究？」
+  「看谁顺眼罢了。」 People don't feed each other set-ups. When someone knows something, they say it, with the
+  circumstances, in one turn.
+- **Cryptic lines.** 「怕水，也怕别的东西。」「别的东西是什么？」「你别问我。」 「那我就看看，来问的是谁。」 Nobody
+  hints. If a character doesn't want to say something, they say so plainly and give an ordinary reason (「这是别人
+  家的事，我不好多嘴」), or they change the subject to something concrete.
+- **Lines that have nothing to do with what is happening.** A toast, then someone's unrelated remark, then a
+  flicker of the lights, then two people quarrelling about nothing in particular. Each line was fine alone; together
+  nobody was talking to anybody.
+
+How dialogue reads in the translations of 绫辻行人 and 岛田庄司 (what to imitate):
+- **Turns are full.** A turn usually does two or three things: it responds to what was just said (「是吗」「原来是这样」
+  「这么说来」「说起来」「对了」), adds what the speaker knows or thinks with the reason, and often hands the talk back
+  with a question or a suggestion. Two to four sentences is normal.
+- **People are straightforward and a little long-winded.** They explain things the listener may not know (who
+  built the house, why the bus is late, how they came to be invited), correct each other, and admit they don't know
+  (「这我就不清楚了，我也是今天才头一回来」).
+- **The subject is what is in front of them:** the journey, the room they were given, the food, the weather and
+  whether the boat will come, the host's health, a shared acquaintance. Talk at a meal is about the meal, the
+  house, the journey, and what the host just said.
+- **Feelings are said outright** when they matter: 「说实话，我有点害怕」「我不太喜欢那个人」.
+- **Humour is mild** and comes from character (the junior is over-eager, the old lady rambles), never from a
+  comeback.
+- **Narration between lines is plain stage business** needed to follow the scene (who came in, who stood up),
+  not a gesture attached to every line.
+- **The detective and Watson** talk like colleagues: Watson says what he noticed and asks; the detective answers
+  the question that was asked, in full, and says what to do next. No riddles, no 「你说呢？」.
+
+A before → after (same subject, same facts):
+- ✗ 「A:你住的是哪一间？」「B:{myroom}。」「A:我那间的门发涩，开一回得使上半天劲。」「B:分房间这种事，{Vsan}向来是有讲究的。」
+  「A:什么讲究？」「B:看谁顺眼罢了。」
+- ✓ 「A:你住的是哪一间？我那间的门有点发涩，刚才费了好大的劲才打开。」
+  「B:我住的是{myroom}。门发涩的话，跟这里的人说一声就行了，这种老房子一到潮湿的天气，门窗都不太好开，我那间的窗户也是这样。」
+  「A:原来是这样，我还以为只有我那一间不好。那我待会儿去说一声。」
+  「B:去说一声吧。对了，晚饭好像快开始了，我们差不多也该过去了。」
+
+Rules for every exchange (two or more speakers):
+1. **Each line must be answerable to "what in the previous line is this replying to?"** If a line could be moved to
+   another conversation unchanged, it does not belong.
+2. **A question gets an answer** in the next turn (or an explicit, plainly worded refusal). An exchange never ends
+   on a question nobody answers, unless the player answers it next.
+3. **No echo questions as a habit** (「大白天就上门板？」 repeating the last words). One per bank at most.
+4. **No ping-pong of three or more very short lines**, except real shouting at a discovery.
+5. **The last line is the least important line.** It closes the subject in an ordinary way. Never a quip, a hint,
+   an image or a moral. If you notice the last line is the "best" line, rewrite the ending.
+6. **Quoted speech must have been said.** 「…」 presented as something a person said earlier has to appear, word for
+   word, in the scene the speaker heard.
+7. **One subject per exchange,** established in the first line so the player knows what they are talking about.
+8. Exchanges may now change length: the number of beats inside one exchange is free (except where the engine
+   counts beats: see §8.3). The number of exchanges in a pool, the keys and the facts are not.
+
+### 7.5 Whole-scene sense
+
+A scene that the engine assembles (a gathering, the discovery, the night recap) must read as one continuous
+event. Every part has to be about what is happening at that moment in the story, and what was said in an earlier
+part of the same scene stays true in the later parts.
+
+---
+
+## 8. The coherence system (who is answering whom)
+
+### 8.1 The unit is the exchange
+Nothing the player reads in a multi-person scene is assembled from single lines of different pools. The unit of
+composition is the **exchange**: an array of beats written together, in which every line follows from the one
+before. The engine may put exchanges one after another in a fixed order; it never interleaves them.
+
+An exchange is a beats array, or `{ if: 'tag,!tag', b: [beats] }` when it needs something in the scene
+(tags from `events.js` `E.feats`: west, jp, fire, seats, piano, tatami, cart, furo, hibachi, table, andon, koto,
+item, cup, stand).
+
+### 8.2 Gatherings: `N.table` (`zh-n-table.js`, `zh-n-table-ev.js`) and `N.motive[id].clash`
+Built by `R.tableCards` in `narrative.js`. Roles: `V` the host; `A` any guest (may be a newcomer); `B` a household
+insider when the cast has one (B may know the house, A may not); `K` a third guest (optional: write exchanges so
+they still make sense if K's beats are dropped); `W`, `D`. `{player}` is the performer at a music gathering and
+appears in narration only (it can be the host). Variables: `{room}` `{inst}` `{piece}` `{item}` plus the usual ones.
+
+| scene | order of parts | bank |
+|---|---|---|
+| dinner | menu (narration) → `open` → `chat` → omen → announce → clash → `close` | `table.dinner.open.{west,jp}`, `table.dinner.chat.{loc}`, `table.dinner.close.{west,jp}` |
+| short dinner (the day's gathering was something else) | menu → `open` → announce → `close` | `table.short.open.{west,jp}`, `table.short.close.{west,jp}` |
+| tea / salon / music / gallery / séance | `open` → `main` → omen → `close` | `table.<kind>.{west,jp}.{open,main,close}` |
+| omen | one small incident with the reactions to it, once per case | `table.omen.{loc}` |
+
+What each part may assume (nothing else):
+- `open`: people have just gathered in `{room}`; nothing has been said yet. It ends with the gathering under way.
+- `chat` / `main`: the gathering is under way. One subject, a real conversation between A, B, V (K, W, D).
+  It must not refer to anything said in `open` (a different `open` may have played).
+- **omen**: the first beat is narration and carries the trigger words the engine acts on (`电灯忽然闪`,
+  `闪电` / `电光`, `雪忽然大`) or a plain incident (a noise from another room, a dropped dish). The following
+  beats are the people present reacting to exactly that. It can play at a dinner or at an afternoon gathering, so
+  it names no food, drink, or time of day.
+- **announce** (`motive.announce`): unchanged. **clash** (`motive.clash`, 4–7 beats, speakers V / A / B / W / D,
+  same A and B as the announcement): A asks V straight out about what was just announced; V answers the
+  question concretely (and may refuse one point, plainly); B changes the subject or calms things down in an
+  ordinary way. It names the announcement's content, so it cannot be mistaken for a quarrel about nothing.
+  The night recap then says A pressed V at the table (`core.recap.clashV`).
+- `close`: the gathering ends. It may refer to the announcement only in the dinner and short-dinner banks, and
+  only in general terms (「刚才那番话」), since the motive varies.
+
+### 8.3 Where the engine counts beats (keep these fixed)
+- `trick.ded` (one step per clue), `trick.clue` write-ups, `motive.vchat` (2), `motive.rumor` (4),
+  `secret.gossip` (3), every pool's number of variants.
+- `scene.finder.*`: the **last beat** is replaced in locked-room cases; it must stay the single beat in which the
+  household hears the cry.
+- `trick.deadalive.inc`: `TRICKSET.cards` acts on the first card containing 盖住 and the first card containing
+  both 毯子 and {R2}.
+- Single-string fields (`rel`, `find`, `react`, `lie`, `truth`, `look`, `think`, rumours, barks) stay single strings.
+
+### 8.4 Checks
+- `node tools/convcheck.cjs` — static heuristics over every exchange (开头接话, 问句悬空, 回声问句, 乒乓短句, 收尾短句,
+  引语无出处, 一人连说, 无人应答, 卖关子, 敷衍短答, 喊声是问句) and a runtime pass that builds every kind of gathering
+  for many cases and fails on a line that belongs to no exchange, an unfilled placeholder, or a scene in which
+  fewer than three people speak. `--list <prefix>` lists hits, `--units <prefix>` prints a bank exchange by
+  exchange, `--dump <loc> <det> <seed> [kind]` prints the assembled gatherings of one case with the source of
+  each part.
+- `node tools/structcheck.cjs --beats-free` — like structcheck, but lets the number of beats inside an exchange
+  change. It still reports changed keys, pool sizes, conditions and `+keys`, placeholders that the old exchange did
+  not have, and new time-of-day words.
+- `node tools/setbeats.cjs <file> <changes.json>` — rewrite exchanges by path (`{"N.talk.rel.old.pre[1]": [beats…]}`); use it with
+  `convcheck --units` when revising a bank.
+- **Reading audit** (no tool can judge sense): a reader who did not write the text goes through
+  `convcheck --units` and case dumps and, for every line, asks rule 1 of §7.4. Lines that fail are rewritten, and
+  the audit is repeated on the changed exchanges. Do this after every text pass.

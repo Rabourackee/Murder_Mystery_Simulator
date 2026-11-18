@@ -18,7 +18,7 @@ const quiet = args.includes('--quiet');
 const VARS = new Set(('V D W S A B C O X Vsan Ssan Asan Bsan Csan Wsan Dsan Osan Vgiven Sgiven Agiven Bgiven Cgiven Wgiven ' +
   'Vhe Vhim Vhis She Shim Shis Ahe Ahim Ahis Bhe Bhim Bhis Che Chim Chis Whe Whim Whis Dhe Dhim Dhis Ohe Ohim Ohis ' +
   'Vcall Dcall Wcall Vrole Srole Arole Brole Crole Orole P PF R R2 T1 T2 WP N PAST GROUND S1 S2 era np common room myroom ' +
-  'tonight ago after fact place time other othersan gap recap Droom WPK V2 V2san V2he V2him V2his Vfam Sfam Afam Bfam Cfam Wfam Dfam Ofam').split(/\s+/));
+  'item inst piece player tonight ago after fact place time other othersan gap recap Droom WPK V2 V2san V2he V2him V2his Vfam Sfam Afam Bfam Cfam Wfam Dfam Ofam').split(/\s+/));
 const BANNED = ['仿佛', '某种', '一丝', '空气中', '弥漫着', '嘴角勾起', '勾起一抹', '眼神中闪过', '眼中闪过', '沉默了片刻', '意味深长', '命运', '宿命', '五味杂陈', '不禁', '缓缓地', '深邃'];
 const errs = [], warns = [];
 const E = (where, msg) => errs.push(where + ': ' + msg);
@@ -132,6 +132,7 @@ const banks = {
       checkBeats(w + '.explain', e.explain || [], { allowC: true, min: 4 });
       checkBeats(w + '.confess', e.confess || [], { allowC: true, min: 10 });
       checkBeats(w + '.after', e.after || [], { allowC: true });
+      if (!e.clash) Wn(w, 'missing clash (docs §8.2)'); else checkBeats(w + '.clash', e.clash, { min: 4, speakers: ['V', 'A', 'B', 'W', 'D'] });
     });
   },
   herring() {
@@ -173,6 +174,30 @@ const banks = {
     });
     ['taisho', 'showa', 'postwar'].forEach(e => { const a = (T.era || {})[e]; if (!a) E('talk.era.' + e, 'missing'); else a.forEach((s, i) => checkBeats('talk.era.' + e + i, s, { min: 3, speakers: ['A', 'B'], marker: true })); });
     ['pre', 'post'].forEach(ph => { const a = (T.victim || {})[ph]; if (!a) E('talk.victim.' + ph, 'missing'); else a.forEach((s, i) => checkBeats('talk.victim.' + ph + i, s, { min: 3, speakers: ['A', 'B'], marker: true })); });
+  },
+  // 聚会的整场戏（docs/narrative.md §8.2）：每一项是完整的一段对话
+  table() {
+    const TB = N.table || {}, SP = ['V', 'A', 'B', 'K', 'W', 'D', '@'];
+    const pool = (w, arr, min) => {
+      if (!Array.isArray(arr) || arr.length < (min || 2)) { E(w, 'need ≥ ' + (min || 2) + ' exchanges'); return; }
+      arr.forEach((e, i) => {
+        const b = Array.isArray(e) ? e : e && e.b;
+        if (e && !Array.isArray(e) && e.if && !String(e.if).split(',').every(k => /^!?(west|jp|fire|seats|piano|tatami|cart|furo|hibachi|table|andon|koto|item|cup|stand)$/.test(k.trim()))) E(w + '[' + i + ']', 'bad if: ' + e.if);
+        checkBeats(w + '[' + i + ']', b, { min: 3, speakers: SP });
+      });
+      if (!arr.some(e => Array.isArray(e) || !e.if)) E(w, 'needs at least one exchange without `if`');
+    };
+    ['west', 'jp'].forEach(st => {
+      pool('table.dinner.open.' + st, ((TB.dinner || {}).open || {})[st], 3);
+      pool('table.dinner.close.' + st, ((TB.dinner || {}).close || {})[st], 2);
+      pool('table.short.open.' + st, ((TB.short || {}).open || {})[st], 2);
+      pool('table.short.close.' + st, ((TB.short || {}).close || {})[st], 2);
+      ['tea', 'salon', 'music', 'gallery', 'seance'].forEach(k => ['open', 'main', 'close'].forEach(part => pool('table.' + k + '.' + st + '.' + part, (((TB[k] || {})[st]) || {})[part], part === 'main' ? 3 : 2)));
+    });
+    ['island', 'snow', 'yakata', 'village', 'onsen'].forEach(l => {
+      pool('table.dinner.chat.' + l, ((TB.dinner || {}).chat || {})[l], 4);
+      pool('table.omen.' + l, (TB.omen || {})[l], 3);
+    });
   },
   scene() {
     const S2 = N.scene || {};

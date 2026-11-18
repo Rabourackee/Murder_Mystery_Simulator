@@ -89,6 +89,9 @@ body.retro #lockHint { font-family: var(--px10); font-size: var(--f10); letter-s
 body.retro .toast-stack { top: calc(var(--u) * 8); gap: calc(var(--u) * 3); }
 body.retro .toast { color: #181425; padding: calc(var(--u) * 3) calc(var(--u) * 8); animation: none; max-width: calc(var(--u) * 300); text-shadow: none; }
 body.retro .toast b { color: #a22633; }
+body.retro .toast .tl + .tl { margin-top: calc(var(--u) * 3); padding-top: calc(var(--u) * 3); border-top: var(--u) dashed #c28569; }
+body.retro .toast.place { max-width: calc(var(--u) * 300); text-align: left; line-height: calc(var(--u) * 18); }
+body.retro .toast .tt { color: #a22633; margin-bottom: calc(var(--u) * 2); font-weight: normal; }
 body.retro .help { left: calc(var(--u) * 10); bottom: calc(var(--u) * 6); color: #ead4aa; text-shadow: var(--sh); line-height: 1.6; }
 body.retro .help kbd { margin: 0 calc(var(--u) * 1); }
 body.retro #waypoint b { color: #feae34; text-shadow: var(--sh); }
