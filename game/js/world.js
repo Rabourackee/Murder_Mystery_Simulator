@@ -452,6 +452,10 @@ window.MMG = window.MMG || {};
         [P.top, P.mid, P.bot].forEach(c => grey(c, .55 + day * .25)); grey(P.fog, .7); grey(P.hemiS, .8);
         P.fogD *= 1 + storm * (1.4 - day * .4); P.sunI *= 1 - storm * .75; P.hemi *= 1 - storm * .15; P.stars *= 1 - storm;
       }
+      // 室外背阴处的天光：以前日光与天光差得太多，建筑投下的阴影里几乎全黑。天光加强一些，地面反光也亮一点
+      // （室内的材质用 look.js 的室内环境光代替天光，不受影响）。MMG.SKY_FILL 可在控制台调
+      P.hemi *= 1 + (MMG.SKY_FILL != null ? MMG.SKY_FILL : .45) * (.55 + .45 * day);
+      P.hemiG.lerp(P.hemiS, .22).multiplyScalar(1.15);
       const L = this.C.loc;
       if (L.fogBoost) P.fogD *= L.fogBoost;
       this.skyU.top.value.copy(P.top); this.skyU.mid.value.copy(P.mid); this.skyU.bot.value.copy(P.bot);
@@ -1138,20 +1142,37 @@ window.MMG = window.MMG || {};
   }
   MMG.World = World;
 
-  function freeSpot(kit, room, rng, avoid) {
-    const [x0, z0, x1, z1] = room.bb;
-    for (let k = 0; k < 40; k++) {
-      const x = x0 + .7 + rng() * Math.max(.1, x1 - x0 - 1.4), z = z0 + .7 + rng() * Math.max(.1, z1 - z0 - 1.4);
-      if (!MMG.pip(x, z, room.poly)) continue;
-      if ((avoid || []).some(o => o.position && (o.position.x - x) ** 2 + (o.position.z - z) ** 2 < 1)) continue;
-      let ok = true;
-      const ry = room.y || 0, onLv = s => !(ry + 1.6 < s.y0 || ry + .25 > s.y1);
-      for (const s of kit.circles) if (onLv(s) && (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + .3) ** 2) { ok = false; break; }
-      if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (onLv(s) && segDist(x, z, s) < s.r + .45) { ok = false; break; } }
-      if (ok && inside(kit, room, x, z)) {}
-      if (ok) return new THREE.Vector3(x, room.y, z);
+  /* 房间里的一块空地：不在任何家具的占地（kit.foot）里，离碰撞圆、墙与家具的边、家具占地都至少 clear 远。
+     o.clear：要留出的半径（躺着的尸体要 ~1 m，否则身体会伸进锅炉、浴池里）；找不到就逐步放宽。
+     以前只看点到碰撞线段的距离：大件家具（锅炉 1.4 × 1.9 m）的正中间离四条边都够远，被当成了空地 */
+  function freeSpot(kit, room, rng, avoid, o) {
+    const [x0, z0, x1, z1] = room.bb, ry = room.y || 0, onLv = s => !(ry + 1.6 < s.y0 || ry + .25 > s.y1);
+    const feet = (kit.foot || []).filter(F => Math.abs(F.y - ry) < 1.2);
+    const polyDist = (P, x, z) => { let d = 1e9; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const ax = P[j][0], az = P[j][1], dx = P[i][0] - ax, dz = P[i][1] - az, L2 = dx * dx + dz * dz || 1e-6; let t = ((x - ax) * dx + (z - az) * dz) / L2; t = Math.max(0, Math.min(1, t)); d = Math.min(d, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return d; };
+    const want = (o && o.clear) || 0;
+    for (const cl of want ? [want, want * .75, want * .5, 0] : [0]) {
+      const m = Math.max(.7, Math.min(cl, Math.min(x1 - x0, z1 - z0) / 2 - .1));
+      for (let k = 0; k < 40; k++) {
+        const x = x0 + m + rng() * Math.max(.1, x1 - x0 - 2 * m), z = z0 + m + rng() * Math.max(.1, z1 - z0 - 2 * m);
+        if (!MMG.pip(x, z, room.poly)) continue;
+        if ((avoid || []).some(a => a.position && (a.position.x - x) ** 2 + (a.position.z - z) ** 2 < 1)) continue;
+        let ok = true;
+        for (const s of kit.circles) if (onLv(s) && (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + Math.max(.3, cl)) ** 2) { ok = false; break; }
+        if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (onLv(s) && segDist(x, z, s) < s.r + Math.max(.45, cl)) { ok = false; break; } }
+        if (ok) for (const F of feet) { if (MMG.pip(x, z, F.pts) || (cl > 0 && polyDist(F.pts, x, z) < cl)) { ok = false; break; } }
+        if (ok) return new THREE.Vector3(x, room.y, z);
+      }
     }
-    return new THREE.Vector3(room.c[0], room.y, room.c[1]);
+    // 随机找不到：按 0.25 m 的网格挑离墙、家具最远、而且不在任何家具占地里的那一点（以前直接用房间中心，锅炉房的中心就是锅炉）
+    let best = null, bd = -1;
+    for (let x = x0 + .3; x < x1 - .3; x += .25) for (let z = z0 + .3; z < z1 - .3; z += .25) {
+      if (!MMG.pip(x, z, room.poly) || feet.some(F => MMG.pip(x, z, F.pts))) continue;
+      let d = 9; for (const s of kit.circles) if (onLv(s)) d = Math.min(d, Math.hypot(s.x - x, s.z - z) - s.r);
+      for (const s of kit.segs) if (onLv(s) && !(s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3)) d = Math.min(d, segDist(x, z, s) - s.r);
+      for (const F of feet) d = Math.min(d, polyDist(F.pts, x, z));
+      if (d > bd) { bd = d; best = [x, z]; }
+    }
+    return best ? new THREE.Vector3(best[0], room.y, best[1]) : new THREE.Vector3(room.c[0], room.y, room.c[1]);
   }
   MMG.freeSpot = freeSpot;
   /* 把一个点收进房间多边形内（离墙至少 m），并限制在地板与天花板之间 */

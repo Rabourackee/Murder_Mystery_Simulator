@@ -317,16 +317,14 @@ MMG.L = MMG.L || {};
       t.block(1.55, 2.76);
     { const K = MMG.PK, G = '#2a4a36'; // 乒乓球台：两块台面（白边线、中线）、木框、X 形折叠腿与横撑、球网与网柱、两只球拍和一个球
       [-1, 1].forEach(e => { K.wb(t, 1.525, .025, 1.365, G, 0, .735, e * .6855); K.wb(t, 1.46, .05, 1.3, 'darkTimber', 0, .685, e * .6855); });
-      [-1, 1].forEach(e => { t.decal(.02, 2.74, '#e8e2d0', e * .7525, .748, 0); t.decal(1.525, .02, '#e8e2d0', 0, .748, e * 1.36); }); t.decal(.006, 2.74, '#e8e2d0', 0, .748, 0);
+      [-1, 1].forEach(e => { t.decal(.02, 2.74, '#e8e2d0', e * .7525, .754, 0); t.decal(1.525, .02, '#e8e2d0', 0, .754, e * 1.36); }); t.decal(.006, 2.74, '#e8e2d0', 0, .754, 0); // 台面顶在 .76：线条高出 6 mm（以前与台面同高，闪烁）
       [-1, 1].forEach(sz => { [-1, 1].forEach(sx => { K.wb(t, .05, .9, .05, 'darkTimber', sx * .5, 0, sz * .9, { rz: sx * .42 }); }); K.wb(t, 1.1, .04, .04, 'darkTimber', 0, .34, sz * .9); K.wb(t, 1.3, .05, .06, 'darkTimber', 0, .66, sz * .9); });
       K.wb(t, .04, .04, 1.8, 'darkTimber', 0, .34, 0);
       [-1, 1].forEach(e => { t.cyl(.008, .008, .17, 'iron', e * .84, .7, 0, { seg: 6 }); K.wb(t, .09, .02, .03, 'iron', e * .8, .72, 0); });
-      t.plane(1.68, .1525, 'lace', 0, .76, 0, { ry: Math.PI / 2, local: true }); t.cyl(.003, .003, 1.68, '#e8e2d0', .84, .912, 0, { rz: Math.PI / 2, seg: 4 });
+      t.plane(1.68, .1525, 'lace', 0, .76, 0, { local: true }); /* 网横在两块台面的中缝上（以前转了 90°，沿着台子的长边竖着一道） */ t.cyl(.003, .003, 1.68, '#e8e2d0', .84, .912, 0, { rz: Math.PI / 2, seg: 4 });
       [[-.4, .8, .6, '#7a2a22'], [.35, -.9, -.9, '#2a3a5a']].forEach(([x, z, ry, c]) => { const pf = t.sub(x, .762, z, ry); pf.cyl(.075, .075, .008, c, 0, 0, 0, { seg: 14 }); K.wb(pf, .028, .012, .1, 'lightWood', 0, -.002, .12); });
       t.sphere(.019, '#f0ece0', .2, .781, .5, { seg: 8, seg2: 6 }); }
-      t.box(1.7, .15, .01, 'linen', 0, .76, 0); [-1, 1].forEach(s => t.box(.02, .17, .02, 'iron', s * .84, .74, 0));
-      [[.3, .9, .3], [-.25, -1.0, -.4]].forEach(([x, z, r]) => { t.cyl(.075, .075, .012, 'redLacquer', x, .765, z, { seg: 12 }); t.box(.03, .012, .1, 'lightWood', x, .765, z + .11, { ry: r }); });
-      t.sphere(.02, 'white', .1, .78, .5, { seg: 6 });
+      // （旧的一套网、网柱、两只球拍和球以前没有删，桌上出现了两套）
     } else {
       const c = F.center(kit, room); D.goBoard(c.sub(-.6, 0, 0)); D.shogi(c.sub(.7, 0, .2));
       [[-.6, .55, PI], [-.6, -.55, 0], [.7, .75, PI], [.7, -.35, 0]].forEach(([x, z, r]) => P.zabuton(c.sub(x, 0, z, r)));
@@ -448,7 +446,7 @@ MMG.L = MMG.L || {};
       }
       if (mirrorOK) { wa.box(2.6, .04, .08, 'darkTimber', 0, 1.25, -.22); P.mirror(wa.sub(0, 0, -.2), { w: 1.4, h: .45, y: 1.35 }); }
     }
-    const st = F.against(kit, room, .6, { depth: .5, rng }); if (st) for (let k = 0; k < 6; k++) D.oke(st.sub((k % 3 - 1) * .3 * (k < 3 ? 1 : .5) + (k >= 3 ? 0 : 0), k < 3 ? 0 : .14, k >= 5 ? 0 : 0));
+    const st = F.against(kit, room, .6, { depth: .5, rng }); if (st) [[-.31, 0], [0, 0], [.31, 0], [-.155, .14], [.155, .14], [0, .28]].forEach(([x, y], k) => D.oke(st.sub(x, y, 0, k * .7))); // 六只汤桶叠成三层的“金字塔”：上层的每只骑在下层两只的桶沿上（以前上层三只挤在 0.3 m 里，互相穿插）
     const kk = F.against(kit, room, 1.0, { depth: .7, rng }); if (kk) { kk.block(1, .7);{ const K = MMG.PK; // 桧木水槽：四块侧板与角柱、压顶的框（中间是空的）、槽里的水、竹笕
         [-1, 1].forEach(e => { K.wb(kk, .04, .42, .7, 'hinoki', e * .48, .03, 0); K.wb(kk, .92, .42, .04, 'hinoki', 0, .03, e * .33); }); K.wb(kk, 1.0, .03, .7, 'hinoki', 0, 0, 0);
         [-1, 1].forEach(a => [-1, 1].forEach(b => K.wb(kk, .06, .46, .06, 'darkTimber', a * .485, 0, b * .335)));
@@ -537,9 +535,13 @@ MMG.L = MMG.L || {};
     const y = room.y;
     const bed = new THREE.CircleGeometry(1, 32); bed.rotateX(-PI / 2); bed.scale(rx, 1, rz); bed.translate(cx, y + .03, cz);
     kit.add(bed, 'rock', { cast: false });
-    const wall = new THREE.CylinderGeometry(1, 1, .34, 32, 1, true); wall.scale(rx + .05, 1, rz + .05); wall.translate(cx, y + .17, cz);
-    kit.add(wall, 'rock', { cast: false });
-    const water = new THREE.CircleGeometry(1, 32); water.rotateX(-PI / 2); water.scale(rx, 1, rz); water.translate(cx, y + .27, cz);
+    // 池沿：从铺石上隆起的一圈石垣（外侧是斜坡，一直落到地面；内侧几乎直上直下），水面比沿口低 6 cm。
+    // 以前是一圈 0.34 m 高的薄墙，水面浮在地面上方 0.27 m，石头之间的空当里看过去像悬着的一块水
+    { const Rm = Math.min(rx, rz), k = t => t / Rm; // 以短半径为准换算成单位半径（再按 rx、rz 拉成椭圆）
+      const prof = [[1 + k(.62), -.02], [1 + k(.5), .06], [1 + k(.32), .2], [1 + k(.16), .3], [1 + k(.05), .34], [1 - k(.02), .335], [1 - k(.05), .25], [1 - k(.07), 0]].map(([r, yy]) => new THREE.Vector2(r, yy));
+      const rim = new THREE.LatheGeometry(prof, 40); rim.scale(rx, 1, rz); rim.translate(cx, y, cz); rim.computeVertexNormals();
+      kit.add(rim, 'mossStone', { cast: true }); }
+    const water = new THREE.CircleGeometry(1, 32); water.rotateX(-PI / 2); water.scale(rx, 1, rz); water.translate(cx, y + .28, cz);
     kit.add(water, 'onsenWater', { cast: false, local: true });
     const n = Math.round((rx + rz) * 3.4);
     for (let k = 0; k < n; k++) {
@@ -547,6 +549,7 @@ MMG.L = MMG.L || {};
       P.rock(kit.f.sub(cx + Math.cos(a) * (rx + .2), y - .02, cz + Math.sin(a) * (rz + .2), rng() * 6), s, rng() < .3 ? 'mossStone' : 'rock');
     }
     for (let k = -1; k <= 1; k++) kit.circle(cx + k * rx * .55, cz, Math.min(rx, rz) * .78);
+    { const P = []; for (let k = 0; k < 16; k++) { const t = k / 16 * PI * 2; P.push([cx + Math.cos(t) * (rx + .45), cz + Math.sin(t) * (rz + .45)]); } (kit.foot = kit.foot || []).push({ pts: P, y, src: 'bath' }); } // 浴池连池沿的占地：选空地、NPC 的寻路格子都绕开它（以前人会被摆到池子中间）
     P.rock(kit.f.sub(cx - rx - .4, y, cz - rz * .6, 1), 1.1, 'mossStone');
     MMG.P.snowDrift(kit.f.sub(cx - rx - .4, y + .9, cz - rz * .6), .6);
     // 池边的小石（大石之间）与池中的一块岛石
@@ -1468,7 +1471,7 @@ MMG.L = MMG.L || {};
       JX.finishRoofs(kit);
 
       /* ---- 出生点与剧情 ---- */
-      plan.spawn = { arrive: [busX - 4.6, zRoad - 2.2], arriveFace: PI, porch: [0, FZ + 1.6], gather: lobby.id, dinner: banquet.id, front: [0, FZ + 3.0] };
+      plan.spawn = { arrive: [busX - 4.6, zRoad - 2.2], gate: [0, rz(0) - RW - 1.9], arriveFace: PI, porch: [0, FZ + 1.6], gather: lobby.id, dinner: banquet.id, front: [0, FZ + 3.0] };
       /* 植栽：墙脚与中庭的杜鹃、山茶（都压着雪），旅馆四周成组的红叶（落了叶）、黑松、竹与景石；让开门前的路、公路与河 */
       /* 立面：墙脚的犬矢来、后面与侧面檐下的柴垛 */
       MMG.L.fac.dressWalls(kit, { seed: plan.seed, kinds: { inu: { p: .7, max: 8 }, wood: { p: .25, max: 2, snow: true } }, avoid: (x, z) => Math.abs(z - zRoad) < 3.6 || Math.abs(z - rz(x)) < RW + 1.6 || (Math.abs(x) < 2.6 && z > FZ - .5) });

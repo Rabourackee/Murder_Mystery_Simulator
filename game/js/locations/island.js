@@ -940,7 +940,7 @@ MMG.L = MMG.L || {};
       if (!DBG.inner) islandInterior(kit, plan, I);
       /* —— 外观细部（在陈设之后，使用同一条 plan.rng 序列） —— */
       if (!DBG.ext) islandExterior(kit, plan, I);
-      plan.spawn = { arrive: [0, 48], arriveFace: PI, porch: [0, zF + 1.8], gather: hallR.id, dinner: dining.id, front: [0, zF + 6] };
+      plan.spawn = { arrive: [0, 48], gate: [0, zF + 21.7], arriveFace: PI, porch: [0, zF + 1.8], gather: hallR.id, dinner: dining.id, front: [0, zF + 6] };
       // 到达之后：渡船掉头开走（“渡船被浪打碎在码头”的封闭方式除外——那时船还系在码头上）
       plan.afterArrival = (world, text) => { if (!(/渡船/.test(text) && /碎|浪/.test(text))) plan.ferry.leave(); };
       plan.closureFx = (world, text) => {
@@ -2155,7 +2155,7 @@ if (o.plant !== false) MMG.P.shrub(f.sub(0, ph + .7 * s, 0), 'flower', .55 * s);
 MMG.P.hedge(f, x1 - x0, { h: .7 }); // 修剪的绿篱（nature.js 的灌木）
       kit.seg(x0, hz0, x1, hz0, .3, 'low');
       // 花坛（砖砌边的花圃）、修剪成球的黄杨
-      [[s * 7.2, zF + 7.5], [s * 7.2, zF + 11]].forEach(([x, z]) => { MMG.D.flowerBed(kit.f.sub(x, FAC.gy(kit, x, z), z), 4.2); });
+      [[s * 7.8, fz - 1.85], [s * 7.8, fz + 1.85]].forEach(([x, z]) => { MMG.D.flowerBed(kit.f.sub(x, FAC.gy(kit, x, z), z), 4.2); }); // 两座花坛以喷泉为中线对称，中间留出放长椅的空当
       [[s * 4.6, zF + 5.2], [s * 9.8, zF + 5.2], [s * 4.6, zF + 13.2], [s * 9.8, zF + 13.2]].forEach(([x, z]) => {
         if (!FAC.free(kit, x, z, .5)) return;
         const tf = kit.f.sub(x, FAC.gy(kit, x, z), z);
@@ -2165,7 +2165,7 @@ MMG.P.shrub(tf.sub(0, .78, 0), 'ball', .92); MMG.P.shrub(tf.sub(0, 1.5, 0), 'bal
       });
       if (FAC.free(kit, s * 12.5, zF + 5, .6)) FAC.palm(kit, s * 12.5, zF + 5, 5.2 + rng() * 1.4, rng);
       if (FAC.free(kit, s * 13.5, zF + 13, .6)) FAC.palm(kit, s * 13.5, zF + 13, 4.6 + rng() * 1.4, rng);
-      const bf = kit.f.sub(s * 3.6, FAC.gy(kit, s * 3.6, fz), fz, -s * PI / 2); P.bench(bf, { w: 1.6 });
+      const bf = kit.f.sub(s * 4.98, FAC.gy(kit, s * 4.98, fz), fz, -s * PI / 2); P.bench(bf, { w: 1.6 }); // 长椅在砂石圈外的草地上，背靠两座花坛之间，正对喷泉；椅背与花坛的内端对齐
       // —— 前庭的布置（重新设计）：甬道两侧一段一段的矮篱与石瓮、草坪角上的大树、沿墙的花境 ——
       const gr = MMG.rng(kit.seed + '|garden|' + s);
       for (let k = 0; k < 4; k++) {

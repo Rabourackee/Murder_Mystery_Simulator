@@ -914,11 +914,16 @@ window.MMG = window.MMG || {};
     for (let i = 0; i < n; i++) { const t = (i + .5) / n; ex(f, [[-.07, 0], [.07, 0], [0, -.16]], .002, ['#8a3a34', '#c8b890', '#3a4a6a'][i % 3], -w / 2 + t * w, sag(t) - .004, 0, { rz: (hsh(f, i) - .5) * .12 }); }
   };
   D.flowerBed = (f, w) => { // 砖砌花坛：石压顶、土、一丛丛叶子，高低不齐的花茎上开着红、黄、白的花
-f.block(w, .6); wb(f, w, .28, .6, 'brick', 0, 0, 0, { local: false }); wb(f, w + .06, .04, .66, 'stoneGrey', 0, .28, 0, { local: false }); wb(f, w - .1, .05, .5, '#3a2c20', 0, .26, 0, { local: false });
+f.block(w, .6);
+    // 四面砖墙围成的槽（顶上不封），沿边一圈窄石压顶，槽里是比压顶低几厘米的土面（以前一整块石板盖住了整个花坛，看上去像水泥台面）
+    [-1, 1].forEach(s => { wb(f, w, .28, .1, 'brick', 0, 0, s * .25, { local: false }); wb(f, .1, .28, .4, 'brick', s * (w / 2 - .05), 0, 0, { local: false }); });
+    [-1, 1].forEach(s => { wb(f, w + .06, .045, .1, 'stoneGrey', 0, .28, s * .28, { local: false }); wb(f, .1, .045, .46, 'stoneGrey', s * (w / 2 - .02), .28, 0, { local: false }); });
+    wb(f, w - .19, .24, .41, 'dirt', 0, .02, 0, { local: false, sharp: true });
+    for (let k = 0; k < Math.round(w * 6); k++) f.sphere(.025 + hsh(f, k + 90) * .02, hsh(f, k + 91) < .5 ? '#3a2c20' : '#4a3a28', -w / 2 + .14 + hsh(f, k + 92) * (w - .28), .258, (hsh(f, k + 93) - .5) * .34, { sy: .35, seg: 5, seg2: 3, cast: false }); // 翻过的土块
     // 密植：整个花坛铺满成团的草花（nature.js 的灌木做法：叶团 + 花球），前后两排错开，土面基本看不见；上面再探出高低不齐的花茎
 const fbp = f.world(0, 0, 0), fbr = f.kit.roomAt ? f.kit.roomAt(fbp.x, fbp.z, fbp.y + .3) : null, fbIn = !!(fbr && !fbr.outdoor);
-    if (fbIn && MMG.P.plant) for (let k = 0, n = Math.max(2, Math.round(w / .36)); k < n; k++) { const x = -w / 2 + .24 + k * (w - .48) / Math.max(1, n - 1); MMG.P.plant(f.sub(x, .29 - .335 * .78, (k % 2 ? .07 : -.07), hsh(f, k + 60) * 6, .78), { pot: '#3a2c20' }); }
-    else if (MMG.P.shrub) for (let k = 0, n = Math.max(2, Math.round(w / .3)); k < n; k++) { const x = -w / 2 + .2 + k * (w - .4) / Math.max(1, n - 1); MMG.P.shrub(f.sub(x, .29, (k % 2 ? .1 : -.1) + (hsh(f, k + 50) - .5) * .04, hsh(f, k + 60) * 6), 'flower', .5 + hsh(f, k + 70) * .14); }
+    if (fbIn && MMG.P.plant) for (let k = 0, n = Math.max(2, Math.round(w / .36)); k < n; k++) { const x = -w / 2 + .24 + k * (w - .48) / Math.max(1, n - 1);MMG.P.plant(f.sub(x, .26 - .335 * .78, (k % 2 ? .07 : -.07), hsh(f, k + 60) * 6, .78), { pot: 'dirt' }); }
+    else if (MMG.P.shrub) for (let k = 0, n = Math.max(2, Math.round(w / .3)); k < n; k++) { const x = -w / 2 + .2 + k * (w - .4) / Math.max(1, n - 1);MMG.P.shrub(f.sub(x, .26, (k % 2 ? .1 : -.1) + (hsh(f, k + 50) - .5) * .04, hsh(f, k + 60) * 6), 'flower', .5 + hsh(f, k + 70) * .14); }
     for (let k = 0; k < w * 3.2 - .4; k++) {
       const x = -w / 2 + .14 + k * .31 + (hsh(f, k) - .5) * .08, z = (k % 2) * .16 - .08 + (hsh(f, k + 9) - .5) * .06, h = .44 + hsh(f, k + 20) * .16, c = ['redCloth', '#e8d070', '#f0e4e0'][Math.floor(hsh(f, k + 30) * 3)];
       for (let j = 0; j < 4; j++) { const a = j * 1.6 + hsh(f, k + j) * 2; K.leaf(f, x, .3 + j * .03, z, .13 + hsh(f, k + j + 5) * .06, .024, a, .7, j % 2 ? 'fwLeaf' : 'fwLeafDark', { cast: false }); }
@@ -1535,6 +1540,10 @@ const fr = kit.f.sub(x, room.y, z, ry);
   F.ceiling = function (kit, room, ctx, st) {
     if (!room.ceil || !isRect(room)) return;
     const [W, Dp] = F.size(room), x0 = room.bb[0], z0 = room.bb[1], top = room.y + room.h, L = { layer: 'ceil' };
+    // 西式的梁格 / 明梁：天花连着别的房间（敞开 / 楼梯口相通、顶一样高）或是楼梯间就不做——梁只做在这一间里，到交界处突然断掉，
+    // 和隔壁的天花对不上（孤岛塔顶观景室与塔内楼梯）。和室的竿缘照做（两边都是竿缘天井，接得上）
+    const flush = st !== 'jp' && (/stair|landing/i.test(room.kind) || (room.links || []).some(l => (l.kind === 'open' || l.kind === 'gap') && l.b !== '@ext' && (() => { const o = kit.roomById[l.a === room.id ? l.b : l.a]; return o && !o.outdoor && Math.abs(o.y + o.h - top) < .1; })()));
+    if (flush) return;
     const f = kit.f.sub(0, 0, 0, 0);
     if (room.ceil === 'ceilCoffer' && st !== 'jp') {
       const nx = Math.max(1, Math.round(W / 1.5)), nz = Math.max(1, Math.round(Dp / 1.5));
@@ -2023,8 +2032,10 @@ const fr = kit.f.sub(x, room.y, z, ry);
 
   /* —— 旅馆 —— */
   R.lobby = (kit, room, ctx) => {
-    const ct = F.against(kit, room, 2.6, { depth: .7, prefer: 'long', center: true });
-    if (ct) { P.counter(ct, { w: 2.6 }); D.register(ct.sub(-.6, 1.05, 0)); D.abacus(ct.sub(.3, 1.05, 0)); D.maneki(ct.sub(1.05, 1.05, 0)); D.oilLamp(ct.sub(.8, 1.05, -.15)); if (ctx.era.phone !== 'wall') D.phone(ct.sub(-1.1, 1.05, 0), ctx.era); D.keyBoard(ct.sub(0, 0, -.55), 1.6, 9); }
+    // 柜台离墙 0.9 m：后面是账房的人站的地方，钥匙板挂在后墙上（以前柜台贴着墙，钥匙板埋在柜台背后）
+    let ct = F.against(kit, room, 2.6, { depth: 1.7, prefer: 'long', center: true }), back = -.85, cz = .5;
+    if (!ct) { ct = F.against(kit, room, 2.6, { depth: 1.4, prefer: 'long', center: true }); back = -.7; cz = .35; }
+    if (ct) { const cf = ct.sub(0, 0, cz); P.counter(cf, { w: 2.6 }); D.register(cf.sub(-.6, 1.05, 0)); D.abacus(cf.sub(.3, 1.05, 0)); D.maneki(cf.sub(1.05, 1.05, 0)); D.oilLamp(cf.sub(.8, 1.05, -.15)); if (ctx.era.phone !== 'wall') D.phone(cf.sub(-1.1, 1.05, 0), ctx.era); D.keyBoard(ct.sub(0, 0, back + .02), 1.6, 9); }
     const c = F.center(kit, room, 0, 1.2);
     P.armchair(c.sub(-.8, 0, 0, PI / 2), { mat: 'clothIndigo' }); P.armchair(c.sub(.8, 0, 0, -PI / 2), { mat: 'clothIndigo' }); P.table(c, { w: .7, d: .7, h: .5, wood: 'darkTimber' }); D.ashtray(c.sub(0, .5, 0)); D.newspaper(c.sub(.1, .5, .1), ctx.era);
     const sh = F.against(kit, room, 1.4, { kind: 'tall', depth: .4, rng: ctx.rng }); if (sh) { P.bookshelf(sh, { w: 1.4, h: 1.6, wood: 'hinoki' }); D.kokeshi(sh.sub(-.4, 1.6, 0)); D.kokeshi(sh.sub(-.2, 1.6, 0)); D.daruma(sh.sub(.3, 1.6, 0)); }
@@ -2055,7 +2066,8 @@ const fr = kit.f.sub(x, room.y, z, ry);
   R.dressing = (kit, room, ctx) => {
     for (let k = 0; k < 2; k++) { const s = F.against(kit, room, 1.4, { kind: 'tall', depth: .45, rng: ctx.rng });if (s) { // 脱衣筐的架子：两块侧板、背板、四层搁板，中间是空的（以前是一整块实心木头，筐从面板里戳出来）
       s.block(1.4, .45); [-1, 1].forEach(e => wb(s, .03, 1.52, .45, 'hinoki', e * .685, 0, 0)); wb(s, 1.34, 1.5, .02, 'hinoki', 0, 0, -.21); for (let r = 0; r < 4; r++) wb(s, 1.34, .03, .42, 'hinoki', 0, r * .5, .01);
-      for (let r = 0; r < 3; r++) for (let c = 0; c < 4; c++) D.basket(s.sub(-.5 + c * .333, .03 + r * .5, .03).sub(0, 0, 0, 0)); } }
+      for (let r = 0; r < 3; r++) [-1, 1].forEach(e => wb(s, .02, .47, .4, 'hinoki', e * .224, .03 + r * .5, .01)); // 每层隔成三格
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) D.basket(s.sub((c - 1) * .448, .03 + r * .5, .01, 0, .9)); } } // 一格一只（直径 0.4 m）：以前一层塞四只 0.44 m 的篮子，互相穿插、从侧板里戳出来
     const t = F.against(kit, room, 1, { blockDecor: true, depth: .4, rng: ctx.rng }); if (t) D.towelRack(t);
     const m = F.against(kit, room, .8, { blockDecor: true, depth: .4, rng: ctx.rng }); if (m) { P.cabinet(m, { w: .8, h: .8, wood: 'hinoki' }); P.mirror(m.sub(0, 0, -.18), { w: .6, h: .7, y: 1.0 }); }
     const b = F.against(kit, room, 1.2, { depth: .4, rng: ctx.rng }); if (b) P.bench(b, { w: 1.2, wood: 'hinoki' });
@@ -2315,9 +2327,11 @@ for (let k = 0; k < 4; k++) P.barrel(c.sub(-1 + (k % 2) * .7, 0, -.4 + Math.floo
   /* 叠好的被褥：三折的敷布团、对折的盖被、枕头 */
   CL.futon = (f, rng) => {
     const cov = rng.pick(['futonRed', 'clothIndigo', '#4a5a48']);
-    [0, 1, 2].forEach(k => cushion(f, .92, .64, .11, 'futon', (k - 1) * .008, k * .1, 0, { r: .08 }));
-    [0, 1].forEach(k => cushion(f, .86, .6, .1, cov, .01, .3 + k * .09, 0, { r: .09, ry: .04 }));
-    cushion(f, .34, .2, .09, 'linen', -.2, .48, .05, { r: .06, ry: .2 });
+    // 一层层的圆角软包：每一层被上面压得略扁（顶面不鼓），边上圆鼓鼓的
+    const RB = MMG.PK.rbox;
+    [0, 1, 2].forEach(k => RB(f, .92, .1, .64, .045, 'futon', (k - 1) * .008, k * .1, 0, { dome: k === 2 ? .008 : 0, nx: 8, ny: 3, nz: 6 }));
+    [0, 1].forEach(k => RB(f.sub(.01, .3 + k * .09, 0, .04), .86, .09, .6, .042, cov, 0, 0, 0, { dome: k ? .012 : 0, nx: 8, ny: 3, nz: 6 }));
+    RB(f.sub(-.2, .48, .05, .2), .36, .1, .2, .045, 'clothIndigo', 0, 0, 0, { dome: .012, nx: 6, ny: 3, nz: 4 });
   };
   /* 藤篮里叠着的布草 */
   CL.linenBasket = (f, rng) => { D.basket(f, rng.pick(['linen', 'clothIndigo', 'futon', 'chintz'])); return false; };

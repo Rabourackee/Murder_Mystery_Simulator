@@ -450,6 +450,15 @@ window.MMG = window.MMG || {};
   MMG.makeCase = function () { const C = mk0.apply(this, arguments); try { R.build(C); } catch (e) { console.error('[narr] build', e); C.N = C.N || { qs: [] }; } return C; };
 
   /* ================= 场景：到达、晚餐、夜晚、发现、调查开始、解决篇 ================= */
+  /* 到达一场戏里“走到门前”的那一拍：按舞台认一句叙述（改写 N.scene.arrive 时要保留这些字眼），认不出就取第一句主人台词前的最后一句叙述 */
+  R.GREET_AT = { island: /正门前已经站着/, snow: /玄关的屋檐下/, yakata: /正门上既没有/, village: /从主屋里迎了出来/, onsen: /旅馆的屋檐下/ };
+  R.greetSplit = function (C, beats) {
+    if (!Array.isArray(beats) || Array.isArray(beats[0])) return -1;
+    const re = R.GREET_AT[C.loc.id], txt = b => String(b).replace(/^\[[^\]]*\]/, '');
+    let i = re ? beats.findIndex(b => re.test(String(b))) : -1;
+    if (i < 0) { const v = beats.findIndex(b => /^V:/.test(txt(b))); for (let k = v - 1; k > 0; k--) if (/^>/.test(txt(beats[k]))) { i = k; break; } }
+    return i > 0 && i < beats.length - 1 ? i : -1;
+  };
   R.introCards = function (G) {
     const C = G.C, N = NB(), cards = [];
     const me = (N.motive || {})[C.gen.motive.id];
@@ -460,7 +469,10 @@ window.MMG = window.MMG || {};
       cards.push({ ch: T('narr.letter'), letter: true, text: txt, log: raw });
     }
     const arr = ((N.scene || {}).arrive || {})[C.loc.id];
-    if (arr) cards.push(...R.cards(C, arr, {}, {}));
+    // 到达的一场戏只播路上的那一段（到花园外为止）：门口迎接的那一段不播（业主：主人迎接的过场常和剧情对不上）。玩家从花园外自己走进去，找主人说话
+    const at = arr && C.plan.spawn && C.plan.spawn.gate ? R.greetSplit(C, arr) : -1;
+    if (at > 0) { cards.push(...R.cards(C, arr.slice(0, at), {}, {})); G._onFoot = true; }
+    else if (arr) cards.push(...R.cards(C, arr, {}, {}));
     return cards;
   };
   /* 聚会 / 晚餐：把“被害者的预告”换成完整的一场戏 */

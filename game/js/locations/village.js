@@ -1079,12 +1079,17 @@ MMG.LOC = MMG.LOC || {};
     for (let k = 0; k < 4; k++) { const x = -.5 + k * .33; for (let j = 0; j < 2 + k % 2; j++) f.cyl(.1, .06, .016, k % 2 ? 'blueWhite' : 'porcelain', x, 1.405 + j * .016, -.03, { seg: 10 }); }
     f.cyl(.07, .08, .2, 'celadon', .52, .932, -.1, { seg: 9 }); f.cyl(.05, .07, .04, 'celadon', .52, 1.132, -.1, { seg: 9 });   // 德利形的壶
   }
-  function usuKine(f) { // 臼与杵
-    f.block(.62, .62);
-    f.cyl(.31, .28, .56, 'keyaki', 0, 0, 0, { seg: 14 }); f.cyl(.23, .23, .02, '#2a1d14', 0, .55, 0, { seg: 14 });
-    f.cyl(.315, .315, .04, 'iron', 0, .44, 0, { seg: 14 });
-    const k = f.sub(.34, 0, .1, .3);
-    k.cyl(.025, .025, .95, 'lightWood', 0, 0, 0, { rz: .22, seg: 6 }); k.cyl(.09, .09, .34, 'keyaki', -.2, .9, 0, { rz: PI / 2 + .22, seg: 10 });
+  function usuKine(f) { // 臼与杵：榉木的臼（腰部略收、上口挖成碗形、上下两道铁箍、木纹的年轮顶面），横杵靠在臼边：杵头躺在地上，杵柄斜搭在臼口
+    const K = MMG.PK, m = f.sub(-.24, 0, 0);
+    f.block(1.15, .68);
+    K.lt(m, [[0, 0], [.29, 0], [.305, .03], [.3, .12], [.285, .26], [.29, .38], [.31, .5], [.318, .56], [.27, .565], [.22, .53], [.15, .47], [.07, .44], [0, .435]], 'keyaki', 0, 0, 0, { seg: 20 });
+    [[.1, .3], [.47, .314]].forEach(([y, r]) => K.tor(m, r, .009, 'iron', 0, y, 0, { rx: PI / 2, seg: 20 }));
+    K.tor(m, .295, .006, '#5a3a22', 0, .563, 0, { rx: PI / 2, seg: 20 }); // 口沿被杵磨得发亮的一圈
+    // 横杵：杵头（两端略细、端面包铁）躺在地上，轴线与杵柄垂直；杵柄从杵头中央插出，斜着搭在臼口上
+    const hx = .48, hy = .1;
+    K.lt(f.sub(hx, hy, 0), [[0, -.19], [.085, -.19], [.098, -.15], [.1, 0], [.098, .15], [.085, .19], [0, .19]], 'keyaki', 0, 0, 0, { seg: 14, rx: PI / 2 });
+    [-1, 1].forEach(e => f.cyl(.088, .088, .012, 'iron', hx, hy, e * .186, { rx: PI / 2, seg: 14 }));
+    K.sw(f, [[hx, hy, 0, .024], [.078, .6, 0, .022], [-.145, .87, 0, .02]], 'lightWood', { seg: 7 }); // 中间一点正好压在臼口外缘（x = -.24 + .318，口沿高 .565）
   }
   function tsukemono(f, n) { // 渍物桶：杉木桶 + 竹箍 + 木盖 + 压石
     for (let k = 0; k < n; k++) {
@@ -1513,13 +1518,13 @@ D.jar(c.sub(.7, 0, -.4)); D.jar(c.sub(1.25, 0, .05), .8); P.trunk && P.trunk(c.s
     [[0, 0], [1, dy]].forEach(([t, gy]) => {
       const back = t ? 1 : -1, zz = zt(t) + back * .25;
       [-1, 1].forEach(s => {
-        fixed.push(['bark', tubeG([s * .95, gy - .5, zz], [s * .9, gy + 2.05, zz], .1, 7)]);
+        fixed.push(['bark', tubeG([s * .95, gy - .5, zz], [s * .9, gy + 2.75, zz], .1, 7)]); // 桥头的门柱比人高：横木在 2.55 m（以前 1.9 m，进桥要低头）
         fixed.push(['bark', tubeG([s * .95, gy - .3, zz + back * 1.0], [s * .92, gy + 1.2, zz + back * .05], .06, 6)]);     // 斜撑
         fixed.push(['rope', tubeG([s * .86, gy + 1.5, zz], [s * 1.1, gy - .1, zz + back * 2.6], .022, 5)]);               // 锚索
         fixed.push(['bark', tubeG([s * 1.1, gy - .35, zz + back * 2.7], [s * 1.1, gy + .3, zz + back * 2.55], .07, 6)]);   // 地桩
         fixed.push(['rope', tubeG([s * .905, gy + 1.4, zz], [s * .9, gy + 1.6, zz], .128, 8)]);                           // 缠在柱上的几圈绳
       });
-      fixed.push(['bark', tubeG([-1.15, gy + 1.9, zz], [1.15, gy + 1.9, zz], .075, 7)]);
+      fixed.push(['bark', tubeG([-1.15, gy + 2.55, zz], [1.15, gy + 2.55, zz], .075, 7)]);
       fixed.push(['stoneGrey', boxG(2.4, .18, .9, 0, gy - .06, zz + back * .55)]);                                         // 桥头的踏石
     });
     for (let i = 0; i < N; i++) { // 桥板：宽窄、歪斜略有不同
@@ -1916,7 +1921,7 @@ D.jar(c.sub(.7, 0, -.4)); D.jar(c.sub(1.25, 0, .05), .8); P.trunk && P.trunk(c.s
         const hf = kit.f.sub(hx, hy - .1, hz, PI / 2);
         hf.box(1.3, .15, 1.3, 'mossStone', 0, 0, 0);
         hokora(kit, hf.sub(0, .15, 0));
-        P.torii(hf.sub(0, kit.groundFn(hx + 1.7, hz) - hy + .1, 1.7, 0, .42));
+        P.torii(hf.sub(0, kit.groundFn(hx + 2.2, hz) - hy + .1, 2.2, 0, .72)); // 小祠前的鸟居：笠木高约 2.6 m，人从下面走得过去（以前缩到 0.42 倍，比人还矮）
 [-1, 1].forEach(s => { const fx = hf.sub(s * .45, .15, .8), K = MMG.PK, G = 'stoneGrey'; // 石狐：台座、蹲坐的身躯（前腿直立）、昂起的头与尖吻、竖耳、贴着背竖起的尾、红围兜
           K.wb(fx, .22, .1, .3, 'mossStone', 0, 0, 0); K.wb(fx, .18, .03, .26, G, 0, .1, 0);
           K.sw(fx, [[0, .16, -.07, .06], [0, .22, -.03, .058], [0, .31, .02, .046], [0, .38, .05, .036]], G, { seg: 7 });                       // 身躯
@@ -2046,8 +2051,15 @@ for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) rng(); // �
         kit.f.cyl(.4 + rng() * .7, .45 + rng() * .7, .014 + (k2 % 6) * .004, rng() < .5 ? '#4d5a32' : '#5d6a3a', x, .003, z, /* 厚薄各不相同：叠在一起的苔斑顶面不共面 */ { seg: 9, cast: false, sz: .5 + rng() * .6, ry: rng() * 3 });
       }
       persimmons(kit.f.sub(W * .55, HY, ZF + .15, 0), 4);
-      const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(.9, .32), new THREE.MeshStandardMaterial({ map: MMG.signTex('本家', { bg: '#c9b48e' }), roughness: .9 }));
-      nameplate.position.set(gateX + 1.7 * GS, 1.9 * GS, zS + .19 * GS + .02); kit.dyn(nameplate, 'fx');
+      { // 表札：竖着钉在右门柱正面的一块桧木板（以前是一块横的纸牌，比门柱还宽，悬在柱子前面）
+        const c = document.createElement('canvas'); c.width = 96; c.height = 320; const x = c.getContext('2d');
+        x.fillStyle = '#c9ac7c'; x.fillRect(0, 0, 96, 320); for (let i = 0; i < 26; i++) { x.strokeStyle = 'rgba(90,60,30,.18)'; x.beginPath(); const xx = (i * 37) % 96; x.moveTo(xx, 0); x.lineTo(xx + (i % 5) - 2, 320); x.stroke(); }
+        x.fillStyle = '#1d1712'; x.font = 'bold 62px ' + MMG.BRUSH; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('本', 48, 112); x.fillText('家', 48, 208);
+        const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+        const px = gateX + 1.7 * GS, pz = zS + .16 * GS, py = 1.55 * GS;
+        kit.f.box(.17, .54, .022, 'hinoki', px, py - .27, pz + .011 + .006);
+        const np = new THREE.Mesh(new THREE.PlaneGeometry(.15, .5), new THREE.MeshStandardMaterial({ map: tx, roughness: .85 })); np.position.set(px, py, pz + .022 + .006 + .006); kit.dyn(np, 'fx');
+      }
 
       /* —— 屋顶 —— */
       const rf = { rng, sp: .28 };
@@ -2060,7 +2072,9 @@ for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) rng(); // �
       const Rm = JX.roof(kit, Object.assign({ x0: X0, z0: zHB, x1: 0, z1: ZF, y: T2 - .15, rise: MSL * mHalf, over: MO, irimoya: .45, noshi: 7, oniS: 1.5, soffit: 'vSusu' }, rf)); // 野地板被土间与地炉的烟熏了几十年
       // 烟出し：土间正上方、骑在大栋上的小屋顶
       {
-        const ex0 = X0 + DW * .5 - 1.2, ex1b = ex0 + 2.4, ey = Rm.top + .7, vz = Rm.vc;
+        // 屋脊只在入母屋的两片山花之间（两端是斜下去的隅栋），烟出し要整个骑在屋脊上：以前放在土间正上方，常常一半伸出屋脊的端头、悬在半空
+        const rA = Rm.U0 + Rm.half - Rm.e + .5, rB = Rm.U1 - Rm.half + Rm.e - .5;
+        const ex0 = Math.max(rA, Math.min(rB - 2.4, X0 + DW * .5 - 1.2)), ex1b = ex0 + 2.4, ey = Rm.top + .7, vz = Rm.vc;
         [[ex0, -1], [ex0, 1], [ex1b, -1], [ex1b, 1]].forEach(([x, s]) => kit.f.box(.12, ey - Rm.top + .3, .12, 'darkTimber', x, Rm.top - .3, vz + s * .55, { layer: 'roof' }));
         [-1, 1].forEach(s => { for (let x = ex0 + .15; x < ex1b - .1; x += .14) kit.f.box(.04, .5, .03, 'darkTimber', x, Rm.top + .12, vz + s * .55, { layer: 'roof', ry: .5 }); });
         kit.f.box(2.5, .1, 1.25, 'darkTimber', (ex0 + ex1b) / 2, Rm.top + .05, vz, { layer: 'roof' });
@@ -2450,7 +2464,7 @@ for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) rng(); // �
         if (fr) for (let j = 0; j < 3; j++) iei(fr.sub(-.62 + j * .62, 2.17, .05));
       }
 
-      plan.spawn = { arrive: [gateX, zS + 9], arriveFace: PI, porch: [porchX, ZF + 3.6], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
+      plan.spawn = { arrive: [gateX, zS + 9], gate: [gateX, zS + 2.2], arriveFace: PI, porch: [porchX, ZF + 3.6], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
       /* 庭院植栽：墙脚的杜鹃、紫阳花与山茶，院里成组的红叶、黑松、柿与竹（让开门口、池、砂利与踏石） */
       /* 立面：檐下的柴垛、滴水线下的雨落石 */
       MMG.L.fac.dressWalls(kit, { seed: plan.seed, kinds: { wood: { p: .3, max: 3 }, drip: { p: .7, off: .8 } }, avoid: (x, z) => (z > ZF - .4 && z < ZF + 2.8 && x > wx0 - .5 && x < W + .5) || Math.abs(x - gateX) < 1.6 && z > ZF + 2 });

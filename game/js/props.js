@@ -847,7 +847,7 @@ window.MMG = window.MMG || {};
         const pts = [[-w / 2, h + .002], [-w / 2, h - r]];
         for (let k = 0; k <= 16; k++) { const a = PI - th - (PI - 2 * th) * k / 16; pts.push([Math.cos(a) * R, h - R + Math.sin(a) * R]); }
         pts.push([w / 2, h + .002]);
-        [[1, wo.matA], [-1, wo.matB || wo.matA]].forEach(([sg, m]) => { if (m) fr.geom(extGeo(pts, t / 2, 0, 8), m, 0, 0, sg * t / 4, { layer: L.layer, vOff: wo.vOff != null ? wo.vOff : wo.y0 }); });
+        [[1, wo.matA], [-1, wo.matB || wo.matA]].forEach(([sg, m]) => { const vo = sg > 0 ? wo.vOffA : wo.vOffB; if (m) fr.geom(extGeo(pts, t / 2, 0, 8), m, 0, 0, sg * t / 4, { layer: L.layer, vOff: vo != null ? vo : wo.vOff != null ? wo.vOff : wo.y0 }); });
         // 拱圈贴脸：带线脚的断面沿弧线扫出，两端埋进柱头上的拱脚石；拱心石；壁柱（柱础、带边线的柱身、三级柱头）
         const sy = h - r; // 起拱线
         [-1, 1].forEach(sg => {
@@ -1006,7 +1006,7 @@ window.MMG = window.MMG || {};
     else {
       // 踢脚墩比所在房间的踢脚线高 2cm（高房间的踢脚线是 30cm）
       const plinth = sg => { const r = sg > 0 ? info.rp : info.rm; return r && r.h >= 3.8 ? .325 : .265; };
-      westCasing(B, w, h, t, wo.ext && trim === 'white' ? faces : [1, -1], trim, kind === 'double' ? (wallTop - h > .9 ? 'pediment' : 'cornice') : rStyle(r0), { plinth, avail: wallTop - h });
+      westCasing(B, w, h, t, wo.ext ? faces : [1, -1], trim, /* 外墙上的门只做室内一面的门套：外面由立面的门头负责（镶板房间的胡桃木门套以前在外面也做了一份，从壁柱后面露出来） */ kind === 'double' ? (wallTop - h > .9 ? 'pediment' : 'cornice') : rStyle(r0), { plinth, avail: wallTop - h });
     }
     const two = kind === 'double';
     const lw = two ? (w - 2 * Lw - .008) / 2 : w - 2 * Lw - .006;
@@ -1177,6 +1177,177 @@ window.MMG = window.MMG || {};
   }
   // y = 底面
   const fwSoft = (f, w, h, d, mat, x, y, z, o) => { const g = fwSoftGeo(w, h, d, o && o.p, o && o.seg, o && o.seg2); g.translate(0, h / 2, 0); return f.geom(g, mat, x, y, z, Object.assign({ local: true }, o)); };
+  /* 圆角软包（被褥、叠起的布团、日式枕）：细分的方盒，每条棱都倒成半径 r 的真圆角（点先夹到内缩 r 的盒子里，再沿方向推出 r）；
+     o.dome = 顶面中间鼓起的高度；o.droop(x, z) → 往下坠的量（盖被的边垂到褥子两侧）；o.dents = [[x, z, 深, 半径]] 缀线 / 头压出的窝。
+     y = 0 是底面，底面是平的（压在地上或褥子上） */
+  function fwRBoxGeo(w, h, d, r, o) {
+    o = o || {}; r = Math.min(r, h / 2 - .001, w / 2 - .001, d / 2 - .001);
+    const nx = o.nx || Math.max(6, Math.round(w / .08)), ny = o.ny || 4, nz = o.nz || Math.max(6, Math.round(d / .08));
+    const g = new THREE.BoxGeometry(w, h, d, nx, ny, nz), P3 = g.attributes.position;
+    const ax = w / 2 - r, ay = h / 2 - r, az = d / 2 - r, v = new THREE.Vector3(), c = new THREE.Vector3();
+    for (let i = 0; i < P3.count; i++) {
+      v.set(P3.getX(i), P3.getY(i), P3.getZ(i));
+      // 先把格点往外缘挤一些：圆角处的格子够密，平面上的格子稀一些
+      const sq = (t, a) => { const s = t / a; return a * Math.sign(s) * Math.pow(Math.abs(s), .75); };
+      v.x = sq(v.x, w / 2); v.z = sq(v.z, d / 2); v.y = sq(v.y, h / 2);
+      c.set(Math.max(-ax, Math.min(ax, v.x)), Math.max(-ay, Math.min(ay, v.y)), Math.max(-az, Math.min(az, v.z)));
+      const dv = v.clone().sub(c), L = dv.length();
+      if (L > 1e-6) v.copy(c).addScaledVector(dv, r / L);
+      let y = v.y + h / 2;
+      if (y < .002) y = 0; // 平底
+      const u = v.x / (w / 2), s = v.z / (d / 2), up = Math.max(0, (y - h * .35) / (h * .65));
+      if (o.dome) y += o.dome * up * Math.max(0, 1 - u * u) * Math.max(0, 1 - s * s);
+      if (o.dents) o.dents.forEach(([dx, dz, dd, dr]) => { y -= dd * up * Math.exp(-((v.x - dx) ** 2 + (v.z - dz) ** 2) / (dr * dr)); });
+      if (o.droop) y -= o.droop(v.x, v.z);
+      P3.setXYZ(i, v.x, Math.max(o.minY != null ? o.minY : 0, y), v.z);
+    }
+    g.computeVertexNormals();
+    return g;
+  }
+  const fwRBox = (f, w, h, d, r, mat, x, y, z, o) => f.geom(fwRBoxGeo(w, h, d, r, o), mat, x, y, z, Object.assign({}, o, { dome: undefined, dents: undefined, droop: undefined }));
+  /* 西式枕头：两片布缝成的“透镜”——中间鼓、四边收成一道薄薄的缝边，四角略尖；底面压扁。y = 底面 */
+  function fwPillowGeo(w, h, d, o) {
+    o = o || {}; const NU = o.nu || 18, NV = o.nv || 12, pos = [], uv = [], idx = [];
+    const rowT = [], rowB = [];
+    for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
+      const u = i / NU * 2 - 1, s = j / NV * 2 - 1;
+      const pinch = 1 - .07 * (1 - u * u) * 0 - .05 * (1 - s * s); // 四边中段向里收一点，四角显得尖
+      const x = u * w / 2 * (1 - .05 * (1 - s * s)), z = s * d / 2 * (1 - .06 * (1 - u * u));
+      const k = Math.pow(Math.max(0, 1 - u * u), .62) * Math.pow(Math.max(0, 1 - s * s), .55); void pinch;
+      const wr = .006 * k * (Math.sin(u * 7.3 + s * 2.1) + .6 * Math.sin(u * 2.3 - s * 9.7)) + .004 * (1 - k) * Math.sin((u + s) * 17); // 枕套上的布褶；四周缝边附近细一些
+      const top = .006 + (h - .012) * .62 * k + wr + (o.dent ? -o.dent * Math.exp(-((x) ** 2 / (w * w * .06) + (z + d * .05) ** 2 / (d * d * .08))) * k : 0);
+      const bot = .006 + (h - .012) * .38 * Math.pow(k, 1.6);
+      pos.push(x, .38 * h + top - .006, z); uv.push(x, z);
+      pos.push(x, .38 * h - bot + .006, z); uv.push(x, -z);
+    }
+    const id = (i, j, b) => ((j * (NU + 1) + i) * 2 + b);
+    for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) {
+      idx.push(id(i, j, 0), id(i, j + 1, 0), id(i + 1, j, 0), id(i + 1, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0));
+      idx.push(id(i, j, 1), id(i + 1, j, 1), id(i, j + 1, 1), id(i + 1, j, 1), id(i + 1, j + 1, 1), id(i, j + 1, 1));
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    // 底面压在床上：整体抬到 y = 0 起
+    const P3 = g.attributes.position; let mn = 1e9; for (let i = 0; i < P3.count; i++) mn = Math.min(mn, P3.getY(i)); for (let i = 0; i < P3.count; i++) P3.setY(i, P3.getY(i) - mn);
+    g.computeVertexNormals();
+    return g;
+  }
+  const fwPillow = (f, w, h, d, mat, x, y, z, o) => {
+    const g = fwPillowGeo(w, h, d, o), r = f.geom(g, mat, x, y, z, Object.assign({ local: true }, o));
+    // 缝边的滚边：沿枕头四周（四边中段略向里收、四角尖）的一圈细管，高度取那一圈顶点的高度
+    const P3 = g.attributes.position, NU = (o && o.nu) || 18, NV = (o && o.nv) || 12, ring = [];
+    const at = (i, j) => { const q = (j * (NU + 1) + i) * 2; return [P3.getX(q), P3.getY(q), P3.getZ(q)]; };
+    for (let i = 0; i < NU; i++) ring.push(at(i, 0)); for (let j = 0; j < NV; j++) ring.push(at(NU, j)); for (let i = NU; i > 0; i--) ring.push(at(i, NV)); for (let j = NV; j >= 0; j--) ring.push(at(0, j));
+    const pf = f.sub(x, y, z); const M = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((o && o.rx) || 0, (o && o.ry) || 0, 0, 'YXZ'));
+    sw(pf, ring.map(p => { const v = new THREE.Vector3(p[0], p[1], p[2]).applyMatrix4(M); return [v.x, v.y, v.z, .0055]; }), mat, { seg: 4, caps: false, cast: false });
+    return r;
+  };
+  MMG.PK.rbox = fwRBox; MMG.PK.rboxGeo = fwRBoxGeo; MMG.PK.pillow = fwPillow;
+  /* ---------- 布团（与坐垫 pillowGeo 同一种做法，做成整个软包） ----------
+     plan：俯视是圆角长方形（超椭圆，指数 p）；一圈圈同心环从顶面正中往外、绕过鼓起的侧面、收到底面。
+     缝边：侧面腰部有一道滚边（另外用细管沿轮廓扫出来）。o.tufts = [[x, z]] 缀线的位置（顶面压出一个窝，四周微微起皱）。
+     y = 0 是底面。返回 { g, top(x, z)：顶面高度（给盖被贴合用）, rim(t)：腰部滚边上第 t（0..1）处的点 } */
+  const FUT_PROF = [[0, 1], [.22, .997], [.42, .99], [.6, .975], [.74, .955], [.84, .925], [.91, .87], [.955, .79], [.985, .68], [1, .54], [.995, .44], [.975, .32], [.94, .2], [.88, .1], [.78, .035], [.6, .006], [.3, 0], [0, 0]];
+  function futonBody(W, D, H, o) {
+    o = o || {}; const NS = o.ns || 72, p = o.p || 5, tufts = o.tufts || [], pos = [], uv = [], idx = [], R = FUT_PROF;
+    const se = th => { const c = Math.cos(th), s = Math.sin(th); return 1 / Math.pow(Math.pow(Math.abs(c), p) + Math.pow(Math.abs(s), p), 1 / p); };
+    const bump = (x, z, w) => w * (Math.sin(x * 11.3 + z * 4.1) * .5 + Math.sin(x * 4.7 - z * 13.1) * .35 + Math.sin(x * 23 + z * 19) * .15); // 填充物的起伏
+    const dent = (x, z) => { let d = 0; tufts.forEach(([tx, tz]) => { const r2 = (x - tx) ** 2 + (z - tz) ** 2; d += Math.exp(-r2 / .0022) - .35 * Math.exp(-r2 / .012); }); return d; };
+    R.forEach(([m, yf], ri) => {
+      const n = (m === 0) ? 1 : NS;
+      for (let j = 0; j < n; j++) {
+        const th = j / NS * TAU, q = se(th) * m, c = Math.cos(th), s = Math.sin(th);
+        let x = c * q * W / 2, z = s * q * D / 2, y = yf * H;
+        if (yf > .8) { const k = (yf - .8) / .2; y += H * (bump(x, z, .022) - dent(x, z) * .16) * k; }
+        else if (m > .9) { const k = Math.sin((yf - .1) / .7 * PI); x += c * k * H * .012 * Math.sin(th * 9); z += s * k * H * .012 * Math.sin(th * 9); } // 侧面几道浅浅的褶
+        pos.push(x, y, z); uv.push(x, z);
+      }
+    });
+    // 索引：首尾两个是单点（顶心 / 底心），中间每圈 NS 个点（首尾相接，不重复）
+    const start = []; let acc = 0; R.forEach(([m]) => { start.push(acc); acc += m === 0 ? 1 : NS; });
+    for (let ri = 0; ri < R.length - 1; ri++) {
+      const a0 = start[ri], b0 = start[ri + 1], A1 = R[ri][0] === 0, B1 = R[ri + 1][0] === 0;
+      for (let j = 0; j < NS; j++) {
+        const j1 = (j + 1) % NS;
+        if (A1) idx.push(a0, b0 + j1, b0 + j); else if (B1) idx.push(a0 + j, a0 + j1, b0);
+        else idx.push(a0 + j, a0 + j1, b0 + j, a0 + j1, b0 + j1, b0 + j);
+      }
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    const top = (x, z) => { // 顶面高度：按到轮廓的“相对半径”在剖面上插值
+      const th = Math.atan2(z / (D / 2), x / (W / 2)), r = Math.hypot(x / (W / 2), z / (D / 2)), m = r / Math.max(1e-6, se(th) * Math.hypot(Math.cos(th), Math.sin(th)));
+      if (m >= 1) return -1;
+      let yf = 1; for (let k = 0; k < R.length - 1; k++) { const [m0, y0] = R[k], [m1, y1] = R[k + 1]; if (m1 < m0) break; if (m >= m0 && m <= m1) { yf = y0 + (y1 - y0) * (m - m0) / (m1 - m0 || 1); break; } }
+      return yf * H - (yf > .8 ? dent(x, z) * .16 * H : 0);
+    };
+    const rim = t => { const th = t * TAU, q = se(th); return [Math.cos(th) * q * W / 2, .54 * H, Math.sin(th) * q * D / 2]; };
+    return { g, top, rim };
+  }
+  /* 沿腰部一圈的滚边（细管） */
+  function futonPiping(f, B, mat, y0, r) { const pts = []; for (let k = 0; k <= 72; k++) { const p = B.rim(k / 72); pts.push([p[0] * 1.004, p[1] + y0, p[2] * 1.004, r]); } sw(f, pts, mat, { seg: 5, caps: false, cast: false }); }
+  /* 盖被：厚实的被子，按褥子的顶面逐点贴合，两侧垂下、在榻榻米上方收住，垂下的部分有布褶；有真实的厚度（上下两面 + 一圈收口边）。
+     cx, cz：被子中心；baseTop(x, z) 返回下面那层的顶面高度（-1 = 下面没有东西，落到地上） */
+  function quiltGeo(CW, CD, T, cz, baseTop, floorY, o) {
+    o = o || {}; const NX = o.nx || 40, NZ = o.nz || 44, tufts = o.tufts || [];
+    const top = [], bot = [];
+    const hang = x => Math.max(0, Math.abs(x) - (o.edgeX || .5));
+    const surf = (x0, z) => {
+      const u = x0 / (CW / 2), v = (z - cz) / (CD / 2);
+      let b = baseTop(x0, z), x = x0;
+      const hx = hang(x0), L = CW / 2 - (o.edgeX || .5);
+      if (b < 0 || hx > 0) { // 越过褥子的边：沿一条圆弧垂下去，下端离地 1 cm
+        const e = Math.min(1, hx / L), b0 = baseTop(Math.sign(x0) * Math.min(Math.abs(x0), (o.edgeX || .5) - .005), z);
+        const top0 = b0 > 0 ? b0 : floorY + .01;
+        b = floorY + .01 + (top0 - floorY - .01) * Math.cos(e * PI / 2);
+        x = Math.sign(x0) * ((o.edgeX || .5) + Math.sin(e * PI / 2) * L * .62);           // 垂下来时往里收（布不是硬板，横着伸不出那么远）
+        x += Math.sign(x0) * e * e * .012 * Math.sin(z * 26 + (x0 > 0 ? 1.3 : 0));      // 垂边的布褶
+      }
+      const ue = Math.min(1, (1 - Math.abs(u)) * 7), ve = Math.min(1, (1 - Math.abs(v)) * 7);   // 离被边越近越薄（收口）
+      const fill = T * (.4 + .6 * Math.sqrt(ue * ve));
+      let d = 0; tufts.forEach(([tx, tz]) => { const r2 = (x0 - tx) ** 2 + (z - tz) ** 2; d += Math.exp(-r2 / .003) - .3 * Math.exp(-r2 / .014); });
+      const wob = .004 * (Math.sin(x0 * 9.7 + z * 5.3) + Math.sin(x0 * 3.1 - z * 11.9));
+      return [x, b + fill - d * T * .45 + wob, b + .002];
+    };
+    for (let j = 0; j <= NZ; j++) for (let i = 0; i <= NX; i++) { const x0 = (i / NX * 2 - 1) * CW / 2, z = cz + (j / NZ * 2 - 1) * CD / 2, q = surf(x0, z); top.push([q[0], q[1], z]); bot.push([q[0], q[2], z]); }
+    const pos = [], uv = [], idx = [], N = (NX + 1) * (NZ + 1);
+    top.forEach(p => { pos.push(p[0], p[1], p[2]); uv.push(p[0], p[2]); }); bot.forEach(p => { pos.push(p[0], p[1], p[2]); uv.push(p[0], -p[2]); });
+    const id = (i, j) => j * (NX + 1) + i;
+    for (let j = 0; j < NZ; j++) for (let i = 0; i < NX; i++) { const a = id(i, j), b = a + 1, c = a + NX + 1, e = c + 1; idx.push(a, c, b, b, c, e); idx.push(N + a, N + b, N + c, N + b, N + e, N + c); }
+    const ring = []; for (let i = 0; i < NX; i++) ring.push(id(i, 0)); for (let j = 0; j < NZ; j++) ring.push(id(NX, j)); for (let i = NX; i > 0; i--) ring.push(id(i, NZ)); for (let j = NZ; j > 0; j--) ring.push(id(0, j));
+    for (let k = 0; k < ring.length; k++) { const a = ring[k], b = ring[(k + 1) % ring.length]; idx.push(a, b, N + a, b, N + b, N + a); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+    // 被头的白布襟：直接取被面最靠被头的几行格点往上抬一点（与被面完全贴合，两侧跟着一起垂下），再包住被头的收口边
+    let collar = null;
+    if (o.collar) {
+      const rows = []; rows.push(bot.slice(0, NX + 1).map(p => [p[0], p[1] + .001, p[2] - .008])); // 被头的下沿（包过来）
+      for (let jj = 0; jj <= NZ && top[id(0, jj)][2] - (cz - CD / 2) <= o.collar + 1e-6; jj++) rows.push(top.slice(jj * (NX + 1), jj * (NX + 1) + NX + 1));
+      const R2 = rows.length, cp = [], cu = [], ci = [], M = (NX + 1) * R2;
+      [.007, .0015].forEach(off => rows.forEach((row, r) => row.forEach(p => { cp.push(p[0], p[1] + off, p[2] - (r === 0 ? .002 : 0)); cu.push(p[0], p[2]); })));
+      const cid = (layer, r, i) => layer * M + r * (NX + 1) + i;
+      for (let r = 0; r < R2 - 1; r++) for (let i = 0; i < NX; i++) { const a = cid(0, r, i), b = a + 1, c = cid(0, r + 1, i), e = c + 1; ci.push(a, c, b, b, c, e); const a2 = cid(1, r, i), b2 = a2 + 1, c2 = cid(1, r + 1, i), e2 = c2 + 1; ci.push(a2, b2, c2, b2, e2, c2); }
+      for (let i = 0; i < NX; i++) { const a = cid(0, R2 - 1, i), b = a + 1, a2 = cid(1, R2 - 1, i), b2 = a2 + 1; ci.push(a, b, a2, b, b2, a2); } // 襟的内缘
+      const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cp, 3)); cg.setAttribute('uv', new THREE.Float32BufferAttribute(cu, 2)); cg.setIndex(ci); cg.computeVertexNormals(); collar = cg;
+    }
+    return { g, surf, NX, NZ, collar };
+  }
+  /* 荞麦壳枕：中间饱满、两头束口的枕包（套着白布枕套），束口处一圈细褶，扎口的绳。沿 x 长 L、宽 Wd、高 Hh；y = 0 是底面 */
+  function sobaPillowGeo(L, Wd, Hh) {
+    const NA = 28, NL = 26, pos = [], uv = [], idx = [];
+    for (let i = 0; i <= NL; i++) {
+      const t = i / NL, x = (t - .5) * L, e = Math.abs(t - .5) * 2, full = Math.pow(Math.max(0, 1 - Math.pow(e, 6)), .5); // 两头收口
+      for (let j = 0; j < NA; j++) {
+        const a = j / NA * TAU, c = Math.cos(a), s = Math.sin(a), pleat = e > .7 ? 1 + .09 * Math.sin(a * 14) * (e - .7) / .3 : 1;
+        const ry = Hh / 2 * Math.sign(s) * Math.pow(Math.abs(s), .8), rz = Wd / 2 * Math.sign(c) * Math.pow(Math.abs(c), .7);
+        const k = Math.max(.08, full) * pleat;
+        pos.push(x, Hh / 2 + ry * k * (s < 0 ? .7 : 1), rz * k); uv.push(x, a / TAU * Wd * 2);
+      }
+    }
+    for (let i = 0; i < NL; i++) for (let j = 0; j < NA; j++) { const j1 = (j + 1) % NA, a = i * NA + j, b = i * NA + j1, c = a + NA, d = b + NA; idx.push(a, c, b, b, c, d); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const P3 = g.attributes.position; let mn = 1e9; for (let q = 0; q < P3.count; q++) mn = Math.min(mn, P3.getY(q)); for (let q = 0; q < P3.count; q++) P3.setY(q, P3.getY(q) - mn);
+    g.computeVertexNormals(); return g;
+  }
+  MMG.PK.futonBody = futonBody; MMG.PK.quiltGeo = quiltGeo;
+
   /* 拉扣软包面（chesterfield 的靠背、翼背椅、琴凳……）：菱形排布的拉扣把面料扯出一个个鼓起的菱形。
      面朝 +z，宽 w（x 居中）、高 h（y 自 0 起）；bx / by = 拉扣的横距 / 行距（按 w、h 取整）；A = 鼓起的高度（四周边缘 z = 0）。
      返回 { g, btn: [[x, y]…] }：拉扣的位置（那里 z = −A·0.45） */
@@ -1350,8 +1521,9 @@ window.MMG = window.MMG || {};
     const np = w > 1.2 ? 2 : 1, pw0 = .84 * w / np - .03;
     for (let k = 0; k < np; k++) {
       const px = np === 1 ? 0 : (k - .5) * w * .48, ry = (R() - .5) * .14;
-      if (k === np - 1) lidM(f, px, .58, -L / 2 + .11, pf => fwSoft(pf, pw0, .17, .38, 'linen', 0, -.07, .17, { p: 2.5, seg: 12, seg2: 6, ry }), { t: 'raise', h: .16, a: .5 });
-      else fwSoft(f, pw0, .17, .38, 'linen', px, .51, -L / 2 + .28, { p: 2.5, seg: 12, seg2: 6, ry });
+      // 枕头：两片布缝成的透镜形（中间鼓、四边一道缝边、四角略尖），斜靠在床头板上一点
+      if (k === np - 1) lidM(f, px, .58, -L / 2 + .11, pf => fwPillow(pf, pw0, .21, .44, 'linen', 0, -.06, .19, { ry, rx: .22, dent: .025 }), { t: 'raise', h: .16, a: .5 });
+      else fwPillow(f, pw0, .21, .44, 'linen', px, .52, -L / 2 + .3, { ry, rx: .22, dent: .025 });
     }
     if (R() < .55) { // 床尾叠着一条搭毯，摆得不太正
       const tm = ['fwOchre', 'fwTeal', 'fwOlive', 'chintz', 'stripeSilk'][Math.floor(R() * 5)], tr = (R() - .5) * .2, tx = (R() - .5) * w * .2;
@@ -1361,12 +1533,24 @@ window.MMG = window.MMG || {};
   P.futon = (f, o = {}) => {
     MMG.searchSpot(f, 'futon', { y: .2, z: .2 });
     MMG.useSpot && MMG.useSpot(f, 'sleep', { y: .15, z: -.55, r: .4 });
-    cushion(f, 1.0, 2.0, .1, 'futon', 0, 0, 0, { r: .08 });
-    cushion(f, 1.04, 1.5, .08, o.cover || 'futonRed', 0, .09, .2, { r: .1 });
-    cushion(f, 1.06, .12, .05, 'linen', 0, .15, -.53, { r: .03 }); // 襟（被头的白布）
-    for (let k = 0; k < 6; k++) f.sphere(.01, 'linen', (k % 3 - 1) * .3, .17, -.1 + Math.floor(k / 3) * .55, { seg: 5, seg2: 4 }); // 缀线
-    lidM(f, 0, .11, -.86, pf => pf.cyl(.08, .08, .4, 'clothIndigo', .2, 0, .06, { rz: PI / 2, seg: 10, sz: .75 }), { t: 'raise', h: .14, a: .4 }); // 荞麦壳枕
-    wb(f, .3, .005, .15, 'linen', 0, .17, -.8);
+    // 敷布团：厚 13 cm 的软垫，四角圆、侧面鼓，腰部一道滚边，顶面缀线处压出窝
+    const MW = 1.0, MD = 2.0, MH = .13;
+    const mt = []; for (let a = -1; a <= 1; a++) for (let b = -2; b <= 2; b++) mt.push([a * .3, b * .4]);
+    const B = futonBody(MW, MD, MH, { tufts: mt, p: 6 });
+    f.geom(B.g, 'futon', 0, .003, 0, { cast: false });
+    futonPiping(f, B, '#d8d0bc', .003, .006);
+    // 挂布团：厚实，盖住褥子的上 3/4，两边垂到榻榻米上；被头一条白布襟
+    const CW = 1.34, CD = 1.5, CZ = .22, T = .1;
+    const tufts = []; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) tufts.push([a * .34, CZ + b * .45]);
+    const baseTop = (x, z) => { const t = B.top(x, z); return t < 0 ? -1 : t + .003; };
+    const Q = quiltGeo(CW, CD, T, CZ, baseTop, 0, { tufts, edgeX: .47, nx: 44, nz: 40, collar: .19 });
+    f.geom(Q.g, o.cover || 'futonRed', 0, 0, 0, { cast: false });
+    // 襟：沿被头包一条白布（同样贴着被面的起伏）
+    const eriTop = (x, z) => Q.surf(x, z)[1];
+    f.geom(Q.collar, 'linen', 0, 0, 0, { cast: false });
+    tufts.forEach(([x, z]) => f.sphere(.008, 'linen', x, eriTop(x, z) - .003, z, { seg: 5, seg2: 4, cast: false })); // 缀线的线结
+    // 荞麦壳枕（白布枕套，两头束口）
+    lidM(f, 0, MH, -.84, pf => { pf.geom(sobaPillowGeo(.44, .24, .12), 'linen', 0, 0, .06, { local: true }); [-1, 1].forEach(e => MMG.PK.tor(pf, .022, .005, '#8a7a5a', e * .2, .06, .06, { ry: PI / 2, seg: 10 })); }, { t: 'raise', h: .14, a: .4 });
   };
   P.desk = (f, o = {}) => {
     const w = o.w || 1.4, d = .7, wood = o.wood || 'mahogany';
@@ -2622,12 +2806,27 @@ sw(f, [[.07, .7, .145, .004], [.075, .78, .16, .003]], 'fwLeafDark', { seg: 3 })
     f.cyl(.021, .021, .26, 'brass', .11, .912, -.02, { rz: PI / 2, seg: 10 }); [-1, 1].forEach(s => wb(f, .012, .034, .05, 'brassAged', -.02 + s * .136, .889, -.02));
     f.cyl(.006, .006, .06, 'brass', .22 + (.06) / 2, .84, 0, { rz: PI / 2, seg: 5 }); ex(f, [[-.025, 0], [.025, 0], [.015, .03], [-.015, .03]], .006, 'brass', .26, .83, 0, { ry: PI / 2 });
   };
+  /* 沙漏（s = 放大倍数；奇馆里有 3.4 倍、6.2 倍的巨大沙漏）：上下两块带线脚的胡桃木座（铜箍、四只球足、顶上一枚铜钮），
+     四根车削的柱子，细分的玻璃双泡（瓶颈很细），两端托住玻璃的铜杯，下泡里堆起的沙、上泡里漏斗形的沙面与中间一线落沙 */
   P.hourglass = (f, s = 1) => {
-    f.cyl(.16 * s, .16 * s, .03 * s, 'walnut', 0, 0, 0, { seg: 12 }); f.cyl(.16 * s, .16 * s, .03 * s, 'walnut', 0, .6 * s, 0, { seg: 12 });
-    turned(f, [[.02, 0], [.6, .05], [1, .25], [.9, .4], [.15, .5], [.9, .6], [1, .75], [.6, .95], [.02, 1]], .12 * s, .57 * s, 'glass', 0, .03 * s, 0, { seg: 14, cast: false });
-    turned(f, [[0, 0], [1, 0], [.6, .6], [0, 1]], .09 * s, .12 * s, 'sand', 0, .04 * s, 0, { seg: 10 });
-    turned(f, [[0, 0], [.6, .3], [.4, 1], [0, 1]], .05 * s, .06 * s, 'sand', 0, .38 * s, 0, { seg: 8 });
-    [0, 2.1, 4.2].forEach(a => turned(f, TURN.baluster, .013 * s, .57 * s, 'walnut', Math.cos(a) * .14 * s, .03 * s, Math.sin(a) * .14 * s, { seg: 6 }));
+    const S = pts => pts.map(([r, y]) => [r * s, y * s]), seg = Math.round(Math.min(40, 14 + s * 4));
+    lt(f, S([[0, 0], [.19, 0], [.19, .01], [.18, .016], [.186, .024], [.178, .032], [.166, .036], [.166, .046], [.172, .052], [.172, .06], [0, .06]]), 'walnut', 0, .025 * s, 0, { seg });
+    ring4(f, .184 * s, .004 * s, 'brass', 0, .053 * s, 0, { rx: PI / 2, seg, rs: 4 });
+    lt(f, S([[0, 0], [.172, 0], [.172, .008], [.166, .014], [.166, .024], [.178, .028], [.186, .036], [.18, .044], [.19, .05], [.19, .06], [0, .06]]), 'walnut', 0, .565 * s, 0, { seg });
+    ring4(f, .184 * s, .004 * s, 'brass', 0, .597 * s, 0, { rx: PI / 2, seg, rs: 4 });
+    for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + PI / 4; f.sphere(.026 * s, 'walnut', Math.cos(a) * .15 * s, .025 * s, Math.sin(a) * .15 * s, { sy: .9, seg: 10, seg2: 7 }); } // 球足
+    lt(f, S([[0, 0], [.03, 0], [.034, .008], [.02, .016], [.024, .03], [.012, .045], [0, .05]]), 'brass', 0, .625 * s, 0, { seg: 12 }); // 顶钮
+    // 柱子：柱础、瓶形、几道车出来的环、柱头
+    const col = S([[0, 0], [.017, 0], [.017, .018], [.011, .026], [.014, .05], [.009, .09], [.012, .14], [.008, .2], [.011, .24], [.008, .3], [.012, .36], [.009, .4], [.014, .43], [.017, .44], [.017, .455], [0, .455]]);
+    for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + PI / 4; lt(f, col.map(([r, y]) => [r, y * .48 / .455]), 'walnut', Math.cos(a) * .148 * s, .085 * s, Math.sin(a) * .148 * s, { seg: 10 }); } // 从底座顶面（.085）一直立到顶座底面（.565）
+    // 玻璃：两只泡、细瓶颈
+    const gl = [[0, .1], [.03, .102], [.07, .114], [.1, .138], [.114, .17], [.112, .21], [.095, .25], [.06, .283], [.022, .307], [.011, .318], [.022, .329], [.06, .353], [.095, .386], [.112, .426], [.114, .466], [.1, .498], [.07, .522], [.03, .534], [0, .536]];
+    lt(f, S(gl.map(([r, y]) => [r, y - .1])), 'glass', 0, .1 * s, 0, { seg: Math.max(24, seg), cast: false });
+    lt(f, S([[0, 0], [.072, 0], [.078, .006], [.074, .016], [.058, .026], [.04, .03], [0, .03]]), 'brass', 0, .085 * s, 0, { seg }); lt(f, S([[0, -.03], [.04, -.03], [.058, -.026], [.074, -.016], [.078, -.006], [.072, 0], [0, 0]]), 'brass', 0, .565 * s, 0, { seg }); // 托住玻璃两端的铜杯
+    // 沙：下泡里堆起的一座沙丘、上泡里剩下的沙（中间往下凹成漏斗）、瓶颈里落下的一线
+    lt(f, S([[0, 0], [.068, .012], [.098, .036], [.11, .07], [.108, .082], [.07, .096], [.03, .11], [0, .118]]), 'sand', 0, .103 * s, 0, { seg: Math.max(18, seg - 6) });
+    lt(f, S([[0, 0], [.015, .01], [.055, .036], [.09, .07], [.108, .1], [.07, .094], [.03, .07], [0, .054]]), 'sand', 0, .318 * s, 0, { seg: Math.max(18, seg - 6) });
+    f.cyl(.0028 * s, .0028 * s, .155 * s, 'sand', 0, .218 * s, 0, { seg: 6, cast: false });
   };
   P.birdcage = (f, y) => {
     f.cyl(.25, .26, .04, 'brass', 0, y, 0, { seg: 16 });

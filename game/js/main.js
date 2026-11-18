@@ -118,11 +118,11 @@ window.MMG = window.MMG || {};
     logp(p) { this.storyLog.push({ p }); }
 
     /* ---------- 定位工具 ---------- */
-    spotIn(roomId, taken, rng) {
+    spotIn(roomId, taken, rng, o) { // o.clear：四周要空出的半径（见 MMG.freeSpot）
       const kit = this.world.kit, r = kit.roomById[roomId];
       rng = rng || Math.random;
       for (let k = 0; k < 30; k++) {
-        const p = MMG.freeSpot(kit, r, rng, []);
+        const p = MMG.freeSpot(kit, r, rng, [], o);
         if (!taken || taken.every(q => (q[0] - p.x) ** 2 + (q[1] - p.z) ** 2 > 1.2)) { if (taken) taken.push([p.x, p.z]); return [p.x, p.z, r.y]; }
       }
       return [r.c[0], r.c[1], r.y];
@@ -144,8 +144,9 @@ window.MMG = window.MMG || {};
       const L = C.loc.weather || {};
       this.applyWeather(0, L.arriveWind || .2);
       w.setWeather({ rain: 0, snow: L.arriveSnow || 0, wind: L.arriveWind || .2, lightning: 0 });
-      C.D.npc.place(sp.arrive[0], sp.arrive[1], sp.arriveFace);
-      C.W.npc.place(sp.arrive[0] + .9, sp.arrive[1] + .6, sp.arriveFace); C.W.npc.unstick();
+      const st = sp.gate || sp.arrive; // 有 gate 的舞台：玩家从花园外面开始，自己走到门口去见主人
+      C.D.npc.place(st[0], st[1], sp.arriveFace);
+      C.W.npc.place(st[0] + .9, st[1] + .6, sp.arriveFace); C.W.npc.unstick();
       C.W.npc.follow = C.D.npc;
       C.V.npc.place(sp.porch[0], sp.porch[1], 0);
       C.V.npc.lookAt = C.D.npc.pos;
@@ -210,12 +211,14 @@ window.MMG = window.MMG || {};
       await this.flushTextures();
       w.forceRoof = null;
       // 到达的一幕以主人在门口说“进来吧”收尾：交还操作时，侦探和助手就站在主人面前，不是还在码头 / 路口
-      { const vp = C.V.npc.pos, dx = sp.arrive[0] - vp.x, dz = sp.arrive[1] - vp.z, L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
+      // （只播路上那一段时，交还操作的地方是花园外面：主人在门口等着，玩家自己走过去）
+      if (!this._onFoot) { const vp = C.V.npc.pos, dx = sp.arrive[0] - vp.x, dz = sp.arrive[1] - vp.z, L = Math.hypot(dx, dz) || 1, ux = dx / L, uz = dz / L;
         C.D.npc.place(vp.x + ux * 2.2, vp.z + uz * 2.2, Math.atan2(-ux, -uz)); C.D.npc.unstick();
         C.W.npc.place(vp.x + ux * 2.6 - uz * .8, vp.z + uz * 2.6 + ux * .8, Math.atan2(-ux, -uz)); C.W.npc.unstick();
         C.V.npc.place(vp.x, vp.z, Math.atan2(ux, uz), vp.y); }
       if (C.plan.afterArrival) C.plan.afterArrival(w, C.closurePara || ''); // 例如：渡船开走了
-      w.endCine({ x: C.V.npc.pos.x, z: C.V.npc.pos.z, y: C.V.npc.pos.y + 1.5 });
+      if (this._onFoot) { const g = sp.gate; C.D.npc.place(g[0], g[1], sp.arriveFace); C.D.npc.unstick(); C.W.npc.place(g[0] + .9, g[1] + .6, sp.arriveFace); C.W.npc.unstick(); w.endCine({ x: g[0] + Math.sin(sp.arriveFace) * 6, z: g[1] + Math.cos(sp.arriveFace) * 6, y: C.D.npc.pos.y + 1.5 }); w.cam.yaw = w.cam.tYaw = sp.arriveFace + PI; w.cam.fpPitch = -.04; }
+      else w.endCine({ x: C.V.npc.pos.x, z: C.V.npc.pos.z, y: C.V.npc.pos.y + 1.5 });
       w.controlsOn = true;
       this.updateHud();
     }
@@ -872,7 +875,7 @@ window.MMG = window.MMG || {};
       // 尸体
       const V = C.V; V.alive = false; V.hold = false; V.npc.path = [];
       const ts = MMG.TRICKSET && MMG.TRICKSET.bodySpot(this, crime); // 诡计决定的位置（例如人偶那一排的空位前）
-      const bs = ts || this.spotIn(crime.id, []);
+      const bs = ts || this.spotIn(crime.id, [], null, { clear: .95 }); // 躺下的尸体有 1.8 m 长：四周要空出来，免得伸进家具、浴池
       const br = MMG.rng(C.seed + '|body');
       V.npc.place(bs[0], bs[1], ts ? ts[2] : br() * PI * 2, crime.y); V.npc.lookAt = null; V.npc.follow = null; V.npc.path = []; V.npc.ch.setPose(ts && ts[3] ? ts[3] : br() < .6 ? 'dead' : 'deadFace'); V.npc.ch.frozen = !!(ts && ts[3]); V.npc.ch.update(.1);
       // 血泊只在见血的凶器下才有（毒杀、勒杀身上没有伤）
@@ -979,7 +982,7 @@ window.MMG = window.MMG || {};
     killPerson(p, roomId, o) {
       const kit = this.world.kit, r = kit.roomById[roomId] || kit.roomById[this.C.plan.spawn.gather];
       p.alive = false; p.diedAt = this.minutes; p.busy = false; p.hold = false; p.npc.path = []; p.npc.follow = null;
-      const s = this.spotIn(r.id, []);
+      const s = this.spotIn(r.id, [], null, { clear: .95 });
       p.npc.place(s[0], s[1], Math.random() * 6, r.y); p.npc.lookAt = null; p.npc.follow = null; p.npc.path = []; p.npc.ch.setPose(o && o.face ? 'deadFace' : 'dead'); p.npc.ch.update(.1);
       const blood = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), MMG.mat('blood')); blood.rotation.x = -PI / 2; blood.position.set(s[0], r.y + .013, s[1]); kit.dyn(blood, 'fx');
       // 这个人的证词与观察转给别人 / 变成遗体线索

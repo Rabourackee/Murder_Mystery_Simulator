@@ -344,7 +344,18 @@ window.MMG = window.MMG || {};
         [[o.matA, 1], [o.matB || o.matA, -1]].forEach(([mat, side]) => {
           const g = new THREE.BoxGeometry(s1 - s0, yb - ya, t / 2);
           g.rotateY(ry); g.translate(cx + nx * side * t / 4, (ya + yb) / 2, cz + nz * side * t / 4);
-          this.add(g, mat, { layer, vOff: o.vOff != null ? o.vOff : y0 });
+          // 贴图的高度从这一面所在房间的地板算起（vOffA / vOffB）：护墙板、腰线在同一个房间的每面墙上都对齐
+          const vo = side > 0 ? o.vOffA : o.vOffB, v0 = vo != null ? vo : o.vOff != null ? o.vOff : y0;
+          const up = yb > v0 + 6.4 && typeof mat === 'string' && MMG.wallUpper ? MMG.wallUpper(mat) : null;
+          if (!up) { this.add(g, mat, { layer, vOff: v0 }); return; }
+          // 6.4 m 以上换成上半段的材质（贴图只画了 6.4 m 高，再往上会重复出一道护墙板）
+          const cut = v0 + 6.4;
+          [[ya, Math.min(yb, cut), mat], [Math.max(ya, cut), yb, up]].forEach(([y1, y2, m]) => {
+            if (y2 - y1 < .005) return;
+            const g2 = new THREE.BoxGeometry(s1 - s0, y2 - y1, t / 2);
+            g2.rotateY(ry); g2.translate(cx + nx * side * t / 4, (y1 + y2) / 2, cz + nz * side * t / 4);
+            this.add(g2, m, { layer, vOff: v0 });
+          });
         });
       };
       let s = 0;
@@ -786,7 +797,7 @@ window.MMG = window.MMG || {};
         const s = sideOf(w, A);
         kit.wall(w.ax, w.az, w.bx, w.bz, {
           matA: s > 0 ? A.wall : B.wall, matB: s > 0 ? B.wall : A.wall, y0: lo, h: hi - lo, t: A.t || opts.t || .16,
-          openings: [], vOff: lo, layer: A.wallLayer || 'main', trim: null, style: opts.style, collide: false
+          openings: [], vOff: lo, vOffA: s > 0 ? A.y : B.y, vOffB: s > 0 ? B.y : A.y, layer: A.wallLayer || 'main', trim: null, style: opts.style, collide: false
         });
         return;
       }
@@ -811,7 +822,7 @@ window.MMG = window.MMG || {};
       const t = (B ? (A.t || opts.t || .16) : (A.te || opts.te || .26));
       w.t = t; // 实际墙厚：陈设（F.slots / F.wallFrames）据此找到墙面，挂画与线脚才不会陷进墙里
       kit.wall(w.ax, w.az, w.bx, w.bz, {
-        matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), layer: A.wallLayer || 'main',
+        matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), vOffA: s > 0 ? A.y : B ? B.y : A.y, vOffB: s > 0 ? (B ? B.y : A.y) : A.y, layer: A.wallLayer || 'main',
         trim: A.trim || opts.trim, style: opts.style, floorY: B ? Math.max(A.y, B.y) : A.y, ext: !B
       });
     });

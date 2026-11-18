@@ -289,6 +289,7 @@ MMG.LOC = MMG.LOC || {};
       // 熊皮：整张摊开的皮（四肢张开），头朝暖炉。炉前到茶几之间不到 1m，摆不下（以前头钻进了炉膛）——铺在沙发背后空着的地板上
       layBear = () => { // 等所有家具都摆好之后再找空地（见本函数末尾）
       const bear = F.pick(kit, room, [c.sub(0, 0, 2.6), c.sub(0, 0, 3.1), c.sub(1.6, 0, 2.8), c.sub(-1.6, 0, 2.8), c.sub(0, 0, 3.6)], 1.9, 2.1), FUR = 'lodgeFur'; if (!bear) return;
+      P.rug(bear, { w: 1.9, d: 1.3 }); return; // 熊皮地毯去掉了（业主：怎么做都显得古怪），沙发背后那块空地铺一条织毯；下面的熊皮做法留着不用
       { // 熊皮地毯：红呢的衬底（比皮大一圈）、皮身（中间沿脊背隆起、四肢摊开）、四只掌（肉垫与爪）、做成标本的头（额、吻、鼻、玻璃眼、圆耳）
         const OUT = [[0, -1.0], [.12, -.98], [.25, -.9], [.55, -1.02], [.72, -.98], [.78, -.82], [.62, -.66], [.46, -.5], [.5, -.2], [.52, .1], [.5, .3], [.66, .44], [.86, .5], [.92, .66], [.8, .76], [.6, .72], [.42, .62], [.3, .8], [.2, .95]];
         K.ex(bear, mirrorPts(OUT.map(([x, y]) => [x * 1.06 + .02, y * 1.05]), 1, 1), .006, '#5a1c18', 0, .008, 0, { rx: -PI / 2, cast: false });
@@ -897,7 +898,7 @@ K.cushion(ws, .2, .016, .34, 'linen', -.33, .58, .285, { r: .01, rx: Math.PI / 2
       plan.rooms.forEach(r => { if (r.outdoor) return; r._slots = MMG.F.slots(kit, r).filter(s => { const w = s.w; const y0 = w.range ? w.range[0] : (w.leftover ? 1e9 : -1e9); return y0 <= r.y + .5; }); });
       plan.rooms.forEach(r => { if (!r.outdoor) MMG.furnish(kit, r, plan.furnishCtx(r)); });
 
-      plan.spawn = { arrive: site.arrive, arriveFace: PI, porch: [0, (zE + zP) / 2 + .2], gather: lounge.id, dinner: dining.id, front: [0, zP + 3] };
+      plan.spawn = { arrive: site.arrive, gate: site.gate, arriveFace: PI, porch: [0, (zE + zP) / 2 + .2], gather: lounge.id, dinner: dining.id, front: [0, zP + 3] };
       plan.closureFx = site.closureFx;
       plan.outsideNear = r => MMG.L.outsideNear(kit, r);
     }
@@ -1025,24 +1026,39 @@ K.cushion(ws, .2, .016, .34, 'linen', -.33, .58, .285, { r: .01, rx: Math.PI / 2
         beam(kit, q0, q1, .12, .12, 'darkTimber', { layer }); // 斜撑
       }));
     };
-    /* 山墙的木骨：底梁、系梁、中柱、竖筋、K 形斜撑；避开窗洞 */
+    /* 山墙的木骨：一个闭合的框架——底梁、沿两条斜边的椽木、系梁、中柱；系梁以下的立柱都顶在系梁或椽木上，
+       窗洞两边各一根柱、上下各一道横档；斜撑只连在两根实有的柱子之间；系梁以上是 K 形斜撑顶住中柱。
+       （以前逐根算：窗边的柱子被跳过后斜撑一头悬空，外侧短柱比斜边低 0.3 m 碰不到任何构件，中柱也没到顶） */
     const halfTimberGable = (fr, halfW, rise, holes) => {
       if (!timber) return;
-      const z = .1, o = { layer };
-      const hw = y => halfW * (1 - y / rise);                       // 高度 y 处的山墙半宽
-      const hit = (u0, u1, y0, y1) => (holes || []).some(([a, b, c, d]) => u1 > a - .15 && u0 < c + .15 && y1 > b - .15 && y0 < d + .15);
-      const hTop = (holes || []).reduce((m, h) => Math.max(m, h[3]), 0);
-      fr.box(halfW * 2 - .2, .18, .05, 'darkTimber', 0, .02, z, o);
-      const y1 = Math.max(rise * .42, hTop + .3);
-      fr.box(2 * hw(y1) - .2, .18, .05, 'darkTimber', 0, y1, z, o);
-      const kp0 = hit(-.1, .1, 0, y1) ? y1 : .02;
-      fr.box(.2, rise - .35 - kp0, .05, 'darkTimber', 0, kp0, z, o);
-      [-1, 1].forEach(s => {
-        for (let k = 1; k < 4; k++) { const u = s * k * (halfW / 4), ht = Math.min(y1, rise * (1 - Math.abs(u) / halfW) - .3); if (ht > .4 && !hit(u - .08, u + .08, 0, ht)) fr.box(.16, ht - .02, .05, 'darkTimber', u, .02, z, o); }
-        const a = [s * halfW / 4, .2], b = [s * halfW / 2, y1 - .05];
-        if (!hit(Math.min(a[0], b[0]), Math.max(a[0], b[0]), a[1], b[1])) beam(kit, fr.world(a[0], a[1], z + .025), fr.world(b[0], b[1], z + .025), .05, .16, 'darkTimber', o);
-        beam(kit, fr.world(s * halfW * .42, y1 + .12, z + .025), fr.world(s * .1, y1 + (rise - y1) * .55, z + .025), .05, .16, 'darkTimber', o);
+      const z = .1, o = { layer }, T = .16, D = .05, M = 'darkTimber', H = holes || [];
+      const hw = y => halfW * (1 - y / rise);                        // 高度 y 处的山墙半宽
+      const topAt = u => rise * (1 - Math.abs(u) / halfW) - .1;      // 立柱顶到椽木下沿的高度
+      const inHole = (u0, u1, y0, y1) => H.some(([a, b, c, d]) => u1 > a - .05 && u0 < c + .05 && y1 > b - .05 && y0 < d + .05);
+      const post = (u, y0, y2) => { if (y2 - y0 > .12) fr.box(T, y2 - y0, D, M, u, y0, z, o); };
+      const strut = (a, b) => beam(kit, fr.world(a[0], a[1], z + .025), fr.world(b[0], b[1], z + .025), D, T, M, o);
+      const hTop = H.reduce((m, h) => Math.max(m, h[3]), 0), y1 = Math.min(rise - .9, Math.max(rise * .42, hTop + .3)), yT = y1 + .18;
+      fr.box(halfW * 2 - .2, .18, D, M, 0, .02, z, o);                                        // 底梁
+      [-1, 1].forEach(e => strut([e * (halfW - .14), .14], [0, rise - .12]));                 // 沿斜边的椽木（顶点相交）
+      fr.box(2 * hw(y1 + .09) - .18, .18, D, M, 0, y1, z, o);                                  // 系梁：两端插进椽木
+      // 中柱：上段从系梁到顶点；下段从底梁到系梁（中间是窗就不做）
+      post(0, yT, rise - .2); if (!inHole(-T / 2, T / 2, .2, y1)) post(0, .2, y1);
+      // 系梁以下的立柱：窗洞两边的柱 + 均匀排开的柱（与窗边柱太近的不要）
+      const cols = [];
+      H.forEach(([a, b, c, d]) => { [a - T / 2 - .02, c + T / 2 + .02].forEach(u => cols.push({ u, win: true })); if (b > .5) fr.box(c - a + .04, .14, D, M, (a + c) / 2, b - .14, z, o); fr.box(c - a + .04, .14, D, M, (a + c) / 2, d, z, o); });
+      [-1, 1].forEach(e => [.25, .5, .75].forEach(t => { const u = e * halfW * t; if (!inHole(u - T / 2, u + T / 2, .2, y1) && !cols.some(c => Math.abs(c.u - u) < .45)) cols.push({ u }); }));
+      cols.forEach(c => { c.top = Math.abs(c.u) < hw(y1 + .09) - .1 ? y1 : topAt(c.u); post(c.u, .2, c.top); });
+      // 斜撑：同一侧相邻两根柱子之间、没有窗的那一格，从里侧柱脚撑到外侧柱头下（方向一格一换）
+      [-1, 1].forEach(e => {
+        const side = cols.filter(c => c.u * e > T).sort((a, b) => Math.abs(a.u) - Math.abs(b.u)), inner = [{ u: 0, top: y1, king: true }].concat(side);
+        for (let k = 0; k + 1 < inner.length; k++) {
+          const A = inner[k], B = inner[k + 1], u0 = Math.min(A.u, B.u) + T / 2, u1 = Math.max(A.u, B.u) - T / 2, h = Math.min(A.top, B.top) - .06;
+          if (u1 - u0 < .35 || h < .6 || inHole(u0, u1, .2, h) || (A.king && inHole(-T / 2, T / 2, .2, y1))) continue;
+          if (k % 2) strut([A.u + e * T / 2, h], [B.u - e * T / 2, .22]); else strut([A.u + e * T / 2, .22], [B.u - e * T / 2, h]);
+        }
       });
+      // 系梁以上：K 形斜撑，从系梁上顶到中柱
+      if (rise - yT > .9) [-1, 1].forEach(e => strut([e * hw(yT) * .62, yT], [e * T / 2, yT + (rise - yT) * .5]));
     };
     const gableAt = (cx, cz, ry, halfW, holes, o) => {
       const fr = kit.f.sub(cx, TOP, cz, ry);
@@ -1406,8 +1422,7 @@ K.cushion(ws, .2, .016, .34, 'linen', -.33, .58, .285, { r: .01, rx: Math.PI / 2
           // 正门：门楣上的“建造年”铭牌、寒暑表、门牌
           const yr = plan.era ? plan.era.year - 3 - Math.floor(rng() * 6) : 1920;
           const t = (yr < 1926 ? '大正' + kanjiNum(yr - 1911) : '昭和' + kanjiNum(yr - 1925)) + '年建';
-          const m = MMG.localMat('lodgeYear' + t, MMG.signTex(t, { bg: '#c9a77a', size: 44 }), { roughness: .9 });
-          df.sub(0, base + hh + .32, .13).geom(new THREE.BoxGeometry(1.2, .38, .04), m, 0, 0, 0, { local: true });
+          void t; // 门楣上的“某年建”铭牌去掉了（业主要求）
           df.box(.06, .42, .03, 'white', wDoor / 2 + .55, base + 1.3, .1); df.cyl(.006, .006, .3, 'redCloth', wDoor / 2 + .55, base + 1.36, .125, { seg: 4 });
           df.box(.42, .24, .03, 'walnut', -(wDoor / 2 + .65), base + 1.7, .1); df.box(.38, .2, .02, '#d8c8a0', -(wDoor / 2 + .65), base + 1.72, .12);
           df.cyl(.04, .04, .06, 'brass', wDoor / 2 + .3, base + 1.5, .12, { rx: PI / 2, seg: 8 }); // 门铃
@@ -1596,7 +1611,7 @@ K.cushion(ws, .2, .016, .34, 'linen', -.33, .58, .285, { r: .01, rx: Math.PI / 2
     const carZ = zP + 27, carX = roadX(carZ) + 1.45; // 靠在路面右侧（以前停在 3.4m 外，那里已经是路堑的陡坡，车嵌在雪壁里）
     const carY = Math.max(kit.groundFn(carX, carZ), (meshY(carX, carZ) + meshY(carX + .22, carZ + 1.3) + meshY(carX - .22, carZ - 1.3)) / 3 - .06); // 车轮压进雪里一点
     car(kit.f.sub(carX, carY, carZ, PI + .17), (plan.era && plan.era.car) || 'sedan', rng.pick(['blackLacquer', '#2a3a2e', '#4a1e1e']));
-    const zA = zP + 19.5, arrive = [roadX(zA) - .7, zA];
+    const zA = zP + 19.5, arrive = [roadX(zA) - .7, zA], gate = [roadX(zP + 14), zP + 14]; // gate：前院外的路上，玩家从这里自己走到门口
     // 路牌
     const set = MM.SETTINGS.find(s => s.id === 'snow');
     const pname = String(set.places[Math.max(0, plan.placeIdx)] || set.places[0]);
@@ -1751,6 +1766,6 @@ K.cushion(ws, .2, .016, .34, 'linen', -.33, .58, .285, { r: .01, rx: Math.PI / 2
       }
     };
     void roofs;
-    return { arrive, closureFx };
+    return { arrive, gate, closureFx };
   }
 })();

@@ -209,6 +209,11 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
     panel(o) { // 通高的木镶板墙：踢脚、腰线以下的矮镶板、腰线、高镶板、檐口线，再往上是一段深色的墙面（画布 = 1.6 m × 6.4 m，自地面起算）
       const W = 512, H = 2048, c = canvas(W, H), x = c.getContext('2d'), ppm = H / 6.4, Y = m => H - m * ppm;
       const wood = o.color || '#4a2c1a', topM = o.top || 3.15;
+      if (o.upper) { // 挑高房间 6.4 m 以上的墙：不再重复一遍护墙板，只是檐口线以上的那种旧墙面
+        x.fillStyle = o.above || '#3a3226'; x.fillRect(0, 0, W, H);
+        for (let i = 0; i < 260; i++) { x.fillStyle = hex(rnd() < .5 ? '#000000' : '#d8c8a0', .03); x.beginPath(); x.ellipse(rnd() * W, rnd() * H, 20 + rnd() * 70, 30 + rnd() * 90, 0, 0, TAU); x.fill(); }
+        noise(x, W, H, 7); return toTex(c, [1 / 1.6, 1 / 6.4]);
+      }
       // 檐口线以上：旧墙面
       x.fillStyle = o.above || '#3a3226'; x.fillRect(0, 0, W, Y(topM));
       for (let i = 0; i < 200; i++) { x.fillStyle = hex(rnd() < .5 ? '#000000' : '#d8c8a0', .03); x.beginPath(); x.ellipse(rnd() * W, rnd() * Y(topM), 20 + rnd() * 70, 30 + rnd() * 90, 0, 0, TAU); x.fill(); }
@@ -239,7 +244,8 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
     },
     wallpaper(o) {
       const W = 512, H = 2048, c = canvas(W, H), x = c.getContext('2d');
-      const ppm = H / 6.4, wainH = Math.round(1.05 * ppm), wy = H - wainH; // 护墙板顶端（画布坐标）
+      const up = !!o.upper; // 挑高房间 6.4 m 以上的一段：没有护墙板，纹样接着下面那张往上排（拼接处不断）
+      const ppm = H / 6.4, wainH = up ? 0 : Math.round(1.05 * ppm), wy = H - wainH; // 护墙板顶端（画布坐标）
       const base = o.color || '#5b3a3a', motif = o.motif || 'damask';
       x.fillStyle = base; x.fillRect(0, 0, W, wy);
       // 纸面的纤维与不匀
@@ -249,7 +255,9 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
       const wim = MMG.WALLPAPER && MMG.WALLPAPER[o.img || 'willow'];
       if (wim && motif !== 'stripe') { // 真实的历史纹样（镜像拼接成无缝），再按房间的底色套色、压暗
         const T = Math.round(.62 * ppm);
-        for (let j = 0; j * T < wy + T; j++) for (let i = 0; i * T < W + T; i++) { x.save(); x.translate(i * T + (i % 2 ? T : 0), j * T + (j % 2 ? T : 0)); x.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1); x.drawImage(wim, 0, 0, T, T); x.restore(); }
+        if (!up) for (let j = 0; j * T < wy + T; j++) for (let i = 0; i * T < W + T; i++) { x.save(); x.translate(i * T + (i % 2 ? T : 0), j * T + (j % 2 ? T : 0)); x.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1); x.drawImage(wim, 0, 0, T, T); x.restore(); }
+        // 上半段从画布底边往上排：最下面一格接的是下面那张最顶上一格的上一格（下张第 -1 格，镜像）
+        else for (let n = 0; H - n * T > -T; n++) { const fy = n % 2 === 0, y0 = H - (n + 1) * T; for (let i = 0; i * T < W + T; i++) { x.save(); x.translate(i * T + (i % 2 ? T : 0), y0 + (fy ? T : 0)); x.scale(i % 2 ? -1 : 1, fy ? -1 : 1); x.drawImage(wim, 0, 0, T, T); x.restore(); } }
         // 柳枝是浅底的线稿，整张按房间的底色套色；其余几种本身有颜色，只用冲淡的底色罩一层，保留原来的配色
         const tb = rgbOf(base), tint = o.img && o.img !== 'willow' ? `rgb(${tb.map(v => Math.round(v + (255 - v) * .6)).join(',')})` : base;
         x.globalCompositeOperation = 'multiply'; x.fillStyle = tint; x.fillRect(0, 0, W, wy);
@@ -260,11 +268,13 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
       for (let k = 0; k < 3; k++) { x.fillStyle = 'rgba(0,0,0,.05)'; x.fillRect(Math.round(k * W / 3), 0, 1, wy); }
       // 护墙板：竖向木纹的染色木面
       const wood = o.wood || '#4a2d1b';
+      if (!up) {
       const tmp = canvas(wainH, W), tx = tmp.getContext('2d');
       paintGrain(tx, 0, 0, wainH, W, wood, { spacing: 6, depth: 2, dark: .3 });
       x.save(); x.translate(0, H); x.rotate(-Math.PI / 2); x.drawImage(tmp, 0, 0); x.restore();
       const g = x.createLinearGradient(0, wy, 0, H); g.addColorStop(0, 'rgba(0,0,0,.25)'); g.addColorStop(.1, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.15)');
       x.fillStyle = g; x.fillRect(0, wy, W, wainH);
+      }
       noise(x, W, H, 7);
       return toTex(c, [1 / 1.6, 1 / 6.4]);
     },
@@ -1043,13 +1053,13 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
       const c = canvas(4), x = c.getContext('2d');
       x.fillStyle = (opts && /^#[0-9a-f]{6}$/i.test(opts.color || '')) ? opts.color : '#8a7a68'; x.fillRect(0, 0, 4, 4);
       const t = toTex(c);
-      t.userData.kind = kind;
+      t.userData.kind = kind; t.userData.opts = opts || {};
       TEX[key] = t;
       PENDING.push({ t, kind, opts: opts || {} });
       return t;
     }
     TEX[key] = GEN[kind](opts || {});
-    TEX[key].userData.kind = kind;
+    TEX[key].userData.kind = kind; TEX[key].userData.opts = opts || {};
     ageCanvas(TEX[key].image, kind);
     return TEX[key];
   };
@@ -1217,7 +1227,7 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
     // 天花板
     ceilPlaster: () => ({ map: MMG.tex('plaster', { color: '#a89a7a' }), roughness: 1, side: THREE.FrontSide }),
     ceilWood: () => ({ map: MMG.tex('planks', { color: '#a8875e', n: 7, size: 2.7, nails: false, dark: .25 }), roughness: .9 }),
-    ceilCoffer: () => ({ map: MMG.tex('ceiling', {}), roughness: 1 }),
+    ceilCoffer: () => ({ map: MMG.tex('plaster', { color: '#d8cfbb', sand: .1 }), roughness: 1 }), // 格子由 F.ceiling 的几何梁做（贴图上再画一套格子，两套的间距对不上）
     // 地面
     grass: () => ({ map: MMG.tex('ground', { color: '#3f5a31', dot: '#1d2c14', blades: true, size: 5 }), roughness: 1 }),
     snow: () => ({ map: MMG.tex('ground', { color: '#dfe6ef', dot: '#7f93ad', blob: 26, size: 8, noise: 6 }), roughness: .9 }),
@@ -1352,6 +1362,17 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
     return (MAT[key] = m);
   };
   MMG.hasMat = key => !!DEF[key];
+  /* 高墙的上半段（自房间地板起 6.4 m 以上）用的材质：壁纸 / 镶板换成不带护墙板的一张，否则挑高的大厅会在上面再出现一道护墙板 */
+  const UPPER = {};
+  MMG.wallUpper = function (key) {
+    if (UPPER[key] !== undefined) return UPPER[key];
+    let r = null;
+    if (DEF[key] && /^(wp|panel)/.test(key)) {
+      const p0 = DEF[key](), t = p0 && p0.map, k = t && t.userData.kind;
+      if (k === 'wallpaper' || k === 'panel') { r = key + '|up'; DEF[r] = () => { const p = DEF[key](); p.map = MMG.tex(k, Object.assign({}, t.userData.opts, { upper: true })); return p; }; }
+    }
+    return (UPPER[key] = r);
+  };
   /* 登记新材质（别的文件里用）：fn 返回 MeshStandardMaterial 的参数；已有的 key 不覆盖 */
   MMG.matDef = (key, fn) => { if (!DEF[key]) DEF[key] = fn; };
   /* 本地 UV 的材质（贴图不按世界坐标平铺） */

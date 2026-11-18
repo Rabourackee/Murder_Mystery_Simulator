@@ -893,7 +893,7 @@ MMG.LOC = MMG.LOC || {};
       for (let h = 0; h < 12; h++) { const t = h / 12 * PI * 2; sd.box(.016, .005, .05, 'black', Math.cos(t) * .3, 1.176, Math.sin(t) * .3, { ry: -t }); } kit.circle(sx, sz, .6); } }
     res.site = { gz0, gz1, gzF, br, gate, R };
     bridgeRopes(kit, br, gz0, gz1);
-    plan.spawn = { arrive: [0, gz1 + 4], arriveFace: PI, porch: [front[0], front[1] - .8], gather: res.hallId, dinner: res.hallId, front };
+    plan.spawn = { arrive: [0, gz1 + 4], gate: [0, gzF + .8], arriveFace: PI, porch: [front[0], front[1] - .8], gather: res.hallId, dinner: res.hallId, front };
     plan.closureFx = (world, text) => {
       if (/吊桥/.test(text)) { br.children.forEach((m, i) => { if (i < NP) { m.material = MMG.mat('coal'); if (i > 4 && i < NP - 4) m.visible = false; } if (m.userData.ropeMid) m.visible = false; if (m.userData.rope) m.material = MMG.mat('black'); }); const ow = kit.walkable; kit.walkable = (x, z) => ow(x, z) && !(z > gz0 + 1 && z < gz1 - 1); }
       else { gate.children.forEach(l => { l.rotation.y = 0; }); kit.seg(-2.3, gzF, 2.3, gzF, .1); kit._buildSegGrid(); }
@@ -1611,15 +1611,29 @@ for (let k = 0; k < 12; k++) { const a = k / 12 * PI * 2; MMG.P.shrub(f.sub(Math
     [[1.2, .06, 'brass'], [2.0, .3, 'marbleBlack'], [3.2, .05, 'brass'], [rIw - .2, .25, 'marbleBlack']].forEach(([r, t, m]) => c.geom(new THREE.RingGeometry(r - t / 2, r + t / 2, 72).rotateX(-PI / 2), m, 0, .011, 0, { cast: false }));
     if (v !== 'spiral') for (let k = 0; k < 16; k++) { const a = k / 16 * PI * 2, L = k % 2 ? 1.6 : 3.0; c.geom(new THREE.PlaneGeometry(.12, L).rotateX(-PI / 2).translate(0, 0, -L / 2).rotateY(-a + PI / 2), k % 2 ? 'brass' : 'marbleBlack', 0, .012, 0, { cast: false }); }
     const inStair = a => (yk.wallStairs || []).some(s => { const lo = Math.min(s.t0, s.t1) - .25, hi = Math.max(s.t0, s.t1) + .25; for (let q = -1; q <= 1; q++) if (a + q * 2 * PI >= lo && a + q * 2 * PI <= hi) return true; return false; });
-    if (v === 'musicbox') { // 巨大的八音盒：滚筒、音梳、发条
-      const m = c.sub(0, 0, 0); m.box(4.2, .5, 2.6, 'blackLacquer', 0, 0, 0); m.box(4.4, .08, 2.8, 'gold', 0, .5, 0);
-      [-1, 1].forEach(s => { m.box(.2, 1.9, .5, 'brass', s * 1.85, .58, -.3); m.cyl(.16, .16, .1, 'gold', s * 1.85 + .05, 2.0, -.3, { rz: PI / 2, seg: 14 }); });
-      m.cyl(.95, .95, 3.5, 'brassAged', 1.75, 2.0, -.3, { rz: PI / 2, seg: 32 });
+    if (v === 'musicbox') { // 巨大的八音盒：带线脚的漆箱（金线描边、四只狮足），黄铜机板上两座拱形的轴架托着带凸缘的滚筒（满是钢钉），
+      // 一排长短渐变的音梳齿正好碰到滚筒的下沿；一侧是风扇调速器，另一侧是蝶形的发条钥匙
+      const m = c.sub(0, 0, 0), K = MMG.PK, AX = { rz: PI / 2 };
+      K.wb(m, 4.5, .1, 2.9, 'walnut', 0, .06, 0); K.wb(m, 4.38, .05, 2.78, 'gold', 0, .16, 0);
+      K.wb(m, 4.2, .34, 2.6, 'blackLacquer', 0, .21, 0); K.wb(m, 4.32, .06, 2.72, 'blackLacquer', 0, .55, 0); K.wb(m, 4.36, .02, 2.76, 'gold', 0, .61, 0);
+      [-1, 1].forEach(e => { K.wb(m, 4.0, .015, .006, 'gold', 0, .37, e * 1.303); K.wb(m, .006, .015, 2.4, 'gold', e * 2.103, .37, 0); }); // 金线
+      [[-1, -1], [-1, 1], [1, -1], [1, 1]].forEach(([a, b]) => { const pf = m.sub(a * 2.05, 0, b * 1.25); pf.sphere(.12, 'gold', 0, .1, 0, { sy: .8, seg: 10, seg2: 7 }); for (let t = 0; t < 4; t++) { const q = t / 4 * PI * 2; pf.sphere(.04, 'gold', Math.cos(q) * .1, .03, Math.sin(q) * .1, { seg: 6, seg2: 4 }); } }); // 狮足
+      K.wb(m, 3.9, .03, 2.3, 'brassAged', 0, .63, 0); // 机板
+      [-1, 1].forEach(e => { // 轴架：拱形的黄铜板，中间开孔托着滚筒的轴
+        K.ex(m.sub(e * 1.85, .66, -.3), [[-.32, 0], [.32, 0], [.32, .1], [.2, .9], [.16, 1.3], [.12, 1.45], [-.12, 1.45], [-.16, 1.3], [-.2, .9], [-.32, .1]], .12, 'brass', 0, 0, 0, { ry: PI / 2, bevel: .01 });
+        m.cyl(.11, .11, .2, 'gold', e * 1.92 + .1, 2.0, -.3, { rz: PI / 2, seg: 18 }); // 轴头（横放的圆柱从底端长出：起点放在 +长度/2 才居中）
+      });
+      // 滚筒：两端有凸缘的黄铜圆筒，上面一圈圈的钢钉
+      K.lt(m, [[0, 0], [1.02, 0], [1.02, .05], [.96, .07], [.95, .1], [.95, 3.4], [.96, 3.43], [1.02, 3.45], [1.02, 3.5], [0, 3.5]], 'brassAged', 1.75, 2.0, -.3, { rz: PI / 2, seg: 40 });
       const rp = MMG.rng('mbox');
-      for (let k = 0; k < 220; k++) { const a = rp() * PI * 2, x = -1.65 + rp() * 3.3; m.cyl(.018, .018, .06, 'silver', x, 2.0 + Math.sin(a) * .97 - .03, -.3 + Math.cos(a) * .97, { rx: -a, seg: 4 }); }
-      for (let k = 0; k < 30; k++) m.box(.07, .04, 1.1 - (k % 15) * .03, 'silver', -1.55 + k * .107, 1.2, .75);
-      m.box(3.4, .3, .4, 'iron', 0, .9, 1.05);
-      m.cyl(.06, .06, .9, 'brass', 2.75, 2.0, -.3, { rz: PI / 2, seg: 10 }); m.box(.08, 1.1, .3, 'brass', 2.7, 1.45, -.3); m.torus(.28, .06, 'brass', 2.7, 2.75, -.3, { ry: PI / 2, seg: 16 });
+      for (let k = 0; k < 260; k++) { const a = rp() * PI * 2, x = -1.6 + Math.floor(rp() * 44) * (3.2 / 43); m.cone(.012, .05, 'silver', x, 2.0 + Math.sin(a) * .95, -.3 + Math.cos(a) * .95, { rx: a - PI / 2, seg: 4 }); }
+      // 音梳：底座 + 44 根齿（低音长、高音短），齿尖正好碰到滚筒下沿
+      K.wb(m, 3.4, .42, .36, 'iron', 0, .64, .92); K.wb(m, 3.44, .04, .4, 'silver', 0, 1.06, .92);
+      for (let k = 0; k < 44; k++) { const x = -1.6 + k * (3.2 / 43), L = .62 - k * .006; K.wb(m, .05, .022, L, 'silver', x, 1.1, .92 - L / 2 - .02, { rx: .55, sharp: true }); } // 往滚筒那边翘起，齿尖碰到滚筒的下沿
+      // 调速器：一根竖轴上的两片风扇叶
+      { const gf = m.sub(-2.0, .64, .8); gf.cyl(.025, .025, 1.0, 'brass', 0, 0, 0, { seg: 8 }); [-1, 1].forEach(e => K.wb(gf, .34, .26, .01, 'brass', e * .19, .62, 0)); gf.sphere(.05, 'gold', 0, 1.0, 0, { seg: 8, seg2: 6 }); }
+      // 发条钥匙：从箱子侧面伸出的轴、蝶形的柄
+      m.cyl(.06, .06, .5, 'brass', 2.6, .4, .2, { rz: PI / 2, seg: 10 }); K.ex(m.sub(2.62, .4, .2), [[0, -.06], [.08, -.36], [.2, -.4], [.26, -.2], [.1, 0], [.26, .2], [.2, .4], [.08, .36], [0, .06]], .05, 'brass', 0, 0, 0, { ry: PI / 2, bevel: .01 });
       m.block(4.6, 3.0);
     } else if (v === 'birdcage') { // 两层楼高的黄铜鸟笼
       const r = 2.4, H = 7.2, n = 36;

@@ -59,12 +59,13 @@ try {
       const inset = (q, d) => { const cx = q.reduce((t, p) => t + p[0], 0) / q.length, cz = q.reduce((t, p) => t + p[1], 0) / q.length; return q.map(p => { const dx = p[0] - cx, dz = p[1] - cz, l = Math.hypot(dx, dz) || 1; return [p[0] - dx / l * d, p[1] - dz / l * d]; }); };
       for (let i = 0; i < F.length; i++) for (let j = i + 1; j < F.length; j++) { const a = F[i], b = F[j]; if (Math.abs(a.y - b.y) > .8 || area(a.pts) < .02 || area(b.pts) < .02) continue; const ca = [a.pts.reduce((t, p) => t + p[0], 0) / 4, a.pts.reduce((t, p) => t + p[1], 0) / 4], cb = [b.pts.reduce((t, p) => t + p[0], 0) / 4, b.pts.reduce((t, p) => t + p[1], 0) / 4]; if (Math.hypot(ca[0] - cb[0], ca[1] - cb[1]) < .12 && Math.abs(area(a.pts) - area(b.pts)) < .3 * area(a.pts)) continue; /* 同一件东西登记了两次占地，不算 */ if (QO(inset(a.pts, .05), inset(b.pts, .05))) { const r = kk.roomAt(a.pts[0][0], a.pts[0][1], a.y + .3); ov.push((r ? r.id + '/' + r.kind : '?') + ' @' + a.pts[0][0].toFixed(1) + ',' + a.pts[0][1].toFixed(1) + '  ' + (a.src || '?') + '  ><  ' + (b.src || '?')); } } }
     let meshes = 0; w.scene.traverse(m => { if (m.isMesh) meshes++; });
-    return JSON.stringify({ notes: MMG._lookNotes || [], ov, feet: (kk.foot || []).length, meshes, unreach, from: from && from.id, tri: Math.round(tri), title: MMG.game.C.title, rooms: w.kit.rooms.map(r => ({ id: r.id, kind: r.kind, name: r.name, bb: r.bb.map(v => +v.toFixed(1)), y: r.y, h: r.h, level: r.level || 0, outdoor: !!r.outdoor })), spawn: MMG.game.C.plan.spawn });
+    return JSON.stringify({ spawn: (({ arrive, gate, porch, front }) => ({ arrive, gate, porch, front }))(MMG.game.C.plan.spawn), notes: MMG._lookNotes || [], ov, feet: (kk.foot || []).length, meshes, unreach, from: from && from.id, tri: Math.round(tri), title: MMG.game.C.title, rooms: w.kit.rooms.map(r => ({ id: r.id, kind: r.kind, name: r.name, bb: r.bb.map(v => +v.toFixed(1)), y: r.y, h: r.h, level: r.level || 0, outdoor: !!r.outdoor })), spawn: MMG.game.C.plan.spawn });
   })()`);
   const I = JSON.parse(info);
   if (I.fail) { console.log('舞台没有建成：', I.errs); process.exitCode = 1; }
   else {
     console.log(I.title, '· triangles', I.tri, '· meshes', I.meshes, '· from', I.from, '· unreachable', JSON.stringify(I.unreach));
+    console.log('spawn', JSON.stringify(I.spawn));
     (I.notes || []).forEach(n => console.log('  NOTE', n));
     console.log('footprints', I.feet, '· overlapping pairs', I.ov.length); I.ov.slice(0, 40).forEach(o => console.log('  OV', o));
     I.rooms.forEach(r => console.log(' ', r.id.padEnd(9), (r.kind || '').padEnd(12), (r.name || '').padEnd(10), 'bb', r.bb.join(','), 'y' + r.y, 'h' + r.h, 'L' + r.level, r.outdoor ? 'OUT' : ''));
