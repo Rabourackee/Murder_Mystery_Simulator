@@ -3,10 +3,11 @@ window.MMG = window.MMG || {};
 
 (function () {
   const PI = Math.PI;
-  const LIGHT_POOL = 10;
+  const LIGHT_POOL = 4; // 室内不闪的灯已烘焙进光照图（look.js bakeLamps）；只剩炉火、烛火、屋外的灯、聚会的灯需要真的点光源 // 原来 10 盏；每多一盏点光源，每个像素都要多算一次（集成显卡上每盏约 1.5–2 ms）。另有一盏带阴影的主灯和一盏镜头补光
   // 像素风：每个渲染像素占 PIXEL×PIXEL 个 CSS 像素（最近邻放大）。1 = 原来的全分辨率（含高 DPI）。
   // 帧缓冲、GTAO、泛光都随之缩小，填充率约降为 1/PIXEL²。运行时可用 world.setPixel(n) 调整。
-  const PIXEL = 3;
+  // （2026-11：画面改为半写实风格，像素风暂时收起——想恢复时把 PIXEL 改回 3、PALETTE 改回 'endesga32'）
+  const PIXEL = 1;
   // 超采样：场景先按像素格 SS 倍的分辨率渲染，最后由 BoxDown 把每格 SS×SS 个样本取平均（色调映射之后，sRGB 空间）。
   // 不超采样时每格只取一个点：灯泡、细线脚、墙角的缝会随走动忽隐忽现（灯在闪、墙上出现黑点）。1–4；1 = 关闭。
   // 运行时可用 world.setPixel(n, ss) 调整。
@@ -24,9 +25,14 @@ window.MMG = window.MMG || {};
   //   DITHER_COLORS：每个像素可混合的候选色数（≤ 16，且不超过 DITHER_SIZE²；越多颜色越准）
   // 运行时：world.setPalette(name|null, {dither, size, colors})。肖像在生成时取当时的设置。
   // （实测：0.5 与 1 的平均色几乎一样准，0.5 的杂点略少）
-  const PALETTE = 'endesga32', DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
+  const PALETTE = null, DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
   const PORTRAIT_PIXEL = 2; // 肖像套用调色板前先缩小的倍数（像素颗粒）
-  const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, 1.75);
+  // 全分辨率时的渲染倍率上限（相对 CSS 像素）。高分屏上按 1.25 倍渲染再放大：手绘质感的画面看不出差别，
+  // 像素数却只有 1.75 倍时的一半（集成显卡上帧率差一倍）。运行时改 MMG.RES_CAP 后调用 world.resize()
+  MMG.RES_CAP = MMG.RES_CAP || 1.25;
+  // RES_SCALE：再按这个比例缩小渲染（0.8 = 像素数的 64%），画面由浏览器放大——手绘质感下几乎看不出，帧时间约少三分之一
+  MMG.RES_SCALE = MMG.RES_SCALE || .8;
+  const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, MMG.RES_CAP) * MMG.RES_SCALE;
   // 近裁剪面（米）。24 位深度缓冲的精度几乎只取决于 near：两层面相距 g 时，大约从 √(g·near·2²⁴/2) 米开始“打架”
   // （near 0.04 时 5 mm 的线脚 41 m 外就闪；0.12 时 71 m；0.3 时 112 m）。所以 near 按镜头处境取尽量大的值：
   //   fp：第一人称在室内或贴近墙、树（玩家碰撞半径 0.28 m，近平面四角离眼睛约 near×1.9，不能穿过墙面）
@@ -291,25 +297,33 @@ window.MMG = window.MMG || {};
       if (MMG.events && MMG.events.prepare) MMG.events.prepare(this); // 聚会的布置（茶车、筝、圆桌……）
       this.kit.finalize();
       if (MMG.TRICKSET) MMG.TRICKSET.after(this); // 案发后才出现的布置先藏起来
+      // 先给所有材质打上画面风格的补丁，再套剖面的补丁：以前顺序反了，没经过 MMG.mat 创建的材质只有剖面补丁，
+      // 而两种材质的着色器缓存键相同（同一段包装函数），先编译的那个被另一个共用——有的贴片（榻榻米、挂轴）因此整个没有室内光
+      if (MMG.look) MMG.look.patchScene(scene);
       this.applyCutaway();
       this.setupSky();
       this.setupLights();
       this.setupWeather();
       this.makePeople();
+      if (MMG.look) { MMG.look.buildMask(this.kit); if (MMG.LOOK.on && MMG.LOOK.bake !== false) { const t0 = performance.now(), nb = MMG.look.bakeLamps(this); console.log('[look] baked', nb, 'lamps in', Math.round(performance.now() - t0), 'ms'); } MMG.look.patchScene(scene); this.motes = MMG.look.motes(this); }
       this.labels = new MMG.Labels(this);
       this.minimap = new MMG.Minimap(this);
       const RP = THREEX.RenderPass, EC = THREEX.EffectComposer, UB = THREEX.UnrealBloomPass, OP = THREEX.OutputPass;
       // 环境光遮蔽（GTAO）：直接用主渲染的深度图（法线由深度重建），不再额外渲染一遍场景；半分辨率 + 泊松降噪
       let aoOn = true; try { aoOn = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
       const GT = THREEX.GTAOPass;
-      if (GT && aoOn) {
-        const pr = this.composeRatio(), W =Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
+      // 合成缓冲始终带深度贴图：GTAO 与体积光（look.js）都直接读主渲染的深度
+      {
+        const pr = this.composeRatio(), W = Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
         const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(W, H) });
         this.composer = new EC(this.renderer, rt);
-        this.composer.addPass(new RP(scene, this.camera));
+        const rp = new RP(scene, this.camera), rp0 = rp.render.bind(rp);
+        rp.render = (r, wb, rb, d, m) => { this._sceneDepth = rb.depthTexture; rp0(r, wb, rb, d, m); }; // 场景深度留在这一块缓冲里
+        this.composer.addPass(rp);
+        if (GT && aoOn) {
         const ao = this.ao = new GT(scene, this.camera, Math.round(W / 2), Math.round(H / 2));
         ao.setGBuffer(rt.depthTexture);
-        ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.6, thickness: 1.4, scale: 1.15, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
+        ao.updateGtaoMaterial({ radius: .75, distanceExponent: 1.5, thickness: 1.4, scale: 1.35, samples: 14, distanceFallOff: 1, screenSpaceRadius: false });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7, rings: 2, samples: 12 });
         // 像素风下：AO 与合成缓冲同分辨率（不再减半），降噪半径按屏幕尺寸缩小——
         // 否则 7 个 AO 像素的模糊会放大成墙上的黑斑、天空里一团团暗影
@@ -318,22 +332,23 @@ window.MMG = window.MMG || {};
           ao.updatePdMaterial({ radius: this.pixel > 1 ? Math.max(2, Math.round(7 * cpr / .875)) : 7 });
           return half;
         };
-        ao.blendIntensity = .9;
+        ao.blendIntensity = 1;
         // 合成器的两块缓冲交替使用：每帧读当前 readBuffer 的深度
         const r0 = ao.render.bind(ao);
         ao.render = (r, wb, rb, d, m) => { const dt = rb.depthTexture; if (dt && ao.gtaoMaterial.uniforms.tDepth.value !== dt) { ao.gtaoMaterial.uniforms.tDepth.value = dt; ao.pdMaterial.uniforms.tDepth.value = dt; } r0(r, wb, rb, d, m); };
         const s0 = ao.setSize.bind(ao); ao.setSize = (w, h) => { const k = aoFit(); s0(Math.max(1, Math.round(w / k)), Math.max(1, Math.round(h / k))); };
         this.composer.addPass(ao);
-      } else {
-        this.composer = new EC(this.renderer);
-        this.composer.addPass(new RP(scene, this.camera));
+        }
+        // 体积光：窗口射进来的光柱（叠加在 AO 之后、泛光之前）
+        if (MMG.look) { this.shafts = new MMG.look.Shafts(this); this.composer.addPass(this.shafts); }
       }
       this.bloom = new UB(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82);
       // 泛光的 mip 链至少按 0.75 倍屏幕分辨率算：缓冲很小时光晕会被放大成一大团，灯一动就整片闪
       const b0 = this.bloom.setSize.bind(this.bloom);
-      this.bloom.setSize = (w, h) => this.pixel > 1 ? b0(Math.max(w, Math.round(innerWidth * .75)), Math.max(h, Math.round(innerHeight * .75))) : b0(w, h);
+      this.bloom.setSize = (w, h) => this.pixel > 1 ? b0(Math.max(w, Math.round(innerWidth * .75)), Math.max(h, Math.round(innerHeight * .75))) : b0(Math.round(w * .6), Math.round(h * .6)); // 全分辨率时泛光按 0.6 倍算（光晕本来就是糊的）
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OP());
+      if (MMG.look) { this.grade = new MMG.look.Grade(); this.composer.addPass(this.grade); } // 调色：暖高光、冷暗部、暗角
       // 合成器按 composeRatio 渲染（像素风时为像素格的 SS 倍），BoxDown 把它平均到像素格大小的画布上；
       // 不超采样时 BoxDown 关闭，OutputPass 直接输出到画布
       this.down = new BoxDown(); this.composer.addPass(this.down); this.fitDown();
@@ -352,7 +367,10 @@ window.MMG = window.MMG || {};
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           mats.forEach(mat => {
             if (done.has(mat)) return; done.add(mat); // 玻璃也要剖：否则俯瞰时楼上的玻璃门会悬在空中
-            mat.onBeforeCompile = sh => {
+            const prev = mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ? mat.onBeforeCompile : null; // 画面风格的补丁（look.js）先执行
+            mat.customProgramCacheKey = () => prev ? 'cut+look' : 'cut'; // 两种情况生成的着色器不同，缓存键必须分开
+            mat.onBeforeCompile = (sh, rr) => {
+              if (prev) prev.call(mat, sh, rr);
               Object.assign(sh.uniforms, U);
               sh.vertexShader = 'varying vec3 vCutW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
               sh.fragmentShader = 'uniform vec3 uCutP; uniform vec2 uCutD; uniform float uCutH; uniform float uCutOn; uniform float uLvTop; varying vec3 vCutW;\n' +
@@ -366,11 +384,31 @@ window.MMG = window.MMG || {};
     /* ================= 天空 ================= */
     setupSky() {
       const g = new THREE.SphereGeometry(500, 32, 16);
-      this.skyU = { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() } };
+      // 天空：渐变 + 日（月）晕 + 缓缓移动的云（朝光的一侧亮、背光的一侧沉；暴风时铺满）
+      this.skyU = { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uCov: { value: .4 }, uT: { value: 0 }, uDay: { value: 1 } };
       const m = new THREE.ShaderMaterial({
         uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
         vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-        fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0. ? mix(mid, top, pow(h, .6)) : mix(mid, bot, pow(-h, .5)); gl_FragColor = vec4(c, 1.); }'
+        fragmentShader: `uniform vec3 top, mid, bot, uSunDir, uSunCol; uniform float uCov, uT, uDay; varying vec3 vP;
+          float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+          float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+            return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
+          float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.3, 9.1); a *= .5; } return s; }
+          void main(){ vec3 d = normalize(vP); float h = d.y;
+            vec3 c = h > 0. ? mix(mid, top, pow(h, .6)) : mix(mid, bot, pow(-h, .5));
+            float s = max(dot(d, uSunDir), 0.);
+            c += uSunCol * (pow(s, 600.) * 3. + pow(s, 40.) * .3 + pow(s, 5.) * .1) * uDay * (1. - uCov * .7);
+            if (h > .005) {
+              vec2 q = d.xz / (h + .14) * 1.25 + uT * vec2(.004, .0015);
+              float n = fbm(q), cov = smoothstep(1.02 - uCov, 1.34 - uCov, n * 1.5);
+              float sh = fbm(q + uSunDir.xz * .16) - n;                       // 朝光方向更厚 → 这一侧背光
+              vec3 lit = mix(mid, vec3(dot(mid, vec3(.333))), .35) * 1.18 + uSunCol * (.16 + pow(s, 5.) * .5) * uDay;
+              vec3 drk = mix(top, bot, .45) * .8;
+              vec3 cl = mix(lit, drk, smoothstep(-.12, .22, sh) * .75 + uCov * .2);
+              c = mix(c, cl, cov * smoothstep(.005, .2, h) * .94);
+            }
+            gl_FragColor = vec4(c, 1.); }`
       });
       this.sky = new THREE.Mesh(g, m); this.scene.add(this.sky);
       // 月亮
@@ -424,8 +462,10 @@ window.MMG = window.MMG || {};
       const sunA = (hour - 6) / 12 * PI, isDay = hour > 5.5 && hour < 19;
       const elev = isDay ? Math.max(.18, Math.sin(sunA)) : .75;
       const az = isDay ? sunA : (hour + 6) / 12 * PI;
-      this.sunOff = new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
+      this.sunOff = MMG.look && MMG.LOOK.on ? new THREE.Vector3(Math.cos(az) * 70, (isDay ? elev * 46 : 34) + 9, -52 + Math.sin(az) * 20) // 斜阳：光从窗口照进屋里更深，影子更长
+        : new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
       this.stars.material.opacity = P.stars; this.moon.visible = !isDay && storm < .6;
+      if (this.skyU.uCov) { this.skyU.uCov.value = .36 + storm * .6; this.skyU.uDay.value = isDay ? 1 : .22; this.skyU.uSunCol.value.copy(P.sun).multiplyScalar(Math.min(1.6, P.sunI)); }
       this.baseExp = P.exp;
       this.daylight = isDay ? day * (1 - storm * .5) : 0;
       // 白天室内灯调暗，屋外的灯熄灭
@@ -459,14 +499,22 @@ window.MMG = window.MMG || {};
       // 室内的环境补光：屋里不只靠灯，墙角也不会一片漆黑（夜里偏暖，白天偏中性）
       this.amb = new THREE.AmbientLight(0xffdcb8, 0); this.scene.add(this.amb);
       this.sun = new THREE.DirectionalLight(0xffffff, 1);
-      this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096);
       const sc = this.sun.shadow.camera; sc.left = -28; sc.right = 28; sc.top = 28; sc.bottom = -28; sc.near = 1; sc.far = 220;
-      this.sun.shadow.bias = -.0006; this.sun.shadow.normalBias = .03;
+      this.sun.shadow.bias = -.0004; this.sun.shadow.normalBias = .022;
+      this.sun.shadow.autoUpdate = !(MMG.look && MMG.LOOK.on);
       this.scene.add(this.sun, this.sun.target);
-      this.fill = new THREE.PointLight(0xffe8d0, .9, 14, 1.2); this.scene.add(this.fill);
+      this.fill = new THREE.PointLight(0xffe8d0, MMG.look && MMG.LOOK.on ? .16 : .9, 9, 1.4); this.scene.add(this.fill);
       this.pool = [];
       for (let i = 0; i < LIGHT_POOL; i++) { const l = new THREE.PointLight(0xffc27a, 0, 8, 1.6); l.userData.cur = 0; this.scene.add(l); this.pool.push(l); }
-      // 两盏带阴影的灯（最近的两处）
+      // 主灯：人所在房间里最亮的那盏灯带阴影（灯光把家具的影子投在墙上、地上）。
+      // 阴影只在换主灯时重画一次（静态场景；人物不参与，见 load 里的 customDistanceMaterial），平时没有开销
+      if (MMG.look && MMG.LOOK.on && MMG.LOOK.keyShadow) {
+        const k = this.key = new THREE.PointLight(0xffc27a, 0, 9, 1.6);
+        k.castShadow = true; k.shadow.mapSize.set(1024, 1024); k.shadow.camera.near = .55; k.shadow.camera.far = 14; // near：灯具自己（灯笼的箍、吊灯的臂）离灯不到半米，不投影——否则地上一大圈黑影
+        k.shadow.bias = -.004; k.shadow.normalBias = .03; k.shadow.autoUpdate = false; k.shadow.needsUpdate = true;
+        this.scene.add(k);
+      }
       this.lampTimer = 0;
     }
     updateLights(dt, focus) {
@@ -484,7 +532,7 @@ window.MMG = window.MMG || {};
         const inRoom = room && !room.outdoor ? room : null, adj = new Set();
         if (inRoom) (inRoom.links || []).forEach(l => { const o = l.a === inRoom.id ? l.b : l.a; if (o && o !== '@ext' && kit.roomById[o]) adj.add(kit.roomById[o]); });
         const held = new Set(pool.map(L => L.userData.lamp).filter(Boolean));
-        const scored = kit.lamps.map(l => {
+        const scored = kit.lamps.filter(l => !l.baked).map(l => {
           let d = (l.x - fx) ** 2 + (l.z - fz) ** 2 + Math.max(0, Math.abs(l.y - fy - 1.4) - 1.8) ** 2 * 8 - (l.prio || 0) * 20 - (held.has(l) ? 6 : 0);
           if (inRoom && l.room === inRoom) d -= 1e5;          // 本房间的灯全部点亮
           else if (inRoom && adj.has(l.room)) d -= 1e4;       // 相邻房间（门开着看得见，也为走进去预备）
@@ -495,6 +543,12 @@ window.MMG = window.MMG || {};
         const top = scored.slice(0, LIGHT_POOL).map(s => s.l);
         this.wantLamps = new Set(top);
         this.lampQueue = top.filter(l => !held.has(l));
+        // 主灯：本房间里最亮的一盏（同亮度取离房间中心近的）；人在屋外时没有主灯
+        if (this.key) {
+          let best = null, bs = -1;
+          if (inRoom) top.forEach(l => { if (l.room !== inRoom || l.ev) return; const sc = l.intensity * (l.range || 8) - Math.hypot(l.x - inRoom.c[0], l.z - inRoom.c[1]) * .2; if (sc > bs) { bs = sc; best = l; } });
+          if (best !== this.keyLamp) { this.keyLamp = best; if (best) { this.key.position.set(best.x, best.y, best.z); this.key.distance = best.range; this.key.shadow.camera.far = Math.max(6, best.range * 1.3); this.key.shadow.camera.updateProjectionMatrix(); this.key.shadow.needsUpdate = true; } }
+        }
       }
       const want = this.wantLamps || new Set(), queue = this.lampQueue || [];
       const ls = this.lampScale != null ? this.lampScale : 1;
@@ -510,6 +564,7 @@ window.MMG = window.MMG || {};
         if (!vic) break;
         vic.userData.cur = 0; // 让位（这盏灯已不在候选名单里，通常在别的房间）
       }
+      let keyOn = false;
       for (let i = 0; i < LIGHT_POOL; i++) {
         const L = pool[i], u = L.userData;
         if ((!u.lamp || (!want.has(u.lamp) && u.cur < .06)) && queue.length) {
@@ -527,7 +582,9 @@ window.MMG = window.MMG || {};
         if (a.flicker) out *= .86 + Math.sin(this.t * 7.3 + a.x) * .05 + Math.sin(this.t * 13.1 + a.z * 1.7) * .04 + Math.sin(this.t * 2.1 + a.x * .3) * .03;
         L.intensity = out * (a.ev ? 1 : this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗（聚会自己的灯除外）
         L.color.set(a.color); if (this.lampTint && !a.ev) L.color.lerp(this.lampTint, .55); // 百物语：青光
+        if (this.key && a === this.keyLamp) { this.key.color.copy(L.color); this.key.intensity = L.intensity; L.intensity = 0; keyOn = true; } // 这盏灯由带阴影的主灯代替
       }
+      if (this.key && !keyOn) this.key.intensity = 0;
     }
     snapLights() { this._lampSnap = 2; this.lampTimer = 0; }
 
@@ -704,6 +761,8 @@ window.MMG = window.MMG || {};
       });
       this.player = C.D.npc; this.player.isPlayer = true;
       this.watson = C.W.npc;
+      // 人物不进主灯的阴影图（那张图只在换灯时画一次，画进去的人影会留在原地）
+      if (MMG.look && MMG.look.noCast) { const nc = MMG.look.noCast(); Object.values(this.chars).forEach(ch => ch.root.traverse(m => { if (!m.isMesh) return; m.customDistanceMaterial = nc; (Array.isArray(m.material) ? m.material : [m.material]).forEach(mt => { if (mt && !(mt.defines && mt.defines.LK_NOVARY != null)) { mt.defines = Object.assign(mt.defines || {}, { LK_NOVARY: '' }); mt.needsUpdate = true; } }); })); }
     }
     portrait(p, size) {
       size = size || 256;
@@ -774,7 +833,7 @@ window.MMG = window.MMG || {};
       if (this.amb) {
         const inn = this.cam.cine ? cineIn : inside, dl = this.daylight || 0;
         const tgt = (inn ? .36 + dl * .24 : .05) * (this.lampDim != null ? .35 + .65 * this.lampDim : 1);
-        this.amb.intensity += (tgt - this.amb.intensity) * Math.min(1, dt * 2.5);
+        this.amb.intensity += ((MMG.look && MMG.LOOK.on ? 0 : tgt) - this.amb.intensity) * Math.min(1, dt * 2.5); // 新画面：室内环境光由 look.js 按“是否在屋里”逐像素给
         this.amb.color.setRGB(1, .87 + dl * .08, .74 + dl * .16);
       }
       if (this.cutU) {
@@ -790,6 +849,7 @@ window.MMG = window.MMG || {};
         const lvTop = on ? this.cutU.uLvTop.value : 1e5;
         Object.values(this.chars).forEach(ch => { if (ch === pl.ch) return; const hid = ch.root.position.y > lvTop - 1; if (hid) { ch.root.visible = false; ch._lvHid = true; } else if (ch._lvHid) { ch.root.visible = true; ch._lvHid = false; } });
       }
+      if (MMG.look) MMG.look.frame(this, dt, inside);
       this.fill.position.copy(this.camera.position);
       // 过场里按镜头所看之处挑灯（没有指定焦点时用注视点），平时按玩家位置
       const f = this.cam.cine ? this.cam.cine.focus || this.cam.cine.look || this.cam.target : ppos;
@@ -804,17 +864,53 @@ window.MMG = window.MMG || {};
         const a = Math.round(f.dot(rx) / texel) * texel, b = Math.round(f.dot(ry) / texel) * texel, c = f.dot(d);
         const fs = this._sunF || (this._sunF = new THREE.Vector3());
         fs.copy(rx).multiplyScalar(a).addScaledVector(ry, b).addScaledVector(d, c);
-        this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
+        // 日光的阴影图隔一帧重画一次（场景几乎是静止的；人影晚一帧看不出来），灯的位置也只在重画的那一帧挪动——
+        // 阴影图与取样用的矩阵始终配套。镜头切换后的头几帧每帧都画
+        this._shF = (this._shF || 0) + 1;
+        if (!this.sun.shadow.autoUpdate ? (this._shF % 2 === 0 || this._lampSnap > 0 || this._shF < 6) : true) {
+          this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
+          this.sun.shadow.needsUpdate = true;
+        }
       }
       this.sky.position.copy(this.camera.position);
       this.stars.position.copy(this.camera.position);
-      this.moon.position.copy(this.camera.position).add(new THREE.Vector3(120, 160, -300));
+      // 月亮挂在月光来的方向上（以前固定在一处，与影子的方向对不上）
+      { const sd = this._sunD || (this._sunD = new THREE.Vector3()); sd.copy(this.sunOff).normalize();
+        this.moon.position.copy(this.camera.position).addScaledVector(sd, 380);
+        if (this.skyU.uSunDir) { this.skyU.uSunDir.value.copy(sd); this.skyU.uT.value = this.t; } }
       if (this.ferryBob) this.ferryBob(dt);
       this.labels.update();
       this.minimap.draw();
       this.renderer.toneMappingExposure = (this.baseExp || 1) * (this.autoExp || 1);
+      // 可动部件（抽屉、柜门、箱盖……每个都是单独的网格）：离镜头 20 m 以外的不画，隔几帧查一次
+      if (kit.parts && (this._pcT = (this._pcT || 0) + 1) % 8 === 0) { const cp = this.camera.position; for (const P of kit.parts) { const g = P.grp, on = g.position.distanceToSquared(cp) < 400; if (g.visible !== on && !g.userData.hid) g.visible = on; } }
       this.renderFrame();
+      this.adaptQuality();
       this.adaptExposure(dt, inside);
+    }
+    /* 自动画质：按实际的帧间隔调渲染分辨率（MMG.RES_SCALE 在 RES_STEPS 里上下挪一档），最低一档还慢就依次关掉环境光遮蔽、泛光。
+       只在玩家操控时统计（过场、菜单、切到后台的长间隔不算）；每次调整后等几秒再判断，避免来回抖动。MMG.AUTO_QUALITY = false 关闭。 */
+    adaptQuality() {
+      if (MMG.AUTO_QUALITY === false || this.pixel > 1) return;
+      const now = performance.now(), Q = this._aq || (this._aq = { last: now, sum: 0, n: 0, hold: now + 4000 });
+      const dt = now - Q.last; Q.last = now;
+      if (!this.controlsOn || this.cam.cine || dt > 250 || dt < 2) return;
+      if (now < Q.hold) { Q.sum = 0; Q.n = 0; return; }
+      Q.sum += dt; Q.n++;
+      if (Q.n < 45) return;
+      const avg = Q.sum / Q.n; Q.sum = 0; Q.n = 0;
+      const S = MMG.RES_STEPS || [.5, .6, .7, .8, .9, 1], i = Math.max(0, S.findIndex(v => v >= MMG.RES_SCALE - .001));
+      const set = (j, wait) => { MMG.RES_SCALE = S[j]; this.resize(); Q.hold = now + wait; };
+      if (avg > 36) { // 低于 28 帧
+        if (i > 0) set(i - 1, 3000);
+        else if (this.ao && this.ao.enabled) { this.ao.enabled = false; Q.hold = now + 3000; }
+        else if (this.bloom && this.bloom.enabled && avg > 45) { this.bloom.enabled = false; Q.hold = now + 3000; }
+      } else if (avg < 21) { // 高于 48 帧：有余量就把画质加回去
+        let aoWant = true; try { aoWant = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
+        if (this.bloom && !this.bloom.enabled) { this.bloom.enabled = true; Q.hold = now + 5000; }
+        else if (this.ao && !this.ao.enabled && aoWant) { this.ao.enabled = true; Q.hold = now + 5000; }
+        else if (i < S.length - 1) set(i + 1, 6000);
+      }
     }
     /* 自动曝光（眼睛适应）：每隔一会儿读取画面中央一小块的平均亮度，
        把曝光缓慢推向目标值。限制范围很窄：暗处看得清，但夜晚依旧是夜晚 */
@@ -1342,7 +1438,10 @@ window.MMG = window.MMG || {};
     const hp = new THREE.Vector3(); ch.P.head.getWorldPosition(hp);
     cam.position.set(hp.x + .32, hp.y + .16, hp.z + 1.85); cam.lookAt(hp.x, hp.y + .02, hp.z);
     renderer.setClearColor(0x000000, 0);
+    // 肖像用自己的灯：暂时关掉“室内遮蔽图”（否则站在原点的模特会按屋里的环境光来算，肖像随钟点忽明忽暗）
+    const lkR = MMG.look && MMG.look.U.uLkMaskR.value, lkZ = lkR ? lkR.z : 0; if (lkR) lkR.z = 0;
     renderer.render(scene, cam);
+    if (lkR) lkR.z = lkZ;
     let url;
     if (MMG.PAL.name) {
       // 调色板：先缩小 PORTRAIT_PIXEL 倍、量化抖动，再最近邻放大回原尺寸

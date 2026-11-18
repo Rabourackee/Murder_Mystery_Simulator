@@ -46,6 +46,60 @@ window.MMG = window.MMG || {};
   }
   MMG.worldUV = worldUV;
 
+  /* 倒角长方体：真实的木料、石料没有刀锋一样的棱。每个面向内收 b，棱上补一条斜面、角上补一个三角；
+     顶点仍是 24 个、仍用各自面的法线，斜面上法线自然过渡——棱在光下有一道柔和的高光。
+     太薄（< 14 mm）或太小（< 6 cm）的不倒角；o.sharp 强制不倒角。面的顺序与 BoxGeometry 相同（纹理方向的 UV 仍按面处理）。 */
+  let BEVEL_IDX = null;
+  function bevelIndex() {
+    if (BEVEL_IDX) return BEVEL_IDX;
+    const g = new THREE.BoxGeometry(2, 2, 2), P = g.attributes.position, N = g.attributes.normal, idx = Array.from(g.index.array);
+    const v = i => [P.getX(i), P.getY(i), P.getZ(i)], ax = i => Math.abs(N.getX(i)) > .5 ? 0 : Math.abs(N.getY(i)) > .5 ? 1 : 2;
+    // 每个角（符号 sx,sy,sz）上三个面各有一个顶点
+    const at = {}; for (let i = 0; i < 24; i++) { const p = v(i), k = p.map(c => c > 0 ? 1 : 0).join(''); (at[k] = at[k] || {})[ax(i)] = i; }
+    const out = (a, b, c) => { // 让三角形朝外
+      const A = v(a), B = v(b), C = v(c), n = [(B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])];
+      const m = [A[0] + B[0] + C[0], A[1] + B[1] + C[1], A[2] + B[2] + C[2]];
+      if (n[0] * m[0] + n[1] * m[1] + n[2] * m[2] >= 0) idx.push(a, b, c); else idx.push(a, c, b);
+    };
+    // 顶点位置都在角上，三角形退化无法判断朝向：先按“向内收”后的位置判断
+    for (let i = 0; i < 24; i++) { const a = ax(i), p = v(i); for (let k = 0; k < 3; k++) if (k !== a) p[k] *= .8; P.setXYZ(i, p[0], p[1], p[2]); }
+    const keys = Object.keys(at);
+    keys.forEach(k => out(at[k][0], at[k][1], at[k][2]));
+    for (let a = 0; a < 3; a++) keys.forEach(k => { // 沿 a 轴的棱：两端的角 k（a 位为 0）与 k2（a 位为 1），棱两侧是另外两个轴的面
+      if (k[a] !== '0') return; const k2 = k.slice(0, a) + '1' + k.slice(a + 1), b = (a + 1) % 3, c = (a + 2) % 3;
+      out(at[k][b], at[k2][b], at[k2][c]); out(at[k][b], at[k2][c], at[k][c]);
+    });
+    g.dispose();
+    return (BEVEL_IDX = idx);
+  }
+  MMG.BEVEL = true;
+  MMG.boxGeo = function (w, h, d, o) {
+    const g = new THREE.BoxGeometry(w, h, d), m = Math.min(w, h, d);
+    if (!MMG.BEVEL || (o && o.sharp) || m < .014 || Math.max(w, h, d) < .06) return g;
+    const b = o && o.bevel ? Math.min(o.bevel, m * .45) : Math.max(.002, Math.min(.012, m * .16));
+    const P = g.attributes.position, N = g.attributes.normal;
+    for (let i = 0; i < 24; i++) {
+      const a = Math.abs(N.getX(i)) > .5 ? 0 : Math.abs(N.getY(i)) > .5 ? 1 : 2;
+      if (a !== 0) P.setX(i, P.getX(i) - Math.sign(P.getX(i)) * b);
+      if (a !== 1) P.setY(i, P.getY(i) - Math.sign(P.getY(i)) * b);
+      if (a !== 2) P.setZ(i, P.getZ(i) - Math.sign(P.getZ(i)) * b);
+    }
+    g.setIndex(bevelIndex());
+    return g;
+  };
+
+  /* 纯色材质合一：'#rrggbb' 这样的纯色键以前各是一个材质（几百种颜色 = 几百次绘制调用）。
+     现在颜色写进顶点色，全部共用一个材质，合批后只剩一两块网格。MMG.VC = false 关闭。 */
+  let VCM = null; const VCC = {};
+  MMG.vcMat = function (g, key) {
+    if (MMG.VC === false || typeof key !== 'string' || key.charCodeAt(0) !== 35 || key.length !== 7) return null;
+    if (!VCM) { VCM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 }); VCM.name = 'vc'; VCM.userData.vc = true; if (MMG.look) MMG.look.patch(VCM); }
+    const c = VCC[key] || (VCC[key] = new THREE.Color(key)), n = g.attributes.position.count, a = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    return VCM;
+  };
+
   /* ---------- 局部坐标系（家具等都在局部坐标里搭） ---------- */
   class Frame {
     constructor(kit, m) { this.kit = kit; this.m = m || new THREE.Matrix4(); }
@@ -62,7 +116,7 @@ window.MMG = window.MMG || {};
       return g;
     }
     /* y 是底面高度 */
-    box(w, h, d, mat, x, y, z, o) { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
+    box(w, h, d, mat, x, y, z, o) { const g = MMG.boxGeo(w, h, d, o); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
     cyl(rt, rb, h, mat, x, y, z, o) { const g = new THREE.CylinderGeometry(rt, rb, h, (o && o.seg) || 12, 1, !!(o && o.open)); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
     sphere(r, mat, x, y, z, o) { const g = new THREE.SphereGeometry(r, (o && o.seg) || 12, (o && o.seg2) || 8); return this._put(g, mat, x, y, z, o); }
     cone(r, h, mat, x, y, z, o) { const g = new THREE.ConeGeometry(r, h, (o && o.seg) || 12); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
@@ -82,7 +136,7 @@ window.MMG = window.MMG || {};
       const y0 = pts[0].y; // 只在家具所在楼层阻挡
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn', y0 - .3, y0 + 2.2); }
       // 占地记录：陈设（F.against）据此避开已经摆好的家具，免得家具互相穿插
-      (this.kit.foot = this.kit.foot || []).push({ pts: pts.map(p => [p.x, p.z]), y: y0 });
+      (this.kit.foot = this.kit.foot || []).push({ pts: pts.map(p => [p.x, p.z]), y: y0, src: MMG.FOOT_TRACE ? (new Error().stack || '').split('\n').slice(2, 6).map(l => (l.match(/at ([^ ]+) .*?([a-z]+\.js):(\d+)/) || []).slice(1).join(':')).filter(Boolean).join(' < ') : undefined }); // src：重叠检查时记下是谁摆的
     }
     /* 可动部件（抽屉、柜门、箱盖、枕头……）：几何体不并入静态批次，单独成组，搜查时真的会动。
        (x, y, z, ry) 是部件枢轴在本 Frame 里的位置（铰链、抽屉的后缘）；返回以枢轴为原点的 Frame */
@@ -93,10 +147,10 @@ window.MMG = window.MMG || {};
       const proxy = Object.create(kit);
       proxy.add = (g, matKey, o) => {
         o = o || {};
-        const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+        const mat = MMG.vcMat(g, matKey) || (typeof matKey === 'string' ? MMG.mat(matKey) : matKey);
         // 世界坐标 UV 在世界空间里算，和静止的家具本体纹理连续
         if (!o.local && !(mat.userData && mat.userData.localUV)) { g.applyMatrix4(M); worldUV(g, o.vOff); g.applyMatrix4(Mi); }
-        ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+        (mat.userData.vc ? ['uv1', 'uv2'] : ['color', 'uv1', 'uv2']).forEach(a => g.deleteAttribute && g.deleteAttribute(a));
         if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
         if (!bag.has(mat)) bag.set(mat, []);
         bag.get(mat).push(g);
@@ -150,14 +204,21 @@ window.MMG = window.MMG || {};
     add(g, matKey, o) {
       o = o || {};
       if (this.forceLayer && !o.layer) o = Object.assign({}, o, { layer: this.forceLayer }); // 案发后才出现的布置（tricksets.js）：先放进单独的层，平时隐藏
-      const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+      const mat = MMG.vcMat(g, matKey) || (typeof matKey === 'string' ? MMG.mat(matKey) : matKey);
       if (!o.local && !(mat.userData && mat.userData.localUV)) worldUV(g, o.vOff);
       if (g.index === null) g = g; // all generators are indexed
-      const key = (o.layer || 'main') + '|' + mat.uuid + '|' + (o.cast === false ? 0 : 1);
-      if (!this.batches.has(key)) this.batches.set(key, { mat, layer: o.layer || 'main', cast: o.cast !== false, list: [] });
+      // 效率：① 小东西（最长边 < 0.28 m：书脊、把手、杯碟……）不投日光 / 灯光的影子——阴影通道少画一大半三角形，近处的暗部有环境光遮蔽补；
+      //       ② 按 14 m × 14 m × 5 m 的格子分开合批：每块网格有自己的包围球，镜头外（别的翼楼、别的楼层、身后）的整块不画。
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox, sx = bb.max.x - bb.min.x, sy = bb.max.y - bb.min.y, sz = bb.max.z - bb.min.z;
+      const small = MMG.CULL !== false && o.cast !== false && Math.max(sx, sy, sz) < .28;
+      const cell = ''; // 试过按 14 m 的格子分开合批以便视锥剔除：材质种类太多，绘制调用从几百次涨到五千多次，反而慢了一倍——不分
+      const cast = o.cast !== false && !small;
+      const key = (o.layer || 'main') + '|' + mat.uuid + '|' + (cast ? 1 : 0) + '|' + cell;
+      if (!this.batches.has(key)) this.batches.set(key, { mat, layer: o.layer || 'main', cast, list: [] });
       const b = this.batches.get(key);
       // 合批要求属性一致
-      ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+      (mat.userData.vc ? ['uv1', 'uv2'] : ['color', 'uv1', 'uv2']).forEach(a => g.deleteAttribute && g.deleteAttribute(a));
       // Z-fighting 检查（MMG.zcheck）：记下是哪个函数造的这块几何，合批之后仍能按三角形查回来源
       if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
       b.list.push(g.index ? g : g);
@@ -190,7 +251,7 @@ window.MMG = window.MMG || {};
             merged.computeBoundingSphere();
             const mesh = new THREE.Mesh(merged, b.mat);
             if (MMG.ZTRACE) mesh.userData.src = srcRanges(list.slice(i, i + 400), merged);
-            mesh.castShadow = b.cast && !b.mat.transparent;
+            mesh.castShadow = b.cast && !b.mat.transparent && !b.mat.userData.noCast; // 灯罩、灯泡、火焰不挡自己的光
             mesh.receiveShadow = true;
             mesh.matrixAutoUpdate = false;
             this.layer(b.layer).add(mesh);
@@ -357,7 +418,8 @@ window.MMG = window.MMG || {};
     ceiling(poly, y, mat, o) {
       const shape = new THREE.Shape(poly.map(p => new THREE.Vector2(p[0], p[1])));
       const g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
-      this.add(g, mat, { layer: (o && o.layer) || 'ceil', cast: false });
+      // 天花板要挡住日光：俯瞰镜头把屋顶隐藏时，阳光不该从头顶灌进屋里（阴影通道画背面，朝下的天花板正好算数）
+      this.add(g, mat, { layer: (o && o.layer) || 'ceil' });
     }
 
     /* ---------- 屋顶 ---------- */

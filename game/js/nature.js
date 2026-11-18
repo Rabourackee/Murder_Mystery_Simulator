@@ -65,9 +65,30 @@ window.MMG = window.MMG || {};
     NU = {
       uTime: { value: 0 }, uWind: { value: .25 }, uWet: { value: 0 }, uSpark: { value: 1 },
       uSunDir: { value: new THREE.Vector3(.4, .8, .3).normalize() }, uSunCol: { value: new THREE.Color(1, .95, .85) },
-      uSky: { value: new THREE.Color(.55, .62, .7) }, uSkyTop: { value: new THREE.Color(.3, .42, .6) }, uSkyHor: { value: new THREE.Color(.62, .68, .74) }, uSeaY: { value: -999 }
+      uSky: { value: new THREE.Color(.55, .62, .7) }, uSkyTop: { value: new THREE.Color(.3, .42, .6) }, uSkyHor: { value: new THREE.Color(.62, .68, .74) }, uSeaY: { value: -999 },
+      uPaintT: { value: paintTex() }, uPaint: { value: 1 }
     };
     return NU;
+  }
+  /* 手绘质感用的可平铺噪声（与 look.js 的做旧同一路数，自然材质有自己的着色器，look.js 不会去补）：
+     R = 大块云状明暗，G = 有方向的短笔触，B = 细颗粒 */
+  let PAINT = null;
+  function paintTex() {
+    if (PAINT) return PAINT;
+    const S = 256, c = cv(S), x = c.getContext('2d'), r = srng('nat-paint');
+    x.fillStyle = '#808080'; x.fillRect(0, 0, S, S); x.lineCap = 'round';
+    for (let i = 0; i < 900; i++) {
+      const px = r() * S, py = r() * S, a = (r() < .7 ? 0 : PI / 2) + (r() - .5) * 1.1, len = 6 + r() * 26, w = 2 + r() * 7, g = r() < .5 ? 255 : 0, al = .05 + r() * .1;
+      wr(x, S, S, px, py, len + w, q => { q.strokeStyle = `rgba(${g},${g},${g},${al})`; q.lineWidth = w; q.beginPath(); q.moveTo(0, 0); q.lineTo(Math.cos(a) * len, Math.sin(a) * len); q.stroke(); });
+    }
+    const sd = x.getImageData(0, 0, S, S).data, d = new Uint8Array(S * S * 4);
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+      const k = (j * S + i) * 4;
+      d[k] = 255 * clamp(tfbm(i / S * 4, j / S * 4, 4, 301, 3) * 1.25 - .125, 0, 1); d[k + 1] = sd[k]; d[k + 2] = 255 * ih(i, j, 77); d[k + 3] = 255;
+    }
+    const t = new THREE.DataTexture(d, S, S, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 4; t.needsUpdate = true;
+    return (PAINT = t);
   }
   function hookAnim(kit) {
     if (kit._natAnim) return; kit._natAnim = true;
@@ -75,6 +96,7 @@ window.MMG = window.MMG || {};
     kit.anim.push(t => {
       const u = U(); const dt = last == null ? 0 : clamp(t - last, 0, .5); last = t;
       u.uTime.value = t;
+      u.uPaint.value = MMG.LOOK ? (MMG.LOOK.on ? MMG.LOOK.vary : 0) : 1; // 与 look.js 的做旧强度同步
       const w = MMG.game && MMG.game.world, W = w && w.kit === kit ? w.weather : null;
       const wind = W ? (W.wind || 0) : .2, rain = W ? (W.rain || 0) : 0;
       u.uWind.value += (wind - u.uWind.value) * Math.min(1, dt * .6);
@@ -97,6 +119,19 @@ float nH(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float nN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(nH(i), nH(i + vec2(1., 0.)), f.x), mix(nH(i + vec2(0., 1.)), nH(i + vec2(1., 1.)), f.x), f.y); }
 float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
+`;
+  // 手绘质感：按世界坐标的大块明暗与冷暖（~7m）、笔触斑驳（~1.3m）；系数与 look.js 的 obc 一致，k 为各材质的强度
+  const PAINT_GLSL = `
+uniform sampler2D uPaintT; uniform float uPaint;
+vec3 nPaint(vec3 c, vec3 p, float k){
+  vec2 q = p.xz * .137 + p.y * vec2(.113, .071);
+  vec3 a = texture2D(uPaintT, q).rgb, b = texture2D(uPaintT, q * 5.3 + .37).rgb;
+  float cl = a.r - .5, br = (b.g - .5) * .8 + (a.g - .5) * .5;
+  k *= uPaint;
+  c *= 1. + k * (cl * .34 + br * .16);
+  return c * mix(vec3(1.), vec3(1.05, 1., .93), clamp((cl * 2.2 + br) * k, -1., 1.));
+}
+float nBrush(vec3 p){ vec2 q = p.xz * .137 + p.y * vec2(.113, .071); return texture2D(uPaintT, q * 5.3 + .37).g - .5; }
 `;
   // 实例化与否都能算出世界坐标与世界法线
   const WP_V = `
@@ -138,7 +173,19 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
 #endif`;
   const VHEAD = 'attribute vec2 wind;\nuniform float uTime; uniform float uWind; uniform float uFadeA; uniform float uFadeB;\nvarying vec3 vNP; varying vec3 vNW;\n';
   const VHEAD_D = 'attribute vec2 wind;\nuniform float uTime; uniform float uWind; uniform float uFadeA; uniform float uFadeB;\n';
-  const FHEAD = 'uniform float uSnowAmt; uniform float uTrans; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uWet; uniform float uSpark;\nvarying vec3 vNP; varying vec3 vNW;\n' + GN;
+  const FHEAD = 'uniform float uSnowAmt; uniform float uTrans; uniform vec3 uSunDir; uniform vec3 uSunCol; uniform float uWet; uniform float uSpark;\nvarying vec3 vNP; varying vec3 vNW;\n' + GN + PAINT_GLSL;
+  // 树干：靠近地面的一段长苔，零星的灰白地衣；之后统一加手绘斑驳
+  const BARK_F = `
+#ifdef BARKY
+{
+  float bm = nN(vNP.xz * 2.7 + vNP.y * 1.9) * .6 + nN(vNP.xz * 9. + vNP.y * 5.) * .4;
+  float bk = smoothstep(.5, .76, bm + (1. - clamp(vMapUv.y * BARKV, 0., 1.)) * .4 - .1);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.1, .14, .045) * (.55 + nLum(diffuseColor.rgb) * 4.), bk * .72);
+  float li = smoothstep(.69, .78, nN(vNP.zy * 6.3 + vNP.x * 4.1)) * smoothstep(.3, .6, bm);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.3, .32, .25), li * .4);
+}
+#endif
+diffuseColor.rgb = nPaint(diffuseColor.rgb, vNP, PAINTK);`;
   // 积雪：朝上的面（球面法线的上半）盖白
   const SNOW_F = `
 #ifdef SNOWY
@@ -156,8 +203,10 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
 #ifdef TRANS
 {
   vec3 Vw = normalize(cameraPosition - vNP);
-  float bl = pow(max(dot(-Vw, uSunDir), 0.), 5.);
-  totalEmissiveRadiance += diffuseColor.rgb * uSunCol * bl * uTrans;
+  float bd = max(dot(-Vw, uSunDir), 0.), bl = pow(bd, 4.);
+  // 逆光时叶缘的一圈暖光（卡片边缘的法线与视线近乎垂直）
+  float rim = pow(1. - abs(dot(normalize(vNW), Vw)), 2.) * bd;
+  totalEmissiveRadiance += diffuseColor.rgb * uSunCol * vec3(1.12, 1., .7) * (bl + rim * .3) * uTrans;
 }
 #endif`;
   // 雪面闪光：随视角变化的细小高光点
@@ -170,16 +219,6 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
   float gl = step(.975, shh) * smoothstep(.16, .02, length(fract(sp2) - sco)) * (.3 + .7 * pow(max(dot(reflect(-Vs, vec3(0., 1., 0.)), uSunDir), 0.), 3.));
   gl *= smoothstep(18., 3., length(cameraPosition - vNP));
   totalEmissiveRadiance += vec3(.85, .9, 1.) * gl * (${mask}) * uSpark * 1.3;
-}`;
-  // 由高度（亮度）导数得到的凹凸
-  const bumpF = (h, k) => `
-{
-  vec3 bpx = dFdx(-vViewPosition), bpy = dFdy(-vViewPosition);
-  float bhx = dFdx(${h}), bhy = dFdy(${h});
-  vec3 br1 = cross(bpy, normal), br2 = cross(normal, bpx);
-  float bdet = dot(bpx, br1);
-  vec3 bgr = sign(bdet) * (bhx * br1 + bhy * br2) * (${k});
-  normal = normalize(abs(bdet) * normal - bgr);
 }`;
 
   /* ================= 材质 ================= */
@@ -197,17 +236,19 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
     const defs = {};
     if (o.snow) defs.SNOWY = ''; if (o.flutter) defs.FLUTTER = ''; if (o.fade) defs.FADE = ''; if (o.sph) defs.SPHN = '';
     if (o.trans) defs.TRANS = ''; if (o.wind !== false) defs.WIND = ''; if (o.wetDark) defs.WETDARK = '';
+    if (o.bark && o.map) { defs.BARKY = ''; defs.BARKV = o.bark.toFixed(2); }
+    defs.PAINTK = (o.paint != null ? o.paint : .7).toFixed(2);
     m.defines = defs;
     const own = { uSnowAmt: { value: o.snow || 0 }, uTrans: { value: o.trans || 0 }, uFadeA: { value: o.fade ? o.fade[0] : 0 }, uFadeB: { value: o.fade ? o.fade[1] : 1 } };
     m.userData.u = own;
-    const dk = Object.keys(defs).sort().join(',');
+    const dk = Object.keys(defs).sort().map(k => k + defs[k]).join(',');
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U(), own);
       sh.vertexShader = VHEAD + sh.vertexShader
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + FADE_V + WIND_V)
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + WP_V);
       sh.fragmentShader = FHEAD + sh.fragmentShader
-        .replace('#include <map_fragment>', '#include <map_fragment>\n' + SNOW_F)
+        .replace('#include <map_fragment>', '#include <map_fragment>\n' + BARK_F + SNOW_F)
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n#ifdef SPHN\n normal = normalize(vNormal);\n#endif')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + TRANS_F);
     };
@@ -229,20 +270,24 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
     const key = 'T:' + mode + ':' + baseKey;
     if (MATS[key]) return MATS[key];
     const snow = mode === 'snow';
-    let T, sc, ro;
-    if (snow) { T = [TEX.snow(), TEX.packed(), TEX.rock(), TEX.litterW(), TEX.dryGrass()]; sc = [1 / 6, 1 / 4, 1 / 4, 1 / 2.5, 1 / 3]; ro = [.7, .78, .86, .95, .95]; }
-    else {
-      let b0 = TEX.grass(), s0 = 1 / 3;
-      if (baseKey !== 'grass') { const bm = MMG.mat(baseKey); if (bm && bm.map) { b0 = bm.map; s0 = bm.map.repeat ? bm.map.repeat.x : .25; } }
+    let T, sc, ro, NT;
+    if (snow) {
+      T = [TEX.snow(), TEX.packed(), TEX.rock(), TEX.litterW(), TEX.dryGrass()]; sc = [1 / 6, 1 / 4, 1 / 4, 1 / 2.5, 1 / 3]; ro = [.7, .78, .86, .95, .95];
+      NT = [TEX.nrm('snow', 5, 2), TEX.nrm('packed', 5, 1), TEX.nrm('rock', 6, 1), TEX.nrm('litterW', 3.5, 1)];
+    } else {
+      let b0 = TEX.grass(), s0 = 1 / 4, n0 = null;
+      if (baseKey !== 'grass') { const bm = MMG.mat(baseKey); if (bm && bm.map) { b0 = bm.map; s0 = bm.map.repeat ? bm.map.repeat.x : .25; n0 = flatNormal(); } }
       T = [b0, TEX.dirt(), TEX.rock(), TEX.litter(), TEX.sand()]; sc = [s0, 1 / 3, 1 / 4, 1 / 2.5, 1 / 3]; ro = [.95, .92, .85, .9, .95];
+      NT = [n0 || TEX.nrm('grass', 3.2, 1), TEX.nrm('dirt', 4.5, 1), TEX.nrm('rock', 6, 1), TEX.nrm('litter', 3.5, 1)];
     }
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 });
     m.name = 'nat:terrain';
     const own = {
       uT0: { value: T[0] }, uT1: { value: T[1] }, uT2: { value: T[2] }, uT3: { value: T[3] }, uT4: { value: T[4] },
+      uN0: { value: NT[0] }, uN1: { value: NT[1] }, uN2: { value: NT[2] }, uN3: { value: NT[3] },
       uSc: { value: new THREE.Vector4(sc[0], sc[1], sc[2], sc[3]) }, uSc4: { value: sc[4] },
       uRo: { value: new THREE.Vector4(ro[0], ro[1], ro[2], ro[3]) }, uRo4: { value: ro[4] },
-      uSnowMode: { value: snow ? 1 : 0 }, uBump: { value: snow ? .45 : 1.5 }
+      uSnowMode: { value: snow ? 1 : 0 }, uBump: { value: snow ? .6 : .85 }
     };
     m.userData.u = own;
     m.onBeforeCompile = sh => {
@@ -250,17 +295,19 @@ float nLum(vec3 c){ return dot(c, vec3(.299, .587, .114)); }
       sh.vertexShader = 'attribute vec4 skinA; attribute vec4 skinB; varying vec4 vSA; varying vec4 vSB; varying vec3 vNP; varying vec3 vNW;\n' + sh.vertexShader
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vSA = skinA; vSB = skinB;\n' + WP_V);
       sh.fragmentShader = `uniform sampler2D uT0; uniform sampler2D uT1; uniform sampler2D uT2; uniform sampler2D uT3; uniform sampler2D uT4;
+uniform sampler2D uN0; uniform sampler2D uN1; uniform sampler2D uN2; uniform sampler2D uN3;
 uniform vec4 uSc; uniform float uSc4; uniform vec4 uRo; uniform float uRo4; uniform float uSnowMode; uniform float uBump;
-uniform float uWet; uniform float uSpark; uniform vec3 uSunDir;
+uniform float uWet; uniform float uSpark; uniform vec3 uSunDir; uniform float uSeaY;
 varying vec4 vSA; varying vec4 vSB; varying vec3 vNP; varying vec3 vNW;
-` + GN + sh.fragmentShader
+` + GN + PAINT_GLSL + sh.fragmentShader
         .replace('#include <map_fragment>', `
 vec2 wuv = vNP.xz;
 float mac = nN(wuv * .043) * .6 + nN(wuv * .13 + 7.) * .4;
 vec3 c0 = texture2D(uT0, wuv * uSc.x).rgb;
 vec3 c0b = texture2D(uT0, wuv * uSc.x * .29 + vec2(.37, .61)).rgb;
-c0 = mix(c0, c0b, smoothstep(.3, .7, mac) * .55);
+c0 = mix(c0, c0b, smoothstep(.3, .7, mac) * .5);
 vec3 c1 = texture2D(uT1, wuv * uSc.y).rgb;
+c1 = mix(c1, texture2D(uT1, wuv * uSc.y * .31 + vec2(.13, .57)).rgb, .35);
 vec3 tw = pow(abs(vNW), vec3(4.)); tw /= (tw.x + tw.y + tw.z);
 vec3 c2 = texture2D(uT2, vNP.zy * uSc.z).rgb * tw.x + texture2D(uT2, vNP.xz * uSc.z).rgb * tw.y + texture2D(uT2, vNP.xy * uSc.z).rgb * tw.z;
 vec3 c3 = texture2D(uT3, wuv * uSc.w).rgb;
@@ -272,20 +319,38 @@ float bs = b0 + b1 + b2 + b3 + b4 + 1e-5;
 b0 /= bs; b1 /= bs; b2 /= bs; b3 /= bs; b4 /= bs;
 vec3 tc = c0 * b0 + c1 * b1 + c2 * b2 + c3 * b3 + c4 * b4;
 float tH = nLum(c0) * b0 + nLum(c1) * b1 + nLum(c2) * b2 + nLum(c3) * b3 + nLum(c4) * b4;
-if (uSnowMode < .5) tc = mix(tc, tc * vec3(1.24, 1.07, .6), clamp(vSB.z, 0., 1.) * b0 * .8);
+// 细部法线：各层烘好的法线贴图按同样的权重混合（地面近乎水平，切线空间的 xy 直接当作世界 xz）
+vec2 tN = ((texture2D(uN0, wuv * uSc.x).xy - .5) * b0 + (texture2D(uN1, wuv * uSc.y).xy - .5) * b1 + (texture2D(uN2, wuv * uSc.z).xy - .5) * b2 + (texture2D(uN3, wuv * uSc.w).xy - .5) * b3) * 2.;
+if (uSnowMode < .5) {
+  // 草色：干处偏黄褐
+  tc = mix(tc, tc * vec3(1.24, 1.07, .6), clamp(vSB.z, 0., 1.) * b0 * .8);
+  // 泥地与岩面上的薄苔（潮处：低洼、背阴、不干的地方）
+  float mo = smoothstep(.56, .74, nN(wuv * .9 + 11.) * .55 + nN(wuv * 3.7) * .25 + vSB.y * .5 + (1. - vSB.z) * .2) * (b1 * .75 + b2 * .55);
+  tc = mix(tc, vec3(.105, .145, .05) * (.5 + tH * 2.6), mo * .7);
+} else {
+  // 雪面的风纹：顺风拉长的细浪，背风一侧略带蓝灰
+  float rph = dot(wuv, vec2(.82, .57)) * 4.2 + nN(wuv * .23) * 9. + nN(wuv * 1.1) * 2.;
+  float rp = sin(rph);
+  float rk = b0 * smoothstep(.3, .65, nN(wuv * .07 + 3.));
+  tN -= vec2(.82, .57) * cos(rph) * .2 * rk;
+  tc *= mix(vec3(1.), vec3(.925, .955, 1.), (.5 - .5 * rp) * rk * .6);
+}
 tc *= .84 + .3 * vSB.w;
-tc *= .9 + .2 * mac;
+tc = nPaint(tc * (.92 + .16 * mac), vNP, .85);
 float wet = uWet * (1. - uSnowMode) * (1. - b2 * .4);
 float pud = smoothstep(.35, .7, vSB.y + (nN(wuv * .7) - .5) * .4) * smoothstep(.15, .55, uWet) * (1. - uSnowMode);
+// 海岸：水线以上半米的沙与石总是湿的
+float shore = (1. - smoothstep(uSeaY + .08, uSeaY + .6, vNP.y + (nN(wuv * .6) - .5) * .18)) * (1. - uSnowMode);
 tc *= 1. - .36 * wet;
 tc = mix(tc, tc * .35 + vec3(.015, .02, .025), pud * .85);
+tc *= 1. - .4 * shore;
 diffuseColor.rgb *= tc;
 float tR = dot(vec4(b0, b1, b2, b3), uRo) + b4 * uRo4;
-tR *= 1. - .5 * wet; tR = mix(tR, .05, pud);
+tR *= 1. - .5 * wet; tR = mix(tR, .05, pud); tR = mix(tR, .3, shore);
 float tSnow = uSnowMode * b0;
 `)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = tR;')
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bumpF('tH', 'uBump * (1. - pud)'))
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n { vec3 tnw = normalize(vNW + vec3(tN.x, 0., tN.y) * uBump * (1. - pud)); normal = normalize((viewMatrix * vec4(tnw, 0.)).xyz); }')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + sparkF('tSnow'));
     };
     m.customProgramCacheKey = () => 'natTerrain';
@@ -302,26 +367,37 @@ float tSnow = uSnowMode * b0;
     const m = new THREE.MeshStandardMaterial({ color: novc ? 0xb8b8b8 : 0xffffff, roughness: 1, metalness: 0, vertexColors: !novc });
     m.name = 'nat:rock:' + kind;
     const own = {
-      uRT: { value: TEX.rock() }, uMT: { value: TEX.moss() }, uRS: { value: 1 / 3.2 }, uTint: { value: new THREE.Vector3(...tint) },
-      uC1: { value: new THREE.Vector3(...c1) }, uC2: { value: new THREE.Vector3(...c2) }, uStr: { value: kind === 'cliff' ? 1 : .45 }, uBump: { value: 1.8 }
+      uRT: { value: TEX.rock() }, uRN: { value: TEX.nrm('rock', 6, 1) }, uMT: { value: TEX.moss() }, uRS: { value: 1 / 3.2 }, uTint: { value: new THREE.Vector3(...tint) },
+      uC1: { value: new THREE.Vector3(...c1) }, uC2: { value: new THREE.Vector3(...c2) }, uStr: { value: kind === 'cliff' ? 1 : .6 }, uBump: { value: 1.15 }
     };
     m.userData.u = own;
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U(), own);
       sh.vertexShader = 'varying vec3 vNP; varying vec3 vNW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + WP_V);
-      sh.fragmentShader = `uniform sampler2D uRT; uniform sampler2D uMT; uniform float uRS; uniform vec3 uTint; uniform vec3 uC1; uniform vec3 uC2; uniform float uStr; uniform float uBump;
+      sh.fragmentShader = `uniform sampler2D uRT; uniform sampler2D uRN; uniform sampler2D uMT; uniform float uRS; uniform vec3 uTint; uniform vec3 uC1; uniform vec3 uC2; uniform float uStr; uniform float uBump;
 uniform float uSeaY; uniform float uWet; uniform float uSpark; uniform vec3 uSunDir;
 varying vec3 vNP; varying vec3 vNW;
-` + GN + sh.fragmentShader
+` + GN + PAINT_GLSL + sh.fragmentShader
         .replace('#include <map_fragment>', `
 vec3 tw = pow(abs(vNW), vec3(4.)); tw /= (tw.x + tw.y + tw.z);
 vec3 P3 = vNP * uRS;
 vec3 rc = texture2D(uRT, P3.zy).rgb * tw.x + texture2D(uRT, P3.xz + .5).rgb * tw.y + texture2D(uRT, P3.xy + .25).rgb * tw.z;
 rc *= uTint;
 float rH = nLum(rc);
-float st = nN(vec2(vNP.y * 2.6 + nN(vNP.xz * .3) * 2.5, (vNP.x + vNP.z) * .05));
+// 层理：略微倾斜、随位置起伏的色带（一层偏暖、一层偏冷），带与带之间有一道暗缝
+float sy = vNP.y * 2.6 + nN(vNP.xz * .3) * 2.5 + (vNP.x * .23 - vNP.z * .17);
+float st = nN(vec2(sy, (vNP.x + vNP.z) * .05));
+float seam = smoothstep(.42, .5, abs(fract(sy * .5) - .5)) * (.35 + .65 * nN(vNP.xz * 1.3 + vNP.y));
 rc *= 1. - uStr * .22 + uStr * .44 * st;
+rc *= mix(vec3(1.), vec3(1.06, 1., .9), (st - .5) * uStr * 1.6);
+rc *= 1. - seam * uStr * .34;
+rH -= seam * uStr * .12;
+rc = nPaint(rc, vNP, .9);
 float rn = nN(vNP.xz * 2.3 + vNP.y * 1.3) - .5;
+// 地衣：朝上、朝外的面上零星的灰白与赭黄斑
+float lk = nN(vNP.xz * 1.9 + vNP.y * 2.7 + 5.), lk2 = nN(vNP.zy * 7.3 + vNP.x * 5.1);
+float lich = smoothstep(.6, .68, lk) * smoothstep(.25, .6, lk2) * smoothstep(-.2, .5, vNW.y) * (1. - uC2.z);
+rc = mix(rc, mix(vec3(.3, .32, .27), vec3(.36, .29, .14), step(.74, lk)), lich * .5);
 float m1 = smoothstep(uC1.x, uC1.y, vNW.y + rn * .7 + (rH - .45) * .6) * uC1.z;
 rc = mix(rc, texture2D(uMT, vNP.xz * .6 + vNP.y * .3).rgb, m1);
 float m2 = smoothstep(uC2.x, uC2.y, vNW.y + rn * .35) * uC2.z;
@@ -332,10 +408,13 @@ float rwet = uWet * (1. - m2);
 rc *= 1. - .3 * rwet;
 diffuseColor.rgb *= rc;
 float rR = mix(mix(.86, .95, m1), .72, m2); rR = mix(rR, .3, wb); rR *= 1. - .45 * rwet;
-float rB = rH * (1. - m2) + m1 * .15;
+// 细部法线：三个投影方向各取一次烘好的法线，按投影权重叠加；苔与积雪盖住的地方变平
+vec2 q1 = texture2D(uRN, P3.zy).xy - .5, q2 = texture2D(uRN, P3.xz + .5).xy - .5, q3 = texture2D(uRN, P3.xy + .25).xy - .5;
+vec3 rNw = (vec3(0., q1.y, q1.x) * tw.x + vec3(q2.x, 0., q2.y) * tw.y + vec3(q3.x, q3.y, 0.) * tw.z) * 2. * (1. - m2) * (1. - m1 * .6);
+rNw.y -= seam * uStr * .25;
 `)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rR;')
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bumpF('rB', 'uBump'))
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n { vec3 rnw = normalize(vNW + rNw * uBump); normal = normalize((viewMatrix * vec4(rnw, 0.)).xyz); }')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + sparkF('m2'));
     };
     m.customProgramCacheKey = () => 'natRock';
@@ -347,13 +426,13 @@ float rB = rH * (1. - m2) + m1 * .15;
     if (MATS.SNOW) return MATS.SNOW;
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .74, metalness: 0 });
     m.name = 'nat:snow';
-    const own = { uST: { value: TEX.snow() } };
+    const own = { uST: { value: TEX.snow() }, uSN: { value: TEX.nrm('snow', 5, 2) } };
     m.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U(), own);
       sh.vertexShader = 'varying vec3 vNP; varying vec3 vNW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + WP_V);
-      sh.fragmentShader = 'uniform sampler2D uST; uniform float uSpark; uniform vec3 uSunDir;\nvarying vec3 vNP; varying vec3 vNW;\n' + GN + sh.fragmentShader
-        .replace('#include <map_fragment>', 'vec3 snc = texture2D(uST, vNP.xz * .17 + vNP.y * .05).rgb; diffuseColor.rgb *= snc; float sH = nLum(snc);')
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + bumpF('sH', '.5'))
+      sh.fragmentShader = 'uniform sampler2D uST; uniform sampler2D uSN; uniform float uSpark; uniform vec3 uSunDir;\nvarying vec3 vNP; varying vec3 vNW;\n' + GN + PAINT_GLSL + sh.fragmentShader
+        .replace('#include <map_fragment>', 'vec3 snc = texture2D(uST, vNP.xz * .17 + vNP.y * .05).rgb; diffuseColor.rgb *= nPaint(snc, vNP, .45) * mix(vec3(.9, .93, 1.), vec3(1.), smoothstep(-.1, .7, vNW.y)); float sH = nLum(snc);')
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n { vec2 sq = (texture2D(uSN, vNP.xz * .17 + vNP.y * .05).xy - .5) * 2.; vec3 snw = normalize(vNW + vec3(sq.x, 0., sq.y) * .7); normal = normalize((viewMatrix * vec4(snw, 0.)).xyz); }')
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + sparkF('1.'));
     };
     m.customProgramCacheKey = () => 'natSnow';
@@ -366,11 +445,30 @@ float rB = rH * (1. - m2) + m1 * .15;
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, vertexColors: true });
     m.name = 'nat:mount';
     m.onBeforeCompile = sh => {
-      sh.vertexShader = 'varying vec3 vNP; varying vec3 vNW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + WP_V);
-      sh.fragmentShader = 'varying vec3 vNP; varying vec3 vNW;\n' + GN + sh.fragmentShader
-        .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= .7 + .32 * nN(vNP.xz * .21) + .26 * nN(vNP.xz * .83 + 3.) * smoothstep(.55, .9, vNW.y + .2);');
+      Object.assign(sh.uniforms, U());
+      sh.vertexShader = 'attribute float mfar; varying float vFar; varying vec3 vNP; varying vec3 vNW;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vFar = mfar;\n' + WP_V);
+      sh.fragmentShader = 'uniform vec3 uSkyTop;\nvarying float vFar; varying vec3 vNP; varying vec3 vNW;\n' + GN + PAINT_GLSL + sh.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>
+ // 林冠：大块的树群明暗 + 细碎的树冠颗粒（只在朝上的坡面），再加手绘斑驳
+ // （噪声的频率要配得上山的距离：太细的在一两百米外会摩尔纹成一排排的点；陡坡上只按 xz 取样会拉成竖条，所以掺进 y）
+ vec2 mq = vNP.xz + vNP.y * vec2(.6, .45);
+ float mdist = length(vNP.xz - cameraPosition.xz);
+ diffuseColor.rgb *= .72 + .3 * nN(mq * .055) + .24 * nN(mq * .17 + 3.) * smoothstep(.55, .9, vNW.y + .2) * smoothstep(300., 110., mdist);
+ { float mc = texture2D(uPaintT, vNP.xz * .011 + vNP.y * .004).r - .5; // 山体只用大块的明暗冷暖（短笔触放大到山的尺度会成一片格子纹）
+   diffuseColor.rgb *= (1. + uPaint * mc * .5) * mix(vec3(1.), vec3(1.06, 1., .9), clamp(mc * 2.2 * uPaint, -1., 1.)); }`)
+        // 空气透视（取代场景的指数雾——那样整座山都是一面雾色的墙）：雾只吞没山脚，
+        // 越往上越露出被空气染淡的山色，山脊成为一道比天略深的剪影；更远的一层山影更淡
+        .replace('#include <fog_fragment>', `#ifdef USE_FOG
+{
+  float ff = 1. - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
+  float alt = smoothstep(1., 30., vNP.y + (nN(vNP.xz * .02) - .5) * 14.);
+  float hz = mix(ff, min(ff, .56 + vFar * .26), alt);
+  vec3 air = mix(fogColor, uSkyTop * .85, .6);
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(fogColor, air, alt), hz);
+}
+#endif`);
     };
-    m.customProgramCacheKey = () => 'natMount';
+    m.customProgramCacheKey = () => 'natMount2';
     return (MATS.MOUNT = m);
   }
 
@@ -405,9 +503,10 @@ float rB = rH * (1. - m2) + m1 * .15;
     own = Object.assign({
       uAmp: { value: .25 }, uDepth: { value: blankTex() }, uDR: { value: new THREE.Vector4(0, 0, 0, 0) },
       uCalm: { value: new THREE.Vector4(1e6, 1e6, -1e6, -1e6) }, uCalmK: { value: 1 },
-      uDeep: { value: new THREE.Color(kind === 'onsen' ? 0x3d7a70 : kind === 'sea' ? 0x06202c : 0x13302c) },
-      uShal: { value: new THREE.Color(kind === 'onsen' ? 0x8fc0b0 : kind === 'sea' ? 0x2b7f78 : 0x3c5a48) },
-      uSSS: { value: new THREE.Color(kind === 'sea' ? 0x1f9a8a : kind === 'onsen' ? 0x6fc0a8 : 0x3f7a5c) },
+      // 配色随新的调色收敛：深水是带灰的墨蓝绿，浅滩是褪了色的青灰（不再是热带的翠绿）
+      uDeep: { value: new THREE.Color(kind === 'onsen' ? 0x47786c : kind === 'sea' ? 0x0b222b : 0x16302a) },
+      uShal: { value: new THREE.Color(kind === 'onsen' ? 0x93bcab : kind === 'sea' ? 0x52726a : 0x43594a) },
+      uSSS: { value: new THREE.Color(kind === 'sea' ? 0x3f9486 : kind === 'onsen' ? 0x78bca6 : 0x4a7a60) },
       uOpa: { value: kind === 'sea' ? 1 : kind === 'onsen' ? .9 : .86 }
     }, own || {});
     m.userData.u = own;
@@ -475,7 +574,7 @@ float mfade = smoothstep(45., 3., cdist);
 vec3 nw = normalize(vSN + vec3(-g.x, 0., -g.y));
 float dep = vDep;
 // 深度吸收：浅处透出浅滩色，越深越暗越蓝
-vec3 wc = mix(uShal, uDeep, smoothstep(0., .6, dep));
+vec3 wc = mix(uShal, uDeep, smoothstep(0., .5, dep));
 wc *= mix(1., .55, smoothstep(.4, 1., dep) * smoothstep(20., 120., cdist));
 float foam = 0.;
 #ifdef W_SEA
@@ -485,11 +584,14 @@ float foam = 0.;
   float streak = nN(vec2(dot(wpp, vec2(.8, .6)) * 1.3, dot(wpp, vec2(-.6, .8)) * 6.) + wt * .05);
   float bub = smoothstep(.55, .75, nN(wpp * 7.3 + wt * .2)) * smoothstep(.4, .7, nN(wpp * 2.2 - wt * .1));
   float tex = clamp(streak * .7 + bub * .6, 0., 1.);
-  foam += (1. - smoothstep(.01, .06, dep)) * (.5 + .5 * n1);
-  foam += smoothstep(.8, .98, sin(dep * 80. - wt * 1.5 + n2 * 7.)) * smoothstep(.22, .03, dep) * (.45 + .55 * n1);
+  foam += (1. - smoothstep(.008, .05, dep)) * (.5 + .5 * n1);
+  // 涌上岸的浪线：被噪声打断成一段一段的花边，不再是整条平行的白线
+  float lace = smoothstep(.86, .99, sin(dep * 64. - wt * 1.3 + n2 * 9. + n1 * 2.5));
+  foam += lace * (1. - smoothstep(.02, .16, dep)) * smoothstep(.38, .62, n1 * .55 + n3 * .45) * .8;
   foam += smoothstep(.5, .95, vCrest) * smoothstep(.35, .85, uAmp) * smoothstep(.45, .8, n1 * .6 + n3 * .4);
   foam *= (.55 + .45 * n3) * (.45 + .75 * tex);
-  wc = mix(wc, vec3(.42, .45, .38), (1. - smoothstep(0., .025, dep)) * .45);
+  // 贴岸的浅水透出沙色，水与岸之间没有一道硬边
+  wc = mix(wc, vec3(.4, .41, .33), (1. - smoothstep(0., .05, dep)) * .55);
 }
 #endif
 #ifdef W_RIVER
@@ -497,7 +599,9 @@ float foam = 0.;
   vec2 fp = wpp - vFlow * wt;
   float n1 = nN(fp * 1.1), n2 = nN(fp * 3.7 + 3.);
   foam += (1. - smoothstep(.0, .25, dep)) * smoothstep(.45, .8, n1 * .55 + n2 * .45);
-  foam += smoothstep(.8, .95, n2) * .2;
+  // 水面的碎沫：顺着水流拉成细丝，不再是一块块白斑
+  float fl = nN(vec2(dot(fp, vFlow) * 1.4, (fp.x * vFlow.y - fp.y * vFlow.x) * 9.) + 5.);
+  foam += smoothstep(.72, .92, fl) * smoothstep(.5, .8, n1) * .14;
 }
 #endif
 foam = clamp(foam, 0., 1.);
@@ -516,8 +620,11 @@ vec3 glint = uSunCol * (pow(sd, 900.) * 14. + pow(sd, 120.) * 1.4 + pow(sd, 12.)
 float back = pow(max(dot(-Vw, Ls) * .5 + .5, 0.), 3.);
 float thin = smoothstep(.15, 1., vCrest) * (1. - Fr);
 vec3 sss = uSSS * uSunCol * (thin * (.35 + back * 1.2)) * .45 * sunUp;
-diffuseColor.rgb = mix(wc * (1. - Fr * .8), vec3(.86, .9, .92), foam);
+diffuseColor.rgb = mix(wc * (1. - Fr * .8), vec3(.85, .87, .85), foam);
 diffuseColor.a = mix(uOpa, 1., foam) * mix(1., .9 + .1 * Fr, 1. - uOpa);
+#ifndef W_SEA
+  diffuseColor.a *= smoothstep(0., .08, dep); // 水边薄到见底，与岸之间没有一道硬线
+#endif
 float wR = mix(.06, .75, foam);
 `)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = wR;')
@@ -544,6 +651,36 @@ float wR = mix(.06, .75, foam);
   const jit = (c, r, k) => { const f = 1 + (r() - .5) * k; return [c[0] * f, c[1] * f, c[2] * f]; };
   const pick = (r, a) => a[Math.floor(r() * a.length)];
   function opaqueTex(c) { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; }
+  /* 由画布的亮度烘出切线空间法线贴图（可平铺，随 mipmap 正常过滤）：k = 强度，blur = 预先做几遍 3×3 模糊。
+     以前用屏幕空间导数（dFdx）现算凹凸，全分辨率下是一格一格的方块。 */
+  function normalTex(c, k, blur) {
+    const W = c.width, H = c.height, src = c.getContext('2d').getImageData(0, 0, W, H).data;
+    let h = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) h[i] = (src[i * 4] * .299 + src[i * 4 + 1] * .587 + src[i * 4 + 2] * .114) / 255;
+    for (let p = 0; p < (blur || 0); p++) {
+      const o = new Float32Array(W * H);
+      for (let y = 0; y < H; y++) {
+        const ym = ((y - 1 + H) % H) * W, y0 = y * W, yp = ((y + 1) % H) * W;
+        for (let x = 0; x < W; x++) { const xm = (x - 1 + W) % W, xp = (x + 1) % W; o[y0 + x] = (h[ym + xm] + h[ym + x] + h[ym + xp] + h[y0 + xm] + h[y0 + x] + h[y0 + xp] + h[yp + xm] + h[yp + x] + h[yp + xp]) / 9; }
+      }
+      h = o;
+    }
+    const out = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const xm = (x - 1 + W) % W, xp = (x + 1) % W, ym = (y - 1 + H) % H, yp = (y + 1) % H;
+      const gx = (h[y * W + xp] - h[y * W + xm]) * k, gy = (h[yp * W + x] - h[ym * W + x]) * k, l = 1 / Math.hypot(gx, gy, 1), o = ((H - 1 - y) * W + x) * 4;
+      out[o] = (-gx * l * .5 + .5) * 255; out[o + 1] = (gy * l * .5 + .5) * 255; out[o + 2] = l * 255; out[o + 3] = 255;
+    }
+    const t = new THREE.DataTexture(out, W, H, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.anisotropy = 8; t.needsUpdate = true;
+    return t;
+  }
+  let FLATN = null;
+  function flatNormal() {
+    if (FLATN) return FLATN;
+    FLATN = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat); FLATN.needsUpdate = true;
+    return FLATN;
+  }
   /* 透明贴图：直通 alpha 的 DataTexture，透明像素填平均色，避免 mipmap 黑边 */
   function alphaTex(c, wrap) {
     const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
@@ -589,6 +726,23 @@ float wR = mix(.06, .75, foam);
       x.save(); x.translate(X, Y); fn(x); x.restore();
     }
   }
+  /* 一笔：起笔宽、收笔尖的短笔触（可平铺）；bend 为弯曲量（占长度的比例） */
+  function stroke(x, W, H, px, py, a, L, w, col, al, bend) {
+    const ex = Math.cos(a) * L, ey = Math.sin(a) * L, nx = -Math.sin(a), ny = Math.cos(a), b = L * (bend || 0);
+    wr(x, W, H, px, py, L + w, g => {
+      g.fillStyle = css(col, al); g.beginPath();
+      g.moveTo(nx * w * .5, ny * w * .5); g.quadraticCurveTo(ex * .5 + nx * (b + w * .45), ey * .5 + ny * (b + w * .45), ex, ey);
+      g.quadraticCurveTo(ex * .5 + nx * (b - w * .45), ey * .5 + ny * (b - w * .45), -nx * w * .5, -ny * w * .5); g.closePath(); g.fill();
+    });
+  }
+  /* 一块边缘化开的色斑（可平铺） */
+  function blotch(x, W, H, px, py, rx, ry, rot, col, al) {
+    wr(x, W, H, px, py, Math.max(rx, ry), g => {
+      g.rotate(rot); g.scale(1, ry / rx);
+      const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx); gr.addColorStop(0, css(col, al)); gr.addColorStop(.55, css(col, al * .65)); gr.addColorStop(1, css(col, 0));
+      g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill();
+    });
+  }
   function leafPath(x, shape, L, W) { // 叶柄在原点，叶尖朝 -y
     x.beginPath();
     if (shape === 'palm') { // 鸡爪槭：七裂掌状
@@ -614,26 +768,28 @@ float wR = mix(.06, .75, foam);
 
   const TEX = {
     grass: () => tx('grass', () => {
-      const c = cv(512), r = srng('nat-grass');
-      const x = baseFill(c, 8, 11, [[0, '#26341a'], [.35, '#384c22'], [.55, '#465c28'], [.75, '#566a2e'], [1, '#706c3c']], 16, 4);
-      const pal = ['#3b5424', '#4a6a2a', '#56762e', '#678236', '#7a8a3e', '#8a864a', '#33491f', '#9a9258', '#2c401a'].map(rgb);
-      x.lineCap = 'round';
-      for (let k = 0; k < 9000; k++) {
-        const px = r() * 512, py = r() * 512, a = r() * TAU, L = 5 + r() * 12, w = .8 + r() * 1.3, col = jit(pick(r, pal), r, .25), bend = (r() - .5) * .8;
-        wr(x, 512, 512, px, py, L, g => { g.strokeStyle = css(col, .85); g.lineWidth = w; g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(Math.cos(a + bend) * L * .5, Math.sin(a + bend) * L * .5, Math.cos(a) * L, Math.sin(a) * L); g.stroke(); });
-      }
-      for (let k = 0; k < 600; k++) { const px = r() * 512, py = r() * 512; x.fillStyle = 'rgba(20,26,12,.5)'; x.fillRect(px, py, 1 + r() * 2, 1 + r() * 2); }
-      for (let k = 0; k < 70; k++) { // 三叶草
-        const px = r() * 512, py = r() * 512, s = 2 + r() * 2;
-        wr(x, 512, 512, px, py, 8, g => { g.fillStyle = css(jit([70, 110, 48], r, .2), .9); for (let q = 0; q < 3; q++) { g.beginPath(); g.arc(Math.cos(q * 2.1) * s, Math.sin(q * 2.1) * s, s, 0, TAU); g.fill(); } });
+      // 画出来的草地（1024px 铺 4m）：大块色斑打底，草叶顺着缓慢变化的方向场倒伏——先暗的宽笔，再亮的细笔
+      const S = 1024, c = cv(S), r = srng('nat-grass');
+      const x = baseFill(c, 8, 11, [[0, '#2a3a1c'], [.35, '#3a4e24'], [.55, '#465a2a'], [.75, '#55662e'], [1, '#6a683a']], 5, 4);
+      const bl = ['#243418', '#4e6a2a', '#6e7436', '#7a6c3c', '#33491f', '#5c7430'].map(rgb);
+      for (let k = 0; k < 420; k++) blotch(x, S, S, r() * S, r() * S, 30 + r() * 90, 20 + r() * 60, r() * PI, pick(r, bl), .1 + r() * .14);
+      const pal = ['#3b5424', '#4a6a2a', '#56762e', '#678236', '#74843c', '#847e46', '#33491f', '#8e8850', '#2c401a'].map(rgb);
+      const dir = (px, py) => tfbm(px / S * 5, py / S * 5, 5, 131, 2) * TAU * 1.6;
+      for (let k = 0; k < 5200; k++) { const px = r() * S, py = r() * S; stroke(x, S, S, px, py, dir(px, py) + (r() - .5) * 1.5, 14 + r() * 30, 3 + r() * 4.5, jit(mixc(pick(r, pal), [30, 40, 20], .25), r, .2), .45 + r() * .25, (r() - .5) * .5); }
+      for (let k = 0; k < 6500; k++) { const px = r() * S, py = r() * S; stroke(x, S, S, px, py, dir(px, py) + (r() - .5) * 1.2, 10 + r() * 24, 1.6 + r() * 2.4, jit(pick(r, pal), r, .22), .6 + r() * .3, (r() - .5) * .6); }
+      for (let k = 0; k < 260; k++) blotch(x, S, S, r() * S, r() * S, 5 + r() * 12, 4 + r() * 8, r() * PI, [18, 24, 10], .28); // 草根处的暗缝
+      for (let k = 0; k < 110; k++) { // 三叶草
+        const px = r() * S, py = r() * S, s = 3 + r() * 3, col = jit([66, 104, 46], r, .2);
+        wr(x, S, S, px, py, 12, g => { g.fillStyle = css(col, .85); for (let q = 0; q < 3; q++) { g.beginPath(); g.arc(Math.cos(q * 2.1) * s, Math.sin(q * 2.1) * s, s, 0, TAU); g.fill(); } });
       }
       return opaqueTex(c);
     }),
     dirt: () => tx('dirt', () => {
       const c = cv(512), r = srng('nat-dirt');
-      const x = baseFill(c, 8, 21, [[0, '#3a2c1e'], [.4, '#4f3d2b'], [.6, '#5e4a34'], [.8, '#6f5a40'], [1, '#806c50']], 22, 4);
-      for (let k = 0; k < 40; k++) { const px = r() * 512, py = r() * 512, s = 10 + r() * 40; wr(x, 512, 512, px, py, s, g => { g.fillStyle = 'rgba(30,22,14,.12)'; g.beginPath(); g.ellipse(0, 0, s, s * .7, r() * 3, 0, TAU); g.fill(); }); }
-      for (let k = 0; k < 800; k++) {
+      const x = baseFill(c, 8, 21, [[0, '#3c2e20'], [.4, '#4f3d2b'], [.6, '#5c4934'], [.8, '#6b573e'], [1, '#7a674c']], 7, 4);
+      for (let k = 0; k < 150; k++) blotch(x, 512, 512, r() * 512, r() * 512, 14 + r() * 50, 10 + r() * 30, r() * PI, pick(r, [[38, 28, 18], [112, 94, 68], [70, 60, 40], [92, 70, 46]]), .1 + r() * .12);
+      for (let k = 0; k < 900; k++) stroke(x, 512, 512, r() * 512, r() * 512, r() * TAU, 6 + r() * 16, 2 + r() * 4, jit(pick(r, [[52, 40, 28], [104, 86, 62], [80, 64, 44]]), r, .2), .18 + r() * .2, (r() - .5) * .4);
+      for (let k = 0; k < 260; k++) {
         const px = r() * 512, py = r() * 512, s = 1.2 + Math.pow(r(), 2) * 6, col = jit(pick(r, [[120, 112, 98], [96, 84, 70], [140, 128, 110], [84, 70, 56], [110, 96, 80]]), r, .2), rot = r() * 3;
         wr(x, 512, 512, px, py, s + 2, g => {
           g.rotate(rot);
@@ -647,27 +803,36 @@ float wR = mix(.06, .75, foam);
       return opaqueTex(c);
     }),
     rock: () => tx('rock', () => {
-      const c = cv(512), r = srng('nat-rock');
-      const x = baseFill(c, 6, 31, [[0, '#45433f'], [.35, '#5a5752'], [.55, '#6c6861'], [.75, '#7e7970'], [1, '#98928a']], 30, 5);
-      for (let k = 0; k < 5000; k++) { const px = r() * 512, py = r() * 512; x.fillStyle = pick(r, ['rgba(255,255,250,.25)', 'rgba(10,10,10,.3)', 'rgba(190,150,130,.2)']); x.fillRect(px, py, 1 + r() * 1.5, 1 + r() * 1.5); }
+      // 画出来的岩面（1024px）：冷暖相间的大色块、顺着层理的长笔触、少量裂隙与凹坑；不再是满布的噪点
+      const S = 1024, c = cv(S), r = srng('nat-rock');
+      const x = baseFill(c, 6, 31, [[0, '#4a4843'], [.35, '#5c5953'], [.55, '#6b6760'], [.75, '#7b766d'], [1, '#908a80']], 6, 5);
+      for (let k = 0; k < 260; k++) blotch(x, S, S, r() * S, r() * S, 30 + r() * 110, 16 + r() * 50, (r() - .5) * .7, pick(r, [[58, 56, 54], [136, 126, 110], [98, 104, 108], [120, 100, 84], [70, 66, 60], [150, 144, 132]]), .1 + r() * .16);
+      for (let k = 0; k < 1500; k++) { const dk = r() < .5; stroke(x, S, S, r() * S, r() * S, (r() < .82 ? 0 : PI / 2) + (r() - .5) * .7, 24 + r() * 90, 4 + r() * 10, dk ? jit([52, 50, 47], r, .2) : jit([150, 143, 130], r, .15), .07 + r() * .1, (r() - .5) * .25); }
+      for (let k = 0; k < 1400; k++) { const px = r() * S, py = r() * S, s = 1 + r() * 2.6; x.fillStyle = r() < .55 ? 'rgba(22,20,18,.22)' : 'rgba(235,230,215,.16)'; x.beginPath(); x.arc(px, py, s, 0, TAU); x.fill(); } // 凹坑与晶粒
       x.lineCap = 'round';
-      for (let k = 0; k < 34; k++) {
-        let px = r() * 512, py = r() * 512, a = r() * TAU; const n = 8 + r() * 20, w = .8 + r() * 1.8;
-        for (let s = 0; s < n; s++) { const L = 4 + r() * 10; a += (r() - .5) * 1.1; const nx = px + Math.cos(a) * L, ny = py + Math.sin(a) * L; const ax = px, ay = py; wr(x, 512, 512, ax, ay, L + 2, g => { g.strokeStyle = 'rgba(20,18,16,.55)'; g.lineWidth = w; g.beginPath(); g.moveTo(0, 0); g.lineTo(nx - ax, ny - ay); g.stroke(); g.strokeStyle = 'rgba(255,255,245,.12)'; g.lineWidth = w * .6; g.beginPath(); g.moveTo(1, 1); g.lineTo(nx - ax + 1, ny - ay + 1); g.stroke(); }); px = nx; py = ny; }
+      for (let k = 0; k < 30; k++) { // 裂隙：暗线旁带一道受光的亮边
+        let px = r() * S, py = r() * S, a = r() * TAU; const n = 8 + r() * 22, w = 1.4 + r() * 2.6;
+        for (let s = 0; s < n; s++) { const L = 8 + r() * 20; a += (r() - .5) * 1.0; const nx = px + Math.cos(a) * L, ny = py + Math.sin(a) * L; const ax = px, ay = py, ww = w * (1 - s / n * .6); wr(x, S, S, ax, ay, L + 4, g => { g.strokeStyle = 'rgba(24,21,18,.5)'; g.lineWidth = ww; g.beginPath(); g.moveTo(0, 0); g.lineTo(nx - ax, ny - ay); g.stroke(); g.strokeStyle = 'rgba(255,252,240,.1)'; g.lineWidth = ww * .7; g.beginPath(); g.moveTo(1.5, 2); g.lineTo(nx - ax + 1.5, ny - ay + 2); g.stroke(); }); px = nx; py = ny; }
       }
-      for (let k = 0; k < 140; k++) { // 地衣
-        const px = r() * 512, py = r() * 512, s = 3 + r() * 12, col = pick(r, [[150, 160, 135], [180, 176, 150], [150, 128, 90], [120, 132, 100]]);
-        wr(x, 512, 512, px, py, s * 1.6, g => { g.fillStyle = css(col, .18 + r() * .2); for (let q = 0; q < 6; q++) { g.beginPath(); g.arc((r() - .5) * s, (r() - .5) * s, s * (.3 + r() * .4), 0, TAU); g.fill(); } });
+      for (let k = 0; k < 70; k++) { // 地衣（淡，主要的斑由着色器按朝向添加）
+        const px = r() * S, py = r() * S, s = 8 + r() * 26, col = pick(r, [[150, 158, 136], [176, 172, 148], [150, 130, 94], [120, 130, 102]]), al = .1 + r() * .14;
+        for (let q = 0; q < 5; q++) blotch(x, S, S, px + (r() - .5) * s * 1.6, py + (r() - .5) * s * 1.6, s * (.4 + r() * .5), s * (.3 + r() * .4), r() * PI, col, al);
       }
       return opaqueTex(c);
     }),
     litter: () => tx('litter', () => litterTex('litter', ['#8a3a1e', '#a8501e', '#c0782a', '#b8962e', '#6a4424', '#7a2818', '#9a6a2a', '#c4a040', '#5a3a20'], 1100)),
     litterW: () => tx('litterW', () => litterTex('litterW', ['#5a4028', '#4a3420', '#6a4c2e', '#3c2a1a', '#7a5a38'], 700)),
     sand: () => tx('sand', () => {
-      const c = cv(256), r = srng('nat-sand');
-      const x = baseFill(c, 6, 41, [[0, '#8f8064'], [.5, '#ab9b7a'], [1, '#c5b694']], 26, 4);
-      for (let k = 0; k < 2500; k++) { x.fillStyle = pick(r, ['rgba(60,50,40,.35)', 'rgba(255,250,235,.35)', 'rgba(120,100,80,.3)']); x.fillRect(r() * 256, r() * 256, 1, 1); }
-      for (let k = 0; k < 18; k++) { const px = r() * 256, py = r() * 256; wr(x, 256, 256, px, py, 4, g => { g.fillStyle = 'rgba(240,232,215,.8)'; g.beginPath(); g.ellipse(0, 0, 2 + r() * 2, 1.4, r() * 3, 0, TAU); g.fill(); }); }
+      const S = 512, c = cv(S), r = srng('nat-sand');
+      const x = baseFill(c, 6, 41, [[0, '#8a7c62'], [.5, '#a39474'], [1, '#b9aa88']], 7, 4);
+      for (let k = 0; k < 120; k++) blotch(x, S, S, r() * S, r() * S, 20 + r() * 60, 10 + r() * 24, (r() - .5) * .5, pick(r, [[112, 98, 76], [196, 184, 156], [140, 126, 100]]), .1 + r() * .12);
+      for (let k = 0; k < 90; k++) { // 浪退之后留下的细纹
+        const y0 = r() * S, ph = r() * 6, al = .05 + r() * .06, lt = r() < .5;
+        x.strokeStyle = lt ? `rgba(226,216,190,${al})` : `rgba(84,72,54,${al})`; x.lineWidth = 2 + r() * 4;
+        x.beginPath(); for (let xx = -8; xx <= S + 8; xx += 16) x.lineTo(xx, y0 + Math.sin(xx / S * TAU * 3 + ph) * 5 + Math.sin(xx / S * TAU * 7 + ph * 2) * 2); x.stroke();
+      }
+      for (let k = 0; k < 2200; k++) { x.fillStyle = pick(r, ['rgba(60,50,40,.2)', 'rgba(255,250,235,.2)', 'rgba(120,100,80,.18)']); x.beginPath(); x.arc(r() * S, r() * S, .6 + r() * 1.2, 0, TAU); x.fill(); }
+      for (let k = 0; k < 26; k++) { const px = r() * S, py = r() * S, rw = 3 + r() * 4, ro = r() * 3; wr(x, S, S, px, py, 8, g => { g.fillStyle = 'rgba(232,224,206,.7)'; g.beginPath(); g.ellipse(0, 0, rw, rw * .6, ro, 0, TAU); g.fill(); }); }
       return opaqueTex(c);
     }),
     snow: () => tx('snow', () => {
@@ -678,34 +843,38 @@ float wR = mix(.06, .75, foam);
         x.strokeStyle = r() < .5 ? 'rgba(170,185,210,.05)' : 'rgba(255,255,255,.09)'; x.lineWidth = 6 + r() * 10;
         x.beginPath(); for (let xx = -4; xx <= 516; xx += 8) x.lineTo(xx, y0 + Math.sin(xx / 512 * TAU * 2 + ph) * amp); x.stroke();
       }
-      for (let k = 0; k < 500; k++) { x.fillStyle = r() < .7 ? 'rgba(255,255,255,.6)' : 'rgba(150,170,200,.2)'; x.fillRect(r() * 512, r() * 512, 1, 1); }
+      for (let k = 0; k < 90; k++) blotch(x, 512, 512, r() * 512, r() * 512, 20 + r() * 70, 10 + r() * 26, (r() - .5) * .6, r() < .55 ? [176, 190, 212] : [250, 252, 255], .07 + r() * .08); // 柔和的起伏阴影
+      for (let k = 0; k < 300; k++) { x.fillStyle = r() < .7 ? 'rgba(255,255,255,.35)' : 'rgba(150,170,200,.14)'; x.fillRect(r() * 512, r() * 512, 1.5, 1.5); }
       return opaqueTex(c);
     }),
     packed: () => tx('packed', () => {
       const c = cv(512), r = srng('nat-packed');
       const x = baseFill(c, 6, 61, [[0, '#8f98a4'], [.5, '#aab3be'], [1, '#c6ced7']], 10, 4);
-      for (let k = 0; k < 70; k++) { // 脚印与木屐印
-        const px = r() * 512, py = r() * 512, a = r() * TAU;
-        wr(x, 512, 512, px, py, 20, g => { g.rotate(a); g.fillStyle = 'rgba(80,92,110,.07)'; g.beginPath(); g.ellipse(-5, 0, 5, 12, 0, 0, TAU); g.fill(); g.beginPath(); g.ellipse(6, 14, 5, 12, 0, 0, TAU); g.fill(); });
-      }
-      for (let k = 0; k < 500; k++) { x.fillStyle = 'rgba(90,70,50,.35)'; x.fillRect(r() * 512, r() * 512, 1 + r(), 1 + r()); }
+      // 踩实、扫过的雪：只有不成形的压痕与拖痕（不画成形的脚印——足迹在剧情里是证据）
+      for (let k = 0; k < 160; k++) blotch(x, 512, 512, r() * 512, r() * 512, 10 + r() * 34, 5 + r() * 12, r() * PI, pick(r, [[86, 96, 112], [120, 130, 144], [200, 208, 218]]), .08 + r() * .1);
+      for (let k = 0; k < 260; k++) { x.fillStyle = 'rgba(90,72,54,.2)'; x.beginPath(); x.arc(r() * 512, r() * 512, .6 + r() * 1.2, 0, TAU); x.fill(); }
       for (let k = 0; k < 30; k++) { const px = r() * 512, py = r() * 512; wr(x, 512, 512, px, py, 40, g => { g.fillStyle = 'rgba(235,242,250,.18)'; g.beginPath(); g.ellipse(0, 0, 10 + r() * 30, 3 + r() * 6, r() * 3, 0, TAU); g.fill(); }); }
       return opaqueTex(c);
     }),
     dryGrass: () => tx('dryGrass', () => {
       const c = cv(512), r = srng('nat-dry');
-      const x = baseFill(c, 8, 71, [[0, '#33291b'], [.5, '#4c3f28'], [1, '#6a5a3a']], 14, 4);
-      const pal = ['#8a7a4a', '#9a8a5a', '#a89860', '#6a5a38', '#b8a870', '#7a6a40'].map(rgb);
-      x.lineCap = 'round';
-      for (let k = 0; k < 7000; k++) { const px = r() * 512, py = r() * 512, a = r() * TAU, L = 6 + r() * 14, col = jit(pick(r, pal), r, .2); wr(x, 512, 512, px, py, L, g => { g.strokeStyle = css(col, .85); g.lineWidth = .8 + r(); g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * L, Math.sin(a) * L); g.stroke(); }); }
+      const x = baseFill(c, 8, 71, [[0, '#33291b'], [.5, '#4c3f28'], [1, '#655638']], 6, 4);
+      const pal = ['#8a7a4a', '#9a8a5a', '#a89860', '#6a5a38', '#b0a06a', '#7a6a40'].map(rgb);
+      for (let k = 0; k < 90; k++) blotch(x, 512, 512, r() * 512, r() * 512, 16 + r() * 50, 12 + r() * 30, r() * PI, pick(r, [[40, 32, 20], [120, 104, 66], [84, 72, 44]]), .1 + r() * .12);
+      const dir = (px, py) => tfbm(px / 512 * 4, py / 512 * 4, 4, 171, 2) * TAU * 1.5;
+      for (let k = 0; k < 1600; k++) { const px = r() * 512, py = r() * 512; stroke(x, 512, 512, px, py, dir(px, py) + (r() - .5) * 1.4, 10 + r() * 22, 2.4 + r() * 3, jit(mixc(pick(r, pal), [40, 30, 18], .3), r, .2), .4 + r() * .25, (r() - .5) * .5); }
+      for (let k = 0; k < 2600; k++) { const px = r() * 512, py = r() * 512; stroke(x, 512, 512, px, py, dir(px, py) + (r() - .5) * 1.1, 8 + r() * 18, 1.3 + r() * 1.6, jit(pick(r, pal), r, .2), .6 + r() * .3, (r() - .5) * .6); }
       return opaqueTex(c);
     }),
     moss: () => tx('moss', () => {
       const c = cv(256), r = srng('nat-moss');
-      const x = baseFill(c, 8, 81, [[0, '#28361a'], [.4, '#3a4e1e'], [.7, '#4e6626'], [1, '#6e8434']], 26, 4);
-      for (let k = 0; k < 900; k++) { x.fillStyle = pick(r, ['rgba(140,170,70,.6)', 'rgba(30,40,15,.5)', 'rgba(180,170,90,.4)']); x.beginPath(); x.arc(r() * 256, r() * 256, .6 + r() * 1.4, 0, TAU); x.fill(); }
+      const x = baseFill(c, 8, 81, [[0, '#2a381c'], [.4, '#3a4c20'], [.7, '#4a6026'], [1, '#62762f']], 6, 4);
+      for (let k = 0; k < 110; k++) blotch(x, 256, 256, r() * 256, r() * 256, 6 + r() * 20, 5 + r() * 14, r() * PI, pick(r, [[34, 46, 20], [98, 122, 50], [120, 118, 60], [52, 70, 28]]), .16 + r() * .18);
+      for (let k = 0; k < 600; k++) { x.fillStyle = pick(r, ['rgba(130,158,66,.4)', 'rgba(30,40,15,.35)', 'rgba(170,162,88,.3)']); x.beginPath(); x.arc(r() * 256, r() * 256, .8 + r() * 1.8, 0, TAU); x.fill(); }
       return opaqueTex(c);
     }),
+    /* ---- 上面各张地表贴图对应的法线贴图 ---- */
+    nrm: (name, k, blur) => tx('N-' + name, () => normalTex(TEX[name]().image, k, blur)),
     /* ---- 树皮（u 环绕，v 沿树干） ---- */
     bark: name => tx('bark-' + name, () => barkTex(name)),
     /* ---- 叶片卡片 ---- */
@@ -740,7 +909,8 @@ float wR = mix(.06, .75, foam);
     const P = {
       sugi: [[0, '#3a2014'], [.5, '#5a3220'], [1, '#7a4a30']], kuro: [[0, '#1e1b18'], [.5, '#2e2a26'], [1, '#433d36']],
       pine: [[0, '#5a2c18'], [.5, '#7a3e22'], [1, '#9a5634']], smooth: [[0, '#55524c'], [.5, '#6e6a62'], [1, '#8a857a']],
-      kaki: [[0, '#28221c'], [.5, '#3a332c'], [1, '#4e463c']], fir: [[0, '#463f36'], [.5, '#5a544c'], [1, '#726a60']]
+      kaki: [[0, '#28221c'], [.5, '#3a332c'], [1, '#4e463c']], fir: [[0, '#463f36'], [.5, '#5a544c'], [1, '#726a60']],
+      kusu: [[0, '#2e2720'], [.5, '#42382c'], [1, '#5a4c3a']], palm: [[0, '#2c241c'], [.5, '#40342a'], [1, '#564838']]
     }[name] || [[0, '#3a2a1e'], [1, '#5a4a3a']];
     const x = baseFill(c, 4, 101 + name.length, P, 22, 4, name === 'sugi' ? .25 : 1);
     if (name === 'sugi') { // 纵向纤维状的条纹
@@ -752,13 +922,13 @@ float wR = mix(.06, .75, foam);
         x.stroke();
         if (y0 + L > 512) { x.beginPath(); for (let y = 0; y <= L; y += 16) x.lineTo(px + Math.sin(y * .02 + ph) * 4, y0 + y - 512); x.stroke(); }
       }
-    } else if (name === 'kuro' || name === 'pine' || name === 'kaki' || name === 'fir') { // 龟甲状树皮块
-      const cols = name === 'kuro' ? 6 : name === 'kaki' ? 10 : 7, rows = name === 'kuro' ? 10 : name === 'kaki' ? 18 : 12;
+    } else if (name === 'kuro' || name === 'pine' || name === 'kaki' || name === 'fir' || name === 'kusu' || name === 'palm') { // 龟甲状树皮块（樟：纵向的长条深沟；棕榈：一圈圈横向的叶痕）
+      const cols = name === 'kuro' ? 6 : name === 'kaki' ? 10 : name === 'kusu' ? 9 : name === 'palm' ? 5 : 7, rows = name === 'kuro' ? 10 : name === 'kaki' ? 18 : name === 'kusu' ? 7 : name === 'palm' ? 22 : 12;
       const cw = 256 / cols, rh = 512 / rows;
-      const pc = name === 'pine' ? [[176, 96, 58], [192, 116, 72], [120, 100, 86]] : name === 'kuro' ? [[74, 68, 62], [94, 86, 76], [60, 56, 50]] : name === 'fir' ? [[110, 102, 92], [96, 88, 78]] : [[70, 62, 52], [86, 76, 64]];
+      const pc = name === 'pine' ? [[168, 96, 60], [182, 114, 74], [120, 100, 86]] : name === 'kuro' ? [[74, 68, 62], [94, 86, 76], [60, 56, 50]] : name === 'fir' ? [[110, 102, 92], [96, 88, 78]] : name === 'kusu' ? [[112, 98, 78], [94, 82, 64], [126, 112, 90]] : name === 'palm' ? [[120, 100, 76], [104, 86, 64], [138, 118, 92]] : [[70, 62, 52], [86, 76, 64]];
       for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
         const cx = (i + .5 + (j % 2) * .5) * cw + (r() - .5) * cw * .3, cy = (j + .5) * rh + (r() - .5) * rh * .3;
-        const w = cw * (.36 + r() * .14), h = rh * (.34 + r() * .14), col = jit(pick(r, pc), r, .2);
+        const w = cw * (.44 + r() * .12), h = rh * (.42 + r() * .12), col = jit(pick(r, pc), r, .2); // 树皮块几乎相接，只留细缝
         wr(x, 256, 512, cx, cy, Math.max(w, h) + 4, g => {
           g.fillStyle = 'rgba(10,8,6,.55)'; g.beginPath(); g.ellipse(1, 2, w + 2, h + 2, 0, 0, TAU); g.fill();
           const gr = g.createLinearGradient(-w, -h, w, h); gr.addColorStop(0, css(mixc(col, [255, 255, 255], .15))); gr.addColorStop(1, css(mixc(col, [0, 0, 0], .3)));
@@ -803,69 +973,114 @@ float wR = mix(.06, .75, foam);
     }
     return alphaTex(c);
   }
+  /* 叶团卡片（手绘感）：一团叶由几个叶瓣拼成，先画暗的内层，再一层层往外、往上画受光的叶，边缘参差，
+     叶与叶之间色相略有出入；小枝从底部正中伸进叶团。树冠就是由许多张这样的卡片交叉堆出来的 */
+  function clumpCard(name, sp) {
+    const S = 512, c = cv(S), x = c.getContext('2d'), r = srng('clump-' + name);
+    const pal = sp.pal.map(rgb), deep = rgb(sp.deep), lit = rgb(sp.lit);
+    const cx = S * .5, cy = S * .49, R = S * .4, nlb = sp.lobes || 6;
+    const lobes = [[cx, cy, R * .6]];
+    for (let k = 0; k < nlb; k++) { const a = k / nlb * TAU + r() * .7, d = R * (.4 + r() * .24); lobes.push([cx + Math.cos(a) * d, cy + Math.sin(a) * d * .92, R * (.32 + r() * .2)]); }
+    x.lineCap = 'round'; x.strokeStyle = sp.twig || '#33261a';
+    lobes.forEach((l, i) => { x.lineWidth = S / 130 * (i ? .7 : 1.4); x.beginPath(); x.moveTo(cx, S); x.quadraticCurveTo(cx + (l[0] - cx) * .25, S + (l[1] - S) * .5, l[0], l[1]); x.stroke(); });
+    const NL = 3;
+    for (let ly = 0; ly < NL; ly++) {
+      const t = ly / (NL - 1), n = Math.round(sp.n * [.42, .34, .24][ly]);
+      for (let k = 0; k < n; k++) {
+        const l = lobes[Math.floor(r() * lobes.length)], a = r() * TAU, d = Math.sqrt(r()) * l[2] * (ly === 0 ? 1.06 : 1 - t * .1);
+        const px = l[0] + Math.cos(a) * d, py = l[1] + Math.sin(a) * d - t * S * .015;
+        const out = Math.atan2(py - cy, px - cx), rot = out + PI / 2 + (r() - .5) * 1.6 + (sp.droop || 0) * Math.cos(out);
+        const L = S * (sp.L[0] + (sp.L[1] - sp.L[0]) * r()), up = clamp(.5 - (py - cy) / (R * 2), 0, 1);
+        let col = jit(pick(r, pal), r, .22);
+        col = ly === 0 ? mixc(col, deep, .5 + r() * .25) : mixc(mixc(col, lit, t * up * (.15 + r() * .3)), deep, (1 - up) * .26);
+        x.save(); x.translate(px, py); x.rotate(rot); drawLeaf(x, sp.shape, L, L * sp.W, col, sp.gloss && ly === NL - 1 && r() < .5); x.restore();
+      }
+    }
+    return alphaTex(c);
+  }
+  /* 针叶小枝卡片：几根小枝从底部正中呈扇形伸出，沿枝密生短叶；depth 层侧枝。先暗后亮画两遍，内里才不透光 */
+  function sprayCard(name, o) {
+    const S = 512, c = cv(S), x = c.getContext('2d'), r = srng('spray-' + name);
+    x.lineCap = 'round';
+    const strand = (px, py, a, L, w, depth, pass) => {
+      const st = 3.2;
+      for (let s = 0; s < L; s += st) {
+        const t = s / L;
+        a += (r() - .5) * o.wig + (o.droop || 0) * Math.cos(a) * .03;
+        px += Math.cos(a) * st; py += Math.sin(a) * st;
+        const col = pass ? jit(mixc(mixc(o.dark, o.mid, Math.min(1, t * 1.7)), o.tip, Math.max(0, t - .45) * 1.5 * (.5 + r() * .5)), r, .16) : mixc(o.dark, [8, 14, 10], .35);
+        x.strokeStyle = css(col); x.lineWidth = w * (1 - t * .45) * (pass ? 1 : 1.7);
+        const nl = o.nl * (1 - t * o.taper) * (.8 + r() * .4) * (pass ? 1 : 1.12);
+        for (const sd of [-1, 1]) { const b = a + sd * (o.ang + (r() - .5) * .3); x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(b) * nl, py + Math.sin(b) * nl); x.stroke(); }
+        if (depth > 0 && r() < o.branch) strand(px, py, a + (r() < .5 ? -1 : 1) * (o.bang + (r() - .5) * .3), (L - s) * (.45 + r() * .3), w * .85, depth - 1, pass);
+      }
+    };
+    // 小枝从卡片中心向四周放射（底下留一个缺口，枝从那里伸进来）：整张卡片是一个带尖梢的叶团，不是一块方板
+    x.strokeStyle = '#3a2a1c'; x.lineWidth = 5; x.beginPath(); x.moveTo(S * .5, S); x.lineTo(S * .5, S * .56); x.stroke();
+    for (let pass = 0; pass < 2; pass++) for (let k = 0; k < o.n; k++) {
+      const a = -PI / 2 + ((k + .5) / o.n - .5) * o.fan + (r() - .5) * .3;
+      strand(S * (.5 + (r() - .5) * .1), S * (.56 + (r() - .5) * .1), a, S * (.26 + r() * .17) * (1 - .25 * Math.max(0, Math.sin(a))), o.w, o.depth, pass);
+    }
+    return alphaTex(c);
+  }
+  /* 落叶后的细枝：从底部正中一再分叉的枝桠（冬天的树冠就是由它们的剪影组成） */
+  function twigCard() {
+    const S = 512, c = cv(S), x = c.getContext('2d'), r = srng('leaf-twig');
+    x.lineCap = 'round';
+    const grow = (px, py, a, L, w, depth) => {
+      const n = 5, cols = [[52, 42, 34], [70, 58, 46], [40, 34, 30]];
+      x.strokeStyle = css(jit(pick(r, cols), r, .2)); x.lineWidth = Math.max(2.2, w);
+      x.beginPath(); x.moveTo(px, py);
+      for (let k = 0; k < n; k++) { a += (r() - .5) * .35; px += Math.cos(a) * L / n; py += Math.sin(a) * L / n; x.lineTo(px, py); if (depth > 0 && k >= 1 && r() < .62) { x.stroke(); grow(px, py, a + (r() < .5 ? -1 : 1) * (.45 + r() * .5), L * (.55 + r() * .25), w * .62, depth - 1); x.strokeStyle = css(jit(pick(r, cols), r, .2)); x.lineWidth = Math.max(2.2, w); x.beginPath(); x.moveTo(px, py); } }
+      x.stroke();
+    };
+    for (let k = 0; k < 5; k++) grow(S * (.5 + (r() - .5) * .1), S, -PI / 2 + ((k + .5) / 5 - .5) * 1.7 + (r() - .5) * .2, S * (.42 + r() * .2), 7, 3);
+    return alphaTex(c);
+  }
   const LEAFDRAW = {
-    kusu: () => broadCard('kusu', { pal: ['#3f6a2c', '#4d7a32', '#5f8a3a', '#355a26', '#6a8a36', '#8a5a2a'], shape: 'ell', W: .42, L: [.07, .11], n: 260, twigs: 7, gloss: true }),
-    keyaki: () => broadCard('keyaki', { pal: ['#a8742a', '#c08a30', '#8a5a24', '#b85a24', '#7a8a3a', '#c89a40', '#9a4a1e'], shape: 'ell', W: .34, L: [.05, .085], n: 340, twigs: 8 }),
-    momiji: () => broadCard('momiji', { pal: ['#b0281a', '#c8401c', '#d8641e', '#a01a14', '#e08a2a', '#c83018', '#d0a030'], shape: 'palm', W: .5, L: [.09, .13], n: 190, twigs: 7 }),
-    kaki: () => broadCard('kaki', { pal: ['#c85a1e', '#d8782a', '#a04018', '#b86a28', '#6a7a30', '#d89a3a'], shape: 'ell', W: .5, L: [.1, .15], n: 70, twigs: 6, gloss: true }),
+    // 樟：常绿，深绿里夹着橄榄绿与少许红褐的老叶
+    kusu: () => clumpCard('kusu', { pal: ['#426a34', '#4e7638', '#5c823c', '#3a5e2e', '#6a883e', '#80602e'], deep: '#223824', lit: '#a6b868', shape: 'ell', W: .42, L: [.045, .07], n: 1150, gloss: true }),
+    // 榉：秋天的赭黄，间有未褪的绿与锈红
+    keyaki: () => clumpCard('keyaki', { pal: ['#a07030', '#b48434', '#84582a', '#aa5a2a', '#768238', '#bc9444', '#8e4a24'], deep: '#3a2414', lit: '#dcb866', shape: 'ell', W: .36, L: [.04, .062], n: 1250, lobes: 7 }),
+    // 鸡爪槭：红叶
+    momiji: () => clumpCard('momiji', { pal: ['#a62c20', '#bc4222', '#c86226', '#96201a', '#d0842e', '#b8341e', '#c49a38'], deep: '#3c1210', lit: '#e8a04a', shape: 'palm', W: .5, L: [.06, .09], n: 780, lobes: 7 }),
+    // 柿：稀疏的大叶，橙红
+    kaki: () => clumpCard('kaki', { pal: ['#bc5a24', '#cc762e', '#96421c', '#ac682c', '#66763a', '#cc9440'], deep: '#3a1c10', lit: '#e6ac58', shape: 'ell', W: .5, L: [.075, .11], n: 300, lobes: 5, gloss: true }),
+    hinoki: () => sprayCard('hinoki', { n: 11, fan: 5.2, wig: .1, nl: 15, taper: .5, ang: 1.0, branch: .2, bang: .85, depth: 1, w: 5.5, droop: .6, dark: [30, 46, 24], mid: [64, 92, 42], tip: [124, 142, 72] }),
+    momi: () => sprayCard('momi', { n: 13, fan: 5.4, wig: .07, nl: 13, taper: .35, ang: 1.3, branch: .14, bang: 1.0, depth: 1, w: 2.8, droop: .3, dark: [16, 32, 26], mid: [34, 60, 44], tip: [78, 106, 76] }),
+    twig: () => twigCard(),
+    palm: () => { // 一片羽状叶：叶轴在正中（叶柄在下），两侧的小叶向叶梢斜伸、略下垂
+      const W = 256, H = 512, c = cv(W, H), x = c.getContext('2d'), r = srng('leaf-palm');
+      x.strokeStyle = '#6a6a34'; x.lineWidth = 5; x.lineCap = 'round'; x.beginPath(); x.moveTo(W / 2, H); x.lineTo(W / 2, 6); x.stroke();
+      for (let i = 0; i < 46; i++) {
+        const t = i / 45, y = H * (.95 - t * .93), len = W * .5 * Math.pow(Math.sin(PI * (.08 + .86 * t)), .55);
+        [-1, 1].forEach(sd => { x.save(); x.translate(W / 2, y + (r() - .5) * 3); x.rotate(sd * (1.25 - t * .55 + (r() - .5) * .16)); drawLeaf(x, 'lance', len * (.9 + r() * .2), len * .1, jit(mixc(pick(r, [[44, 76, 40], [58, 92, 44], [70, 100, 50], [38, 66, 36]]), [130, 140, 70], t * r() * .35), r, .16), false); x.restore(); });
+      }
+      return alphaTex(c);
+    },
     tsubaki: () => broadCard('tsubaki', { pal: ['#1f3a1c', '#2a4a22', '#355a2a', '#24421e'], shape: 'ell', W: .45, L: [.08, .12], n: 210, twigs: 7, gloss: true, flowers: 2 }),
     tsutsuji: () => broadCard('tsutsuji', { pal: ['#2a4a24', '#3a5a2a', '#33522a', '#2e4e26', '#46642e', '#4a6a30', '#7a3a24'], shape: 'ell', W: .4, L: [.04, .065], n: 620, twigs: 9 }),
     ajisai: () => broadCard('ajisai', { pal: ['#3a5a2a', '#4a6a30', '#56743a', '#6a6a30'], shape: 'ell', W: .55, L: [.12, .17], n: 70, twigs: 5 }),
     bamboo: () => broadCard('bamboo', { pal: ['#7a9a3a', '#8aa848', '#6a8a30', '#a8b060', '#5a7a2a'], shape: 'lance', W: .11, L: [.17, .26], n: 120, twigs: 6, hang: true, droop: .3 }),
-    sugi: () => { // 杉：绳状的鳞叶小枝
-      const S = 256, c = cv(S), x = c.getContext('2d'), r = srng('leaf-sugi');
-      x.lineCap = 'round';
-      for (let k = 0; k < 16; k++) {
-        let px = S * (.2 + .6 * r()), py = S * (.92 + r() * .06), a = -PI / 2 + (r() - .5) * 1.4;
-        const L = S * (.45 + .4 * r()), st = 2.2;
-        for (let s = 0; s < L; s += st) {
-          a += (r() - .5) * .12; px += Math.cos(a) * st; py += Math.sin(a) * st;
-          const t = s / L, col = mixc([30, 52, 26], [86, 118, 56], t * .8 + r() * .2);
-          x.strokeStyle = css(col); x.lineWidth = 2.2 - t;
-          [-1, 1].forEach(sd => { const b = a + sd * .65, l = 4 + r() * 3 * (1 - t * .5); x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(b) * l, py + Math.sin(b) * l); x.stroke(); });
-          if (r() < .25) { // 侧枝
-            const b = a + (r() < .5 ? -1 : 1) * .9; let qx = px, qy = py;
-            for (let q = 0; q < 10; q++) { qx += Math.cos(b) * 2; qy += Math.sin(b) * 2; x.strokeStyle = css(mixc(col, [100, 130, 60], .3)); [-1, 1].forEach(sd => { const bb = b + sd * .7; x.beginPath(); x.moveTo(qx, qy); x.lineTo(qx + Math.cos(bb) * 3.5, qy + Math.sin(bb) * 3.5); x.stroke(); }); }
-          }
-        }
-      }
-      return alphaTex(c);
-    },
-    fir: () => { // 冷杉：平展的羽状小枝（u 沿枝，v 横向）
-      const W = 512, H = 256, c = cv(W, H), x = c.getContext('2d'), r = srng('leaf-fir');
-      x.lineCap = 'round';
-      const needles = (x0, y0, a, L, k0) => {
-        for (let s = 0; s < L; s += 2.6) {
-          const t = s / L, px = x0 + Math.cos(a) * s, py = y0 + Math.sin(a) * s;
-          const col = mixc([28, 50, 30], [76, 110, 62], Math.max(0, t - .55) * 1.6 + r() * .2);
-          x.strokeStyle = css(col); x.lineWidth = 1.7;
-          const l = (10 + r() * 3) * (1 - t * .45) * k0;
-          [-1, 1].forEach(sd => { const b = a + sd * (1.25 + r() * .2); x.beginPath(); x.moveTo(px, py); x.lineTo(px + Math.cos(b) * l, py + Math.sin(b) * l); x.stroke(); });
-        }
-      };
-      x.strokeStyle = '#4a3a28'; x.lineWidth = 3; x.beginPath(); x.moveTo(6, H / 2); x.lineTo(W - 10, H / 2 + 4); x.stroke();
-      for (let s = 30, k = 0; s < W - 40; s += 30 + r() * 10, k++) {
-        const sd = k % 2 ? 1 : -1, a = sd * (.75 + r() * .2), L = (110 - s / W * 70) * (.8 + r() * .3);
-        x.strokeStyle = '#4a3a28'; x.lineWidth = 1.6; x.beginPath(); x.moveTo(s, H / 2); x.lineTo(s + Math.cos(a) * L, H / 2 + Math.sin(a) * L); x.stroke();
-        needles(s, H / 2, a, L, .85);
-      }
-      needles(6, H / 2, .008, W - 16, 1);
-      return alphaTex(c);
-    },
+    // 杉：绳状的鳞叶小枝，枝梢下垂
+    sugi: () => sprayCard('sugi', { n: 14, fan: 5.5, wig: .14, nl: 10, taper: .5, ang: .62, branch: .2, bang: .8, depth: 1, w: 3.6, droop: 1, dark: [22, 40, 22], mid: [44, 74, 36], tip: [98, 124, 62] }),
+    fir: () => LEAFDRAW.momi(),
     pine: () => pineCard('pine', [[42, 68, 34], [53, 90, 42], [70, 104, 58], [90, 122, 64]]),
-    kuro: () => pineCard('kuro', [[30, 52, 30], [38, 64, 36], [52, 80, 44], [64, 92, 50]])
+    kuro: () => pineCard('kuro', [[26, 46, 28], [36, 60, 36], [50, 78, 44], [64, 92, 52]])
   };
-  function pineCard(name, pal) { // 松：从小枝放射出的针叶簇
-    const S = 256, c = cv(S), x = c.getContext('2d'), r = srng('leaf-' + name);
+  function pineCard(name, pal) { // 松：从小枝放射出的针叶簇；先画一层暗的垫底，叶团才厚实
+    const S = 512, c = cv(S), x = c.getContext('2d'), r = srng('leaf-' + name);
     x.lineCap = 'round';
-    const tufts = [[.5, .55, 1], [.28, .62, .8], [.72, .6, .85], [.4, .35, .75], [.62, .32, .7]];
-    tufts.forEach(([u, v, s]) => {
+    const tufts = [[.5, .52, 1], [.27, .6, .8], [.73, .58, .85], [.38, .34, .78], [.63, .31, .74], [.5, .22, .66], [.16, .42, .6], [.84, .4, .62], [.5, .74, .7]];
+    for (let pass = 0; pass < 2; pass++) tufts.forEach(([u, v, s], ti) => {
       const cx = u * S, cy = v * S;
-      x.strokeStyle = '#5a3e26'; x.lineWidth = 3 * s; x.beginPath(); x.moveTo(S * .5, S); x.quadraticCurveTo(cx, (cy + S) / 2, cx, cy); x.stroke();
-      for (let k = 0; k < 70; k++) {
-        const a = -PI / 2 + (r() - .5) * PI * 1.25, L = (48 + r() * 46) * s, col = jit(pick(r, pal), r, .2);
+      // 小枝只画正中的几根、藏在针叶里（每簇都从卡片底边拉一根线的话，平放的卡片底下会露出一把“伞骨”）
+      if (!pass && ti < 3) { x.strokeStyle = '#4e3824'; x.lineWidth = 5 * s; x.beginPath(); x.moveTo(S * .5, S * .8); x.quadraticCurveTo(cx, (cy + S * .8) / 2, cx, cy); x.stroke(); }
+      for (let k = 0; k < (pass ? 95 : 60); k++) {
+        const a = -PI / 2 + (r() - .5) * PI * 1.3, L = (80 + r() * 84) * s * (pass ? 1 : .85);
+        const col = pass ? jit(mixc(pick(r, pal), [150, 170, 96], Math.max(0, -Math.sin(a)) * r() * .3), r, .2) : mixc(pal[0], [8, 14, 10], .45);
         const ex = cx + Math.cos(a) * L, ey = cy + Math.sin(a) * L * .85;
-        x.strokeStyle = css(col); x.lineWidth = 1.3; x.beginPath(); x.moveTo(cx + (r() - .5) * 6, cy + (r() - .5) * 6); x.quadraticCurveTo((cx + ex) / 2 + (r() - .5) * 8, (cy + ey) / 2, ex, ey); x.stroke();
+        x.strokeStyle = css(col); x.lineWidth = pass ? 2.2 : 3.6; x.beginPath(); x.moveTo(cx + (r() - .5) * 10, cy + (r() - .5) * 10); x.quadraticCurveTo((cx + ex) / 2 + (r() - .5) * 14, (cy + ey) / 2, ex, ey); x.stroke();
       }
     });
     return alphaTex(c);
@@ -880,15 +1095,21 @@ float wR = mix(.06, .75, foam);
       const g = x.createLinearGradient(bx, by, tx2, ty); g.addColorStop(0, css(jit(base, r, .2))); g.addColorStop(1, css(jit(tip, r, .2)));
       x.fillStyle = g; x.beginPath(); x.moveTo(bx - w / 2, by); x.quadraticCurveTo(cx - w * .3, cy, tx2, ty); x.quadraticCurveTo(cx + w * .3, cy, bx + w / 2, by); x.fill();
     }
-    if (o.after) o.after(x, W, H, r);
+    { // 草根处压暗：草丛底部背光，与地面接得上
+      x.save(); x.globalCompositeOperation = 'source-atop';
+      const sh = x.createLinearGradient(0, H, 0, H * .55); sh.addColorStop(0, 'rgba(14,20,8,.3)'); sh.addColorStop(1, 'rgba(14,20,8,0)');
+      x.fillStyle = sh; x.fillRect(0, H * .55, W, H * .45); x.restore();
+    }
+    if (o.after) { x.save(); if (o.K) x.scale(o.K, o.K); o.after(x, o.K ? W / o.K : W, o.K ? H / o.K : H, r); x.restore(); }
     return alphaTex(c);
   }
   const GREENS = [['#34481f', '#64823a'], ['#3c5424', '#6e8c3e'], ['#344a22', '#5a7a34'], ['#46602a', '#80904a'], ['#4e5028', '#98905a'], ['#3e5024', '#748a44']];
   const CARDDRAW = {
     grass: () => bladeCard('grass', { n: 70, h: [.45, .98], w: [.025, .045], lean: .55, pal: GREENS }),
+    grassFine: () => bladeCard('grassFine', { n: 44, h: [.45, .98], w: [.035, .065], lean: .9, pal: GREENS }),
     grassDry: () => bladeCard('grassDry', { n: 55, h: [.4, .95], w: [.02, .04], lean: .7, pal: [['#5a4a2a', '#b8a670'], ['#6a5a34', '#c8b880'], ['#4a3c24', '#9a8a5a']] }),
     susuki: () => bladeCard('susuki', {
-      W: 256, H: 512, n: 34, h: [.35, .8], w: [.02, .035], lean: .9, pal: [['#3a4a22', '#9a9a52'], ['#4a5428', '#b0a462'], ['#5a5a2e', '#c0b070']],
+      W: 512, H: 1024, K: 2, n: 34, h: [.35, .8], w: [.02, .035], lean: .9, pal: [['#3a4a22', '#9a9a52'], ['#4a5428', '#b0a462'], ['#5a5a2e', '#c0b070']],
       after: (x, W, H, r) => { // 芒穗
         for (let k = 0; k < 6; k++) {
           const bx = W * (.2 + .6 * r()), top = H * (.04 + r() * .14), lean = (r() - .5) * W * .3;
@@ -954,7 +1175,7 @@ float wR = mix(.06, .75, foam);
     leafScatter: () => {
       const S = 256, c = cv(S), x = c.getContext('2d'), r = srng('card-leafs');
       const pal = ['#8a3a1e', '#a8501e', '#c0782a', '#b8962e', '#6a4424', '#9a2a18', '#c8a040', '#7a5a2a'].map(rgb);
-      for (let k = 0; k < 12; k++) { const a = r() * TAU, d = r() * S * .36, L = S * (.1 + r() * .07); x.save(); x.translate(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d); x.rotate(r() * TAU); drawLeaf(x, r() < .4 ? 'palm' : 'ell', L, L * .4, jit(pick(r, pal), r, .2), false); x.restore(); }
+      for (let k = 0; k < 20; k++) { const a = r() * TAU, d = Math.sqrt(r()) * S * .4, L = S * (.065 + r() * .045); x.save(); x.translate(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d); x.rotate(r() * TAU); drawLeaf(x, r() < .4 ? 'palm' : 'ell', L, L * .4, jit(pick(r, pal), r, .2), false); x.restore(); }
       return alphaTex(c);
     },
     needleScatter: () => {
@@ -1008,7 +1229,7 @@ float wR = mix(.06, .75, foam);
   /* 管：pts = [[x,y,z,r],…]，平行移动标架，u 环绕 v 沿长度 */
   function tube(gb, pts, seg, o) {
     o = o || {};
-    const uRep = o.uRep || 1, vS = o.vS || 1.2;
+    const uRep = o.uRep || 1, vS = o.vS || 1.2, tw = o.twist || 0, rf = o.rf || null; // twist：每米扭转的弧度；rf(p, 角度)：半径的倍率（根张、棱）
     let N = null, len = o.v0 || 0; const rings = [];
     for (let k = 0; k < pts.length; k++) {
       const p = pts[k], a = pts[Math.max(0, k - 1)], b = pts[Math.min(pts.length - 1, k + 1)];
@@ -1020,22 +1241,57 @@ float wR = mix(.06, .75, foam);
       const w = o.wind ? o.wind(p) : 0;
       rings.push(gb.cnt);
       for (let j = 0; j <= seg; j++) {
-        const an = j / seg * TAU, ca = Math.cos(an), sa = Math.sin(an);
-        const nx = N[0] * ca + B[0] * sa, ny = N[1] * ca + B[1] * sa, nz = N[2] * ca + B[2] * sa;
-        gb.v(p[0] + nx * p[3], p[1] + ny * p[3], p[2] + nz * p[3], nx, ny, nz, j / seg * uRep, len / vS, w);
+        const am = j / seg * TAU, an = am + len * tw, ca = Math.cos(an), sa = Math.sin(an);
+        const nx = N[0] * ca + B[0] * sa, ny = N[1] * ca + B[1] * sa, nz = N[2] * ca + B[2] * sa, rad = rf ? p[3] * rf(p, am) : p[3];
+        gb.v(p[0] + nx * rad, p[1] + ny * rad, p[2] + nz * rad, nx, ny, nz, j / seg * uRep, len / vS, w);
       }
     }
     for (let k = 0; k < rings.length - 1; k++) for (let j = 0; j < seg; j++) { const a = rings[k] + j, b = rings[k + 1] + j; gb.q(a, a + 1, b + 1, b); }
   }
   /* 卡片：中心 c，u 方向 ax，v 方向 ay（单位向量），宽 w 高 h；nf(p) 法线；wf(p) 风权重 */
-  function card(gb, c, ax, ay, w, h, nf, wf, uvr) {
+  function card(gb, c, ax, ay, w, h, nf, wf, uvr, cf) { // cf(p)：顶点色（叶团内暗外亮、各团色相略有出入）
     const [u0, v0, u1, v1] = uvr || [0, 0, 1, 1];
     const b = gb.cnt;
     [[-.5, -.5, u0, v0], [.5, -.5, u1, v0], [.5, .5, u1, v1], [-.5, .5, u0, v1]].forEach(([s, t, u, v]) => {
       const p = [c[0] + ax[0] * s * w + ay[0] * t * h, c[1] + ax[1] * s * w + ay[1] * t * h, c[2] + ax[2] * s * w + ay[2] * t * h];
-      const n = nf(p); gb.v(p[0], p[1], p[2], n[0], n[1], n[2], u, v, wf ? wf(p) : 0);
+      const n = nf(p); gb.v(p[0], p[1], p[2], n[0], n[1], n[2], u, v, wf ? wf(p) : 0, cf ? cf(p) : undefined);
     });
     gb.q(b, b + 1, b + 2, b + 3);
+  }
+  /* 树干的根张：近地面处鼓出 nl 道板根（amt 为鼓出的幅度，k0 越大收得越快），整圈略不圆 */
+  const flareF = (amt, nl, ph, k0) => (p, a) => 1 + Math.exp(-Math.max(0, p[1]) * k0) * amt * (.3 + .7 * Math.pow(.5 + .5 * Math.cos(a * nl + ph), 2)) + .05 * Math.sin(a * 3 + p[1] * 1.3 + ph);
+  /* 露出地面的根：从板根的位置伸出去，末端扎进土里（不设碰撞，人可以跨过去） */
+  function roots(B, r, r0, nl, ph, len) {
+    for (let k = 0; k < nl; k++) {
+      if (r() < .25) continue;
+      const a = (k * TAU - ph) / nl, ca = Math.cos(a), sa = Math.sin(a), L = len * (.6 + r() * .7), b = a + (r() - .5) * .9, cb = Math.cos(b), sb = Math.sin(b);
+      const x1 = ca * r0 * 1.2, z1 = sa * r0 * 1.2;
+      tube(B, [[ca * r0 * .5, .34, sa * r0 * .5, r0 * .4], [x1, .1, z1, r0 * .33], [x1 + cb * L * .5, .01, z1 + sb * L * .5, r0 * .2], [x1 + cb * L, -.16, z1 + sb * L, r0 * .07]], 5, { vS: 1 });
+    }
+  }
+  /* 色相 / 明暗的轻微偏移（一团叶与另一团不会一模一样） */
+  const hueJ = (r, k) => { const a = (r() - .5) * k, b = (r() - .5) * k; return [1 + a + b * .5, 1 + b * .4, 1 - a * .9 + b * .2]; };
+  /* 叶团：n 张交叉的卡片围成一团（竖的、斜躺的相间，俯视仰视都有叶）。
+     o = { cc, cr 树冠的中心与半径（法线与内暗外亮都按它算）, flat 压扁成层, hue, tint, shade, w 风权重, block } */
+  function puff(L, r, c, R, n, o) {
+    const cc = o.cc || c, cr = o.cr || R * 2, flat = o.flat || 0, tj = hueJ(r, o.hue != null ? o.hue : .22), b0 = o.tint || [1, 1, 1], sh = o.shade || 1;
+    const nf = p => norm([(p[0] - cc[0]) / cr * .7 + (p[0] - c[0]) / R * .5, (p[1] - cc[1]) / cr * .6 + (p[1] - c[1]) / R * .45 + .4, (p[2] - cc[2]) / cr * .7 + (p[2] - c[2]) / R * .5]);
+    const cf = p => {
+      const d = Math.hypot(p[0] - cc[0], (p[1] - cc[1]) * 1.1, p[2] - cc[2]) / cr, up = clamp((p[1] - c[1]) / R * .5 + .5, 0, 1);
+      const s = (.58 + .42 * sstep(.2, 1, d)) * (.8 + .28 * up) * sh;
+      return [b0[0] * tj[0] * s, b0[1] * tj[1] * s, b0[2] * tj[2] * s];
+    };
+    const a0 = r() * PI;
+    for (let k = 0; k < n; k++) {
+      const a = a0 + k / n * PI * (n > 2 ? 2 : 1) + (r() - .5) * .5, ca = Math.cos(a), sa = Math.sin(a);
+      const pc = [c[0] + (r() - .5) * R * .7, c[1] + (r() - .5) * R * .45 * (1 - flat), c[2] + (r() - .5) * R * .7];
+      if (o.block && o.block(pc)) continue;
+      const s = R * (1.7 + r() * .5), lay = k % 3 === 2 || (flat > .5 && k % 2 === 1), tl = (r() - .5) * .9 * (1 - flat);
+      const ay = lay ? norm([-sa, .45 + r() * .5, ca]) : norm([-sa * tl, 1, ca * tl]); // 斜躺的卡片不放平：平了从侧面看是一块板
+      // 卡片的两端也不能伸进屋里（只查中心的话，贴着墙的叶团会有半张卡片穿墙）
+      if (o.block) { const e = s * .4; if (o.block([pc[0] + ca * e, pc[1], pc[2] + sa * e]) || o.block([pc[0] - ca * e, pc[1], pc[2] - sa * e]) || (lay && (o.block([pc[0] + ay[0] * e, pc[1], pc[2] + ay[2] * e]) || o.block([pc[0] - ay[0] * e, pc[1], pc[2] - ay[2] * e])))) continue; }
+      card(L, pc, [ca, 0, sa], ay, s * (1 + flat * .3), s * (lay ? .92 : 1 - flat * .4), nf, o.w, null, cf);
+    }
   }
   /* 带索引的二十面体细分球（顶点共享，位移后仍然光滑） */
   const ICO = {};
@@ -1074,94 +1330,128 @@ float wR = mix(.06, .75, foam);
   /* ================= 树种 ================= */
   // pt(key) 返回该材质的 GB；o = { hi, snow, bare, block(p局部) }
 
-  function bSugi(pt, r, h, o) { // 杉：笔直的树干、窄圆锥形的块状树冠
-    const hi = o.hi, B = pt('bark:sugi'), L = pt('leaf:sugi');
-    const r0 = .1 + h * .016, lx = (r() - .5) * .025 * h, lz = (r() - .5) * .025 * h;
+  /* 锥形树冠的针叶树（杉 / 桧 / 冷杉）：笔直带板根的树干，一圈圈的枝，枝上成团的叶，中心一根暗色内芯挡住透光的缝。
+     杉：窄锥，枝梢下垂后又上扬；桧：冠更宽、叶成扁平的扇；冷杉：层层平展的枝盘，雪中枝上积雪 */
+  const CONE = {
+    sugi: { bark: 'sugi', leaf: 'sugi', y0: .32, R: .115, top: .8, r1: .34, droop: .3, lift: .45, flat: .15, tubeT: .8, np: 2, ps0: .62, ps1: .3, core: .34, tint: [1, 1, 1], stubs: 6, flare: .9, nl: 6 },
+    hinoki: { bark: 'sugi', leaf: 'hinoki', y0: .24, R: .15, top: .66, r1: .36, droop: .16, lift: .2, flat: .35, tubeT: .75, np: 2, ps0: .66, ps1: .3, core: .36, tint: [1.06, 1.03, .88], stubs: 3, flare: .8, nl: 5 },
+    momi: { bark: 'fir', leaf: 'momi', y0: .2, R: .27, top: 1, r1: .32, droop: .25, lift: 0, flat: .45, tubeT: .4, np: 3, ps0: .5, ps1: .2, core: .28, tint: [1, 1, 1], stubs: 0, flare: .6, nl: 5, tier: true }
+  };
+  function bCone(pt, r, h, o, sp) {
+    const D = CONE[sp], hi = o.hi, B = pt('bark:' + D.bark), L = pt('leaf:' + D.leaf), C = pt('core'), Sn = o.snow && D.tier ? pt('snowcard') : null;
+    const r0 = (D.tier ? .08 : .1) + h * .016, lx = (r() - .5) * .025 * h, lz = (r() - .5) * .025 * h, ph = r() * TAU;
     const off = y => [lx * (y / h) * (y / h), lz * (y / h) * (y / h)];
-    const pts = [], NS = hi ? 7 : 4;
-    for (let k = 0; k <= NS; k++) { const t = k / NS, y = -.4 + t * (h + .4), [ox, oz] = off(y); pts.push([ox, y, oz, Math.max(.03, r0 * Math.pow(1 - t, .85) * (1 + .55 * Math.exp(-Math.max(0, y) * 2.2)))]); }
-    tube(B, pts, hi ? 9 : 5, { uRep: 2, vS: 1.4, wind: p => sw(p[1] / h) * .7 });
-    const N = hi ? 46 : 14, y0 = h * .3;
-    for (let i = 0; i < N; i++) {
-      const t = Math.pow(i / (N - 1), .85), y = y0 + (h - y0) * t, R = h * .12 * Math.pow(1 - t, .8) + .35;
-      const a = i * 2.39996 + r() * .6, rr = R * (.55 + .45 * r()), [ox, oz] = off(y);
-      const cx = ox + Math.cos(a) * rr, cz = oz + Math.sin(a) * rr, cy = y - rr * .18;
-      if (hi && i % 2 === 0 && t < .85) tube(B, [[ox, y + .15, oz, .04 + .02 * (1 - t)], [cx * .95 + ox * .05, cy, cz * .95 + oz * .05, .012]], 3, { vS: 1, wind: p => sw(p[1] / h) * .8 });
-      const s = (1.05 + R * .45) * (.8 + .4 * r()) * (hi ? 1 : 1.45);
-      const nf = p => { const dx = p[0] - ox, dz = p[2] - oz, dl = Math.hypot(dx, dz) || 1; return [dx / dl * .85, .5 + (p[1] - cy) / s * .5 + t * .35, dz / dl * .85]; };
-      const nc = hi ? 3 : 2;
-      for (let c = 0; c < nc; c++) {
-        const ca = a + PI / 2 + c * PI / nc + (r() - .5) * .4, tilt = .2 + r() * .3;
-        card(L, [cx, cy + s * .1, cz], [Math.cos(ca), 0, Math.sin(ca)], norm([Math.cos(a) * tilt, 1, Math.sin(a) * tilt]), s * 1.25, s, nf, p => sw(p[1] / h));
+    const pts = [], NS = hi ? 8 : 4, tw = (r() - .5) * .3;
+    for (let k = 0; k <= NS; k++) { const t = k / NS, y = -.4 + t * (h + .4), [ox, oz] = off(y); pts.push([ox, y, oz, Math.max(.028, r0 * Math.pow(1 - t, .85))]); }
+    tube(B, pts, hi ? 10 : 5, { uRep: 2, vS: 1.4, wind: p => sw(p[1] / h) * .7, twist: tw, rf: flareF(D.flare, D.nl, ph, 2.4) });
+    if (hi) roots(B, r, r0 * 1.45, D.nl, ph, .5 + h * .03);
+    const yb = h * D.y0, Rc = t => h * D.R * Math.pow(Math.max(0, 1 - t), D.top) + D.r1;
+    { // 暗色内芯
+      const ring = [], NC = hi ? 8 : 6, ts = [-.04, .22, .5, .78, 1];
+      ts.forEach((t, k) => { const y = yb + (h * .98 - yb) * Math.max(0, t), R = k === ts.length - 1 ? .02 : Rc(Math.max(0, t)) * D.core * (k ? 1 : .5) * (hi ? 1 : 1.6) /* 远景的树叶团少，内芯放粗，整棵树才是一个实心的锥 */, [ox, oz] = off(y); ring.push(C.cnt); for (let j = 0; j <= NC; j++) { const a = j / NC * TAU; C.v(ox + Math.cos(a) * R, y, oz + Math.sin(a) * R, Math.cos(a), .35, Math.sin(a), j / NC, y, sw(y / h) * .6); } });
+      for (let k = 0; k < ring.length - 1; k++) for (let j = 0; j < NC; j++) { const a = ring[k] + j, b = ring[k + 1] + j; C.q(a, b, b + 1, a + 1); }
+    }
+    const brs = [];
+    if (D.tier) { const nT = hi ? clamp(Math.round(h / 1.05), 7, 11) : 5; for (let k = 0; k < nT; k++) { const t = k / (nT - 1), nb = hi ? (t > .8 ? 3 : 5) : (t > .7 ? 3 : 4); for (let b = 0; b < nb; b++) brs.push([t * .97, b / nb * TAU + k * 2.39996 + (r() - .5) * .5]); } }
+    else { const N = hi ? clamp(Math.round(h * 2.3), 22, 38) : 14; for (let i = 0; i < N; i++) brs.push([Math.pow(i / (N - 1), .9) * .97, i * 2.39996 + r() * .5]); }
+    for (const [t, a] of brs) {
+      const y = yb + (h - yb) * t, R = Rc(t), [ox, oz] = off(y), dx = Math.cos(a), dz = Math.sin(a);
+      const Lb = R * (.8 + .3 * r()), dr = Lb * (D.droop + .1 * r());
+      const p0 = [ox + dx * .1, y + Lb * .12, oz + dz * .1], pm = [ox + dx * Lb * .55, y - dr * .5, oz + dz * Lb * .55], p1 = [ox + dx * Lb, y - dr * (1 - D.lift), oz + dz * Lb];
+      const wf = p => sw(p[1] / h) * .7 + Math.hypot(p[0], p[2]) / (R + 1) * .25;
+      if (hi && t < D.tubeT) tube(B, [[...p0, .04 + .035 * (1 - t)], [...pm, .016 + .012 * (1 - t)], [...p1, .007]], 3, { vS: 1, wind: wf });
+      const np = hi ? D.np : 1, po = { cc: [ox, y - dr * .3, oz], cr: R + .35, flat: D.flat, hue: .16, tint: D.tint, w: wf, block: o.block };
+      for (let j = 0; j < np; j++) {
+        const u = hi ? (j + 1) / np : .52, q = u < .55 ? lerp3(p0, pm, u / .55) : lerp3(pm, p1, (u - .55) / .45);
+        puff(L, r, [q[0], q[1] + .05, q[2]], (D.ps0 + R * D.ps1) * (1.12 - u * .42) * (hi ? 1 : 1.55) * (.85 + .3 * r()), hi ? 4 : 3, po);
       }
-    }
-    const [tx0, tz0] = off(h);
-    [0, PI / 2].forEach(a => card(L, [tx0, h - .35, tz0], [Math.cos(a), 0, Math.sin(a)], [0, 1, 0], .9, 1.5, () => [0, 1, 0], () => sw(1)));
-    if (hi) for (let k = 0; k < 6; k++) { const y = h * (.1 + r() * .17), a = r() * TAU, l = .3 + r() * .6; tube(B, [[0, y, 0, .035], [Math.cos(a) * l, y - .12, Math.sin(a) * l, .008]], 3, {}); } // 枯枝残桩
-  }
-
-  const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-  function bMomi(pt, r, h, o) { // 冷杉：层层平展的枝盘（雪中可积雪）
-    const hi = o.hi, B = pt('bark:fir'), L = pt('leaf:sugi'), Sn = o.snow ? pt('snowcard') : null; // 针叶团用杉的簇状叶片（鱼骨状的冷杉叶片在雪里像羽毛）
-    const r0 = .08 + h * .016, pts = [];
-    for (let k = 0; k <= (hi ? 6 : 3); k++) { const t = k / (hi ? 6 : 3), y = -.3 + t * (h + .3); pts.push([0, y, 0, Math.max(.025, r0 * (1 - t * .92) * (1 + .4 * Math.exp(-Math.max(0, y) * 2.5)))]); }
-    tube(B, pts, hi ? 8 : 5, { uRep: 2, vS: 1.2, wind: p => sw(p[1] / h) * .6 });
-    const nT = hi ? clamp(Math.round(h / 1.05), 7, 11) : 5;
-    { // 暗色内芯：挡住树冠里的空隙，让整棵树有体量
-      const C = pt('core'), ring = [], NS = hi ? 8 : 6, ys = [h * .16, h * .4, h * .65, h * .86, h * .99];
-      ys.forEach((y, k) => { const R = k === ys.length - 1 ? .02 : (h * .27 * (1 - (y / h - .2) / .76) + .3) * .28; /* 内芯缩小：只填缝，不再露出一个深色的大圆锥 */ ring.push(C.cnt); for (let j = 0; j <= NS; j++) { const a = j / NS * TAU; C.v(Math.cos(a) * R, y, Math.sin(a) * R, Math.cos(a), .35, Math.sin(a), j / NS, y, sw(y / h) * .6); } });
-      for (let k = 0; k < ring.length - 1; k++) for (let j = 0; j < NS; j++) { const a = ring[k] + j, b = ring[k + 1] + j; C.q(a, b, b + 1, a + 1); }
-    }
-    for (let k = 0; k < nT; k++) {
-      const t = k / (nT - 1), y = h * (.2 + .76 * t), R = h * .27 * (1 - t) + .32;
-      const nb = hi ? (t > .8 ? 3 : 5) : (t > .7 ? 3 : 4);
-      for (let b = 0; b < nb; b++) {
-        const a = b / nb * TAU + k * 2.39996 + (r() - .5) * .5, dx = Math.cos(a), dz = Math.sin(a);
-        const Lb = R * (.8 + .3 * r()), droop = Lb * (.2 + .1 * r());
-        const p0 = [dx * .1, y, dz * .1], pm = [dx * Lb * .5, y - droop * .3, dz * Lb * .5], p1 = [dx * Lb, y - droop, dz * Lb];
-        const wf = p => sw(p[1] / h) * .7 + Math.hypot(p[0], p[2]) / (R + 1) * .25;
-        if (hi && t < .35) tube(B, [[...p0, .045 + .03 * (1 - t)], [...pm, .022], [...p1, .007]], 3, { vS: 1, wind: wf });
+      if (Sn) { // 枝盘上的积雪
         const side = [-dz, 0, dx];
-        // 枝上的针叶团：沿枝条放几簇交叉的叶片（与杉相同的做法），越往枝梢越小——外形饱满，不再是两片扁平的长叶片
-        const nc = hi ? 3 : 2;
-        for (let j = 0; j < nc; j++) {
-          const u = (j + 1) / nc, q = u < .5 ? lerp3(p0, pm, u * 2) : lerp3(pm, p1, (u - .5) * 2);
-          const sz = (.75 + R * .3) * (1.15 - u * .45) * (hi ? 1 : 1.35) * (.85 + .3 * r());
-          const nf = p => norm([(p[0] - q[0]) * .6 + dx * .5, .7 + (p[1] - q[1]) / sz * .4 + t * .25, (p[2] - q[2]) * .6 + dz * .5]);
-          const ncard = hi ? 3 : 2;
-          for (let c = 0; c < ncard; c++) {
-            const ca = a + PI / 2 + c * PI / ncard + (r() - .5) * .4, tl = .25 + r() * .3;
-            card(L, [q[0], q[1] + sz * .06, q[2]], [Math.cos(ca), 0, Math.sin(ca)], norm([dx * tl, 1, dz * tl]), sz * 1.3, sz * .85, nf, wf);
-          }
-        }
-        if (Sn) [[p0, pm, 1], [pm, add(p1, [dx, 0, dz], .1), .78]].forEach(([q0, q1, wk]) => { // 枝盘上的积雪
+        [[p0, pm, 1], [pm, add(p1, [dx, 0, dz], .1), .78]].forEach(([q0, q1, wk]) => {
           const ay = norm([q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]]), ln = Math.hypot(q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]) * 1.15;
-          const c = [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2 + .12 + .03 * wk, (q0[2] + q1[2]) / 2];
-          card(Sn, c, ay, side, ln * .92, (Lb * .62 + .3) * wk, () => [0, 1, 0], wf);
+          card(Sn, [(q0[0] + q1[0]) / 2, (q0[1] + q1[1]) / 2 + .14 + .03 * wk, (q0[2] + q1[2]) / 2], ay, side, ln * .92, (Lb * .62 + .3) * wk, () => [0, 1, 0], wf);
         });
       }
     }
-    [0, PI / 2].forEach(a => card(L, [0, h - .25, 0], [0, 1, 0], [Math.cos(a), 0, Math.sin(a)], 1.1, .5, () => [0, 1, 0], () => sw(1)));
+    const [tx0, tz0] = off(h);
+    puff(L, r, [tx0, h - .3, tz0], D.tier ? .34 : .48, 3, { cc: [tx0, h - 1.2, tz0], cr: 1.3, hue: .1, tint: D.tint, w: () => sw(1), block: o.block });
+    if (hi) for (let k = 0; k < D.stubs; k++) { const y = yb * (.4 + r() * .55), a = r() * TAU, l = .3 + r() * .6, [ox, oz] = off(y); tube(B, [[ox, y, oz, .035], [ox + Math.cos(a) * l, y - .12, oz + Math.sin(a) * l, .008]], 3, {}); } // 树冠之下的枯枝残桩
   }
 
-  function bAka(pt, r, h, o) { // 赤松：弯曲的红褐色高干，顶端伞状的针叶团
+  const lerp3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  function bAka(pt, r, h, o) { // 赤松：弯曲的红褐色高干，下半截光秃，顶端几层伞状的针叶团
     const hi = o.hi, B = pt('bark:pine'), L = pt('leaf:pine');
-    const la = r() * TAU, lean = .05 + r() * .07, pts = [];
-    for (let k = 0; k <= 6; k++) { const t = k / 6, y = -.3 + t * (h * .9 + .3), bend = Math.sin(t * PI * .8) * lean * h + Math.sin(t * 7 + la) * .15; pts.push([Math.cos(la) * bend, y, Math.sin(la) * bend, Math.max(.04, (.1 + h * .014) * (1 - t * .78))]); }
-    tube(B, pts, hi ? 8 : 5, { uRep: 2, vS: 1.3, wind: p => sw(p[1] / h) * .6 });
-    const top = pts[pts.length - 1], crown = [top[0], h * .82, top[2]];
-    const nf = c => p => norm([p[0] - crown[0], (p[1] - crown[1]) * 1.4 + .8, p[2] - crown[2]]);
-    const clus = (c, rad, n) => { for (let k = 0; k < n; k++) { const a = r() * TAU, d = r() * rad * .6; const pc = [c[0] + Math.cos(a) * d, c[1] + (r() - .3) * rad * .35, c[2] + Math.sin(a) * d]; const ax = norm([Math.cos(a + 1.6), (r() - .5) * .4, Math.sin(a + 1.6)]); card(L, pc, ax, norm([Math.cos(a) * .4, 1, Math.sin(a) * .4]), rad * 1.1, rad * .9, nf(c), p => sw(p[1] / h) * 1.05); } };
-    const nl = hi ? 5 : 3;
+    const la = r() * TAU, lean = .05 + r() * .07, pts = [], r0 = .1 + h * .014, ph = r() * TAU, NS = hi ? 8 : 4;
+    for (let k = 0; k <= NS; k++) { const t = k / NS, y = -.3 + t * (h * .9 + .3), bend = Math.sin(t * PI * .8) * lean * h + Math.sin(t * 7 + la) * .15; pts.push([Math.cos(la) * bend, y, Math.sin(la) * bend, Math.max(.04, r0 * (1 - t * .78))]); }
+    tube(B, pts, hi ? 9 : 5, { uRep: 2, vS: 1.3, wind: p => sw(p[1] / h) * .6, twist: .2, rf: flareF(.7, 5, ph, 2.8) });
+    if (hi) roots(B, r, r0 * 1.4, 5, ph, .45 + h * .025);
+    const top = pts[pts.length - 1], crown = [top[0], h * .8, top[2]], cr = h * .3 + 1;
+    const wf = p => sw(p[1] / h) * 1.05;
+    const clus = (c, rad, n) => { for (let k = 0; k < n; k++) { const a = r() * TAU, d = Math.sqrt(r()) * rad * .75; puff(L, r, [c[0] + Math.cos(a) * d, c[1] + (r() - .3) * rad * .3, c[2] + Math.sin(a) * d], rad * .52, hi ? 3 : 2, { cc: crown, cr, flat: .45, hue: .14, w: wf, block: o.block }); } };
+    const nl = hi ? 6 : 3;
     for (let k = 0; k < nl; k++) {
-      const t = .62 + .32 * k / nl + r() * .05, bp = along(pts, t), az = k * 2.39996 + r(), el = .35 + r() * .45;
+      const t = .58 + .36 * k / nl + r() * .05, bp = along(pts, t), az = k * 2.39996 + r(), el = .3 + r() * .45;
       const d = norm([Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)]), ln = h * (.14 + r() * .12);
       const end = add(bp, d, ln), mid = add(add(bp, d, ln * .5), [0, -.15 * ln, 0]);
       tube(B, [[bp[0], bp[1], bp[2], bp[3] * .55], [...mid, bp[3] * .35], [...end, .02]], hi ? 5 : 4, { vS: 1, wind: p => sw(p[1] / h) * .8 });
-      clus(end, 1 + h * .05, hi ? 7 : 3);
-      if (hi) clus(mid, .8 + h * .03, 3);
+      clus(end, 1 + h * .05, hi ? 4 : 2);
+      if (hi) clus(mid, .8 + h * .03, 2);
     }
-    clus([top[0], top[1] + .2, top[2]], 1.2 + h * .05, hi ? 7 : 3);
+    clus([top[0], top[1] + .2, top[2]], 1.2 + h * .05, hi ? 4 : 2);
+    if (hi) for (let k = 0; k < 3; k++) { const bp = along(pts, .3 + r() * .25), a = r() * TAU, l = .3 + r() * .5; tube(B, [[bp[0], bp[1], bp[2], .03], [bp[0] + Math.cos(a) * l, bp[1] + .05, bp[2] + Math.sin(a) * l, .008]], 3, {}); } // 脱落的下枝留下的残桩
+  }
+
+  function bPalm(pt, r, h, o) { // 海枣（洋馆庭园里常见的棕榈）：粗壮带叶痕的树干，顶上一蓬先扬后垂的羽状叶，底下挂着两片枯叶
+    const hi = o.hi, B = pt('bark:palm'), L = pt('leaf:palm');
+    const lee = o.lee || [1, 0], la = Math.atan2(lee[1], lee[0]) + (r() - .5), H = h * .7, r0 = .19 + h * .012, lean = r() * .1 * H, pts = [], NS = hi ? 7 : 3;
+    for (let k = 0; k <= NS; k++) { const t = k / NS, y = -.3 + t * (H + .3), b = lean * t * t; pts.push([Math.cos(la) * b, y, Math.sin(la) * b, r0 * (1.1 - .2 * t + .3 * Math.exp(-Math.max(0, y) * 3) + Math.max(0, t - .82) * 1.8)]); }
+    tube(B, pts, hi ? 10 : 5, { uRep: 2, vS: .55, wind: p => sw(p[1] / h) * .3 });
+    const top = pts[pts.length - 1], nF = hi ? 20 : 10, NQ = hi ? 5 : 3;
+    for (let i = 0; i < nF; i++) {
+      const u = i / (nF - 1), dead = hi && i >= nF - 2, a = i * 2.39996 + r() * .4, dx = Math.cos(a), dz = Math.sin(a);
+      const el = 1.3 - u * 1.55 + (r() - .5) * .2, droop = 1.3 + u * .5 + (dead ? .7 : 0); // 新叶直立，老叶平展下垂
+      const Lf = (1.9 + h * .14) * (.8 + .35 * r()) * (dead ? .8 : 1), wd = .55 + h * .035, st = Lf / NQ;
+      const tj = hueJ(r, .16), sh = dead ? 1 : .7 + .35 * (1 - u), tint = dead ? [.62, .44, .22] : [tj[0] * sh, tj[1] * sh, tj[2] * sh];
+      let hx = .12, y = top[1] - .05, b0 = -1;
+      for (let q = 0; q <= NQ; q++) {
+        const t = q / NQ, e = el - droop * Math.pow(t, 1.4), w = wd * Math.pow(Math.sin(PI * (.1 + .88 * t)), .6) * .5;
+        const px = top[0] + dx * hx, pz = top[2] + dz * hx, n = [-dx * Math.sin(e), Math.cos(e), -dz * Math.sin(e)], wv = .2 + sw(y / h) * .5 + t * .35;
+        const v0 = L.v(px + dz * w, y - w * .22, pz - dx * w, n[0], n[1], n[2], 0, t, wv, tint);
+        L.v(px - dz * w, y - w * .22, pz + dx * w, n[0], n[1], n[2], 1, t, wv, tint);
+        if (b0 >= 0) L.q(b0, b0 + 1, v0 + 1, v0);
+        b0 = v0; hx += Math.cos(e) * st; y += Math.sin(e) * st;
+      }
+    }
+  }
+
+  function bKuroW(pt, r, h, o) { // 海边的黑松：树干被海风压得斜向背风一侧，枝叶成层、整个树冠像一面旗
+    const hi = o.hi, B = pt('bark:kuro'), L = pt('leaf:kuro');
+    const lee = o.lee || [1, 0], la = Math.atan2(lee[1], lee[0]) + (r() - .5) * .5, lx = Math.cos(la), lz = Math.sin(la), px = -lz, pz = lx;
+    // 倾斜有上限：树冠偏离树根（碰撞圆、片头飞越镜头的避让都以树根为准）不超过两米出头
+    const r0 = .11 + h * .02, ph = r() * TAU, lean = Math.min(.26 + r() * .2, 2.1 / h), pts = [], NS = hi ? 9 : 5, wg = r() * 6;
+    for (let k = 0; k <= NS; k++) {
+      const t = k / NS, y = -.3 + t * (h * .86 + .3), off = (t * .25 + t * t * .75) * lean * h, wig = Math.sin(t * 5.5 + wg) * .05 * h * t;
+      pts.push([lx * off + px * wig, y, lz * off + pz * wig, Math.max(.035, r0 * (1 - t * .72))]);
+    }
+    tube(B, pts, hi ? 9 : 5, { uRep: 2, vS: 1.1, wind: p => sw(p[1] / h) * .3, twist: .35, rf: flareF(1, 5, ph, 3) });
+    if (hi) roots(B, r, r0 * 1.4, 5, ph, .6 + h * .03);
+    const top = pts[pts.length - 1], crown = [top[0] + lx * h * .1, h * .7, top[2] + lz * h * .1], cr = h * .42;
+    const wf = p => .08 + sw(p[1] / h) * .32;
+    const pad = (c, rx, n) => { for (let k = 0; k < n; k++) { const a = k * 2.39996 + r(), d = Math.sqrt((k + .5) / n) * rx; puff(L, r, [c[0] + Math.cos(a) * d + lx * d * .3, c[1] + (r() - .5) * .12, c[2] + Math.sin(a) * d + lz * d * .3], rx * .5 + .22, hi ? 3 : 2, { cc: [c[0], c[1] - rx * .6, c[2]], cr: rx * 1.5, flat: .7, hue: .12, w: wf, block: o.block }); } };
+    const nP = hi ? 6 + Math.floor(r() * 3) : 4;
+    for (let i = 0; i < nP; i++) {
+      const t = .42 + .55 * i / (nP - 1), tp = along(pts, t);
+      // 多数枝伸向背风一侧，迎风的一面只有短枝
+      const sd = i % 2 ? 1 : -1, wa = sd * (.3 + r() * 1.0), back = r() < .2, a = la + wa + (back ? PI : 0);
+      const reach = Math.min((back ? .3 : 1) * (1.25 - t * .6) * h * (.2 + .12 * r()), 2.2), d = [Math.cos(a), 0, Math.sin(a)];
+      const end = [tp[0] + d[0] * reach, tp[1] + reach * (.08 + r() * .12), tp[2] + d[2] * reach];
+      if (o.block && o.block(end)) continue;
+      const mid = [tp[0] + d[0] * reach * .5, tp[1] - reach * .05, tp[2] + d[2] * reach * .5];
+      tube(B, [[tp[0], tp[1], tp[2], tp[3] * .55], [...mid, tp[3] * .32 + .012], [...end, .02]], hi ? 5 : 3, { vS: .9, wind: wf });
+      if (hi) [-1, 1].forEach(q => tube(B, [[...mid, tp[3] * .22 + .01], [end[0] + q * d[2] * reach * .3, end[1] - .03, end[2] - q * d[0] * reach * .3, .012]], 3, { vS: .9 }));
+      pad(end, (.5 + reach * .32) * (.85 + .3 * r()), hi ? 5 : 2);
+    }
+    pad([top[0] + lx * .3, top[1] + .15, top[2] + lz * .3], .6 + h * .06, hi ? 5 : 3);
   }
 
   function bKuro(pt, r, h, o) { // 黑松（庭木）：倾斜扭曲的树干，枝端修剪成云片状的针叶盘
@@ -1174,7 +1464,8 @@ float wR = mix(.06, .75, foam);
       const off = Math.sin(t * PI) * lean * h * .3, wig = Math.sin(t * 5 + la) * .05 * h;
       pts.push([Math.cos(la) * off + Math.cos(perpA) * wig, y, Math.sin(la) * off + Math.sin(perpA) * wig, Math.max(.035 * s, .15 * s * (1 - t * .68) * (1 + .35 * Math.exp(-Math.max(0, y) * 4)))]);
     }
-    tube(B, pts, 8, { uRep: 2, vS: 1, wind: p => sw(p[1] / h) * .25 });
+    tube(B, pts, 9, { uRep: 2, vS: 1, wind: p => sw(p[1] / h) * .25, twist: .5, rf: flareF(.55, 5, la, 5) });
+    const tj = hueJ(r, .12);
     const pad = (c, rx, ry, rz, n) => {
       const nf = p => norm([(p[0] - c[0]) / rx, (p[1] - c[1] + ry * .4) / ry * .9 + .25, (p[2] - c[2]) / rz]);
       for (let k = 0; k < n; k++) {
@@ -1183,8 +1474,10 @@ float wR = mix(.06, .75, foam);
         if (o.block && o.block(pc)) continue;
         const sz = (.36 + .16 * r()) * s * (1.15 - rr * .3);
         const out = [Math.cos(a), 0, Math.sin(a)];
-        card(L, pc, norm([Math.cos(a + PI / 2), 0, Math.sin(a + PI / 2)]), norm([out[0] * rr * .5, 1, out[2] * rr * .5]), sz * 1.25, sz, nf, p => .1 + sw(p[1] / h) * .3);
-        card(L, pc, out, norm([-out[2] * .2, 1, out[0] * .2]), sz * 1.1, sz * .9, nf, p => .1 + sw(p[1] / h) * .3);
+        // 云片的底面与内侧暗，顶面与外缘亮
+        const cf = p => { const s = (.62 + .42 * clamp((p[1] - c[1]) / ry * .5 + .55, 0, 1)) * (.8 + .2 * rr); return [tj[0] * s, tj[1] * s, tj[2] * s]; };
+        card(L, pc, norm([Math.cos(a + PI / 2), 0, Math.sin(a + PI / 2)]), norm([out[0] * rr * .5, 1, out[2] * rr * .5]), sz * 1.25, sz, nf, p => .1 + sw(p[1] / h) * .3, null, cf);
+        card(L, pc, out, norm([-out[2] * .2, 1, out[0] * .2]), sz * 1.1, sz * .9, nf, p => .1 + sw(p[1] / h) * .3, null, cf);
       }
     };
     const nP = 5 + Math.floor(r() * 3);
@@ -1204,56 +1497,65 @@ float wR = mix(.06, .75, foam);
     pad([tp[0], tp[1] + .1 * s, tp[2]], .4 * s, .2 * s, .36 * s, 9);
   }
 
+  /* 阔叶树。pr / pn：枝端叶团的半径（占树高）与卡片数；dome：树冠外壳上补的叶团（冠形饱满的树种多补）；
+     flat：叶团压扁成层（槭）；flare / roots：板根的幅度与条数 */
   const BROAD = {
-    kusunoki: { bark: 'smooth', leaf: 'kusu', trunk: .3, limbs: 5, sub: 3, spread: .8, up: .25, gn: .2, cr: 1, cards: 4, cs: .16 },
-    keyaki: { bark: 'smooth', leaf: 'keyaki', trunk: .3, limbs: 6, sub: 3, spread: .5, up: .5, gn: .14, cr: 1, cards: 3, cs: .15 },
-    momiji: { bark: 'smooth', leaf: 'momiji', trunk: .2, limbs: 5, sub: 3, spread: 1, up: .12, gn: .22, cr: .85, cards: 4, cs: .19 },
-    kaki: { bark: 'kaki', leaf: 'kaki', trunk: .3, limbs: 4, sub: 3, spread: .85, up: .15, gn: .3, cr: .85, cards: 2, cs: .18, fruit: 1 }
+    kusunoki: { bark: 'kusu', leaf: 'kusu', trunk: .28, limbs: 5, sub: 4, spread: .85, up: .28, gn: .2, cr: 1.02, pr: .14, pn: 5, dome: 1.5, roots: 5, flare: 1.15, hue: .16 },
+    keyaki: { bark: 'smooth', leaf: 'keyaki', trunk: .32, limbs: 6, sub: 3, spread: .48, up: .55, gn: .13, cr: 1, pr: .15, pn: 4, dome: .45, roots: 5, flare: .85, hue: .3 },
+    momiji: { bark: 'smooth', leaf: 'momiji', trunk: .2, limbs: 5, sub: 3, spread: 1.05, up: .1, gn: .24, cr: .88, pr: .18, pn: 4, flat: .6, dome: .3, roots: 4, flare: .7, hue: .34 },
+    kaki: { bark: 'kaki', leaf: 'kaki', trunk: .3, limbs: 4, sub: 3, spread: .85, up: .15, gn: .32, cr: .85, pr: .16, pn: 3, dome: 0, roots: 4, flare: .7, hue: .3, fruit: 1 }
   };
-  function bBroad(pt, r, h, o, sp) { // 阔叶树：递归分枝 + 枝端叶簇
-    const S = BROAD[sp], B = pt('bark:' + S.bark), L = o.bare ? null : pt('leaf:' + S.leaf), F = S.fruit ? pt('fruit') : null;
-    const crownC = [0, h * .62, 0], crownR = h * .42 * S.cr;
-    const nf = p => norm([p[0] - crownC[0], (p[1] - crownC[1]) * .8 + crownR * .3, p[2] - crownC[2]]);
+  function bBroad(pt, r, h, o, sp) { // 阔叶树：带板根、略扭的树干，递归分枝，枝端一团团的叶；落叶后是层层细枝
+    const S = BROAD[sp], hi = o.hi, bare = !!o.bare;
+    const B = pt('bark:' + S.bark), L = bare ? null : pt('leaf:' + S.leaf), TW = bare ? pt('leaf:twig') : null, F = S.fruit ? pt('fruit') : null;
     const wind = p => sw(p[1] / h) * .75;
-    const maxD = o.hi ? (o.bare ? 3 : 2) : 1, segs = o.hi ? [8, 6, 4, 3] : [6, 4, 3, 3];
-    const cs = h * S.cs * (o.hi ? 1 : 1.7);
-    const fruitAt = p => { if (!F) return; const g = icosphere(0), rr = .045 + r() * .015; pushMesh(F, g.V.map(v => [p[0] + v[0] * rr, p[1] - .05 + v[1] * rr * .9, p[2] + v[2] * rr]), g.F, null, () => sw(p[1] / h) * .75); };
-    const cluster = (tip) => {
-      if (!L) return;
-      for (let c = 0; c < S.cards; c++) {
-        const pc = [tip[0] + (r() - .5) * cs * .6, tip[1] + (r() - .3) * cs * .5, tip[2] + (r() - .5) * cs * .6];
-        if (o.block && o.block(pc)) continue;
-        const ay = norm([(r() - .5) * 1.2, .6 + r() * .6, (r() - .5) * 1.2]), ax = norm(cross(ay, [r() - .5, r() - .5, r() - .5]));
-        card(L, pc, ax, ay, cs * (1 + r() * .35), cs * (1 + r() * .3), nf, wind);
-      }
-    };
+    const maxD = hi ? (bare ? 3 : 2) : (bare ? 2 : 1), segs = hi ? [10, 7, 5, 4] : [6, 4, 3, 3];
+    const r0 = .08 + h * .022, ph = r() * TAU, nl = S.roots, tw = (r() - .5) * .7;
+    const pr = h * S.pr * (hi ? 1 : 1.45), tips = [];
+    const fruitAt = p => { const g = icosphere(0), rr = .045 + r() * .015; pushMesh(F, g.V.map(v => [p[0] + v[0] * rr, p[1] - .05 + v[1] * rr * .9, p[2] + v[2] * rr]), g.F, null, () => sw(p[1] / h) * .75); };
     function branch(p, d, len, rad, depth) {
       const pts = [[p[0], p[1], p[2], rad]]; let q = p.slice(0, 3), dd = d.slice();
-      const ns = depth === 0 ? 4 : depth === 1 ? 3 : depth === 2 ? 2 : 1;
+      const ns = depth === 0 ? (hi ? 6 : 3) : depth === 1 ? (hi ? 4 : 3) : depth === 2 ? 2 : 1;
       for (let k = 1; k <= ns; k++) {
         dd = norm([dd[0] + (r() - .5) * S.gn * 2, dd[1] + (r() - .5) * S.gn + S.up * .12, dd[2] + (r() - .5) * S.gn * 2]);
         const nq = [q[0] + dd[0] * len / ns, q[1] + dd[1] * len / ns, q[2] + dd[2] * len / ns];
         if (depth > 0 && o.block && o.block(nq)) break;
-        q = nq; pts.push([...q, Math.max(.008, rad * (1 - k / ns * .55))]);
+        q = nq; pts.push([...q, Math.max(.008, rad * (1 - k / ns * (depth === 0 ? .42 : .58)))]);
       }
       if (pts.length < 2) return;
-      tube(B, pts, segs[depth], { uRep: depth ? 1 : 2, vS: 1.1, wind });
+      tube(B, pts, segs[depth], depth === 0 ? { uRep: 2, vS: 1.1, wind, twist: tw, rf: flareF(S.flare, nl, ph, 2.6) } : { uRep: 1, vS: 1.1, wind });
       const tip = pts[pts.length - 1];
-      if (depth >= maxD) { cluster(tip); if (F && r() < .65) fruitAt(tip); return; }
-      const nc = depth === 0 ? S.limbs : depth === 2 ? 2 : S.sub;
+      if (depth >= maxD) { tips.push([tip[0], tip[1], tip[2], 1]); return; }
+      const nc = depth === 0 ? S.limbs : depth >= 2 ? 2 : S.sub;
       for (let c = 0; c < nc; c++) {
-        const t = depth === 0 ? .78 + .22 * c / nc : .4 + .6 * r(), bp = along(pts, t);
+        const t = depth === 0 ? .72 + .28 * c / nc : .35 + .65 * (c + r()) / nc, bp = along(pts, t);
         const az = c / nc * TAU + r() * .8 + depth;
-        let pd = perp(dd); pd = rot(pd, dd, az);
+        const pd = rot(perp(dd), dd, az);
         const spr = S.spread * (depth === 0 ? 1 : .75) * (.8 + .4 * r());
         const cd = norm([dd[0] * Math.cos(spr) + pd[0] * Math.sin(spr), dd[1] * Math.cos(spr) + pd[1] * Math.sin(spr) + S.up * .3, dd[2] * Math.cos(spr) + pd[2] * Math.sin(spr)]);
-        branch(bp, cd, len * (depth === 0 ? 1.55 : .62) * (.78 + .44 * r()) * (depth === 0 ? S.cr : 1), Math.max(.012, bp[3] * (depth === 0 ? .62 : .58)), depth + 1);
-        if (depth === 1 && L && o.hi) cluster(along(pts, .55 + .4 * r()));
+        branch(bp, cd, len * (depth === 0 ? 1.55 : .62) * (.78 + .44 * r()) * (depth === 0 ? S.cr : 1), Math.max(.012, bp[3] * (depth === 0 ? .6 : .56)), depth + 1);
       }
-      if (depth === 0) cluster([tip[0], tip[1] + cs * .4, tip[2]]);
+      if (depth === 1 && hi) { const m = along(pts, .5 + .35 * r()); tips.push([m[0], m[1], m[2], .85]); }
+      tips.push([tip[0], tip[1] + (depth === 0 ? pr * .4 : 0), tip[2], depth === 0 ? 1.1 : .9]);
     }
-    const lean = [(r() - .5) * .16, 1, (r() - .5) * .16];
-    branch([0, -.3, 0], norm(lean), h * S.trunk + .3, .08 + h * .022, 0);
+    branch([0, -.3, 0], norm([(r() - .5) * .16, 1, (r() - .5) * .16]), h * S.trunk + .3, r0, 0);
+    if (hi) roots(B, r, r0 * 1.5, nl, ph, .5 + h * .05);
+    // 树冠的中心与半径取自实际的枝端：法线与“内暗外亮”都以它为准
+    const cc = [0, 0, 0]; tips.forEach(t => { cc[0] += t[0]; cc[1] += t[1]; cc[2] += t[2]; });
+    const nt = tips.length || 1; cc[0] /= nt; cc[1] /= nt; cc[2] /= nt;
+    let cr = h * .2; tips.forEach(t => { cr = Math.max(cr, Math.hypot(t[0] - cc[0], t[1] - cc[1], t[2] - cc[2])); }); cr += pr * .5;
+    const po = { cc, cr, flat: S.flat || 0, hue: S.hue, w: wind, block: o.block };
+    if (L) {
+      tips.forEach(t => puff(L, r, t, pr * t[3] * (.85 + .3 * r()), hi ? S.pn : 3, po));
+      const nd = Math.round(S.dome * (hi ? 14 : 5)); // 树冠外壳上补几团，轮廓才饱满
+      for (let k = 0; k < nd; k++) {
+        const yy = 1 - (k + .5) / nd * 1.15, rr = Math.sqrt(Math.max(0, 1 - yy * yy)), a = k * 2.39996 + r();
+        const p = [cc[0] + Math.cos(a) * rr * cr * .76, cc[1] + yy * cr * .68, cc[2] + Math.sin(a) * rr * cr * .76];
+        if (o.block && o.block(p)) continue;
+        puff(L, r, p, pr * (.9 + .3 * r()), hi ? S.pn : 3, po);
+      }
+    } else tips.forEach(t => puff(TW, r, t, pr * 1.2 * t[3], hi ? 3 : 2, { cc, cr, hue: .05, w: wind, block: o.block }));
+    if (F) tips.forEach(t => { if (r() < (hi ? (bare ? .4 : .6) : .25)) fruitAt(t); });
   }
 
   function bBamboo(pt, r, h, o) { // 孟宗竹一丛：数根竹秆，上部下垂的叶簇
@@ -1280,16 +1582,21 @@ float wR = mix(.06, .75, foam);
   }
 
   const SHRUB = {
-    tsutsuji: { rx: 1.02, ry: .48, rz: .74, cy: .4, leaf: 'tsutsuji', n: 70, cs: .3, core: .94 },
+tsutsuji: { rx: 1.02, ry: .48, rz: .74, cy: .4, leaf: 'tsutsuji', n: 70, cs: .3, core: .94, clip: 1 },
+    // 庭园用：修剪的绿篱（一段）、球形造型树、花坛里成片的草花（叶团上开满花球）
+    hedge: { rx: .4, ry: .4, rz: .34, cy: .37, leaf: 'tsutsuji', n: 30, cs: .2, core: .95, clip: 1, solo: 1 },
+    ball: { rx: .45, ry: .45, rz: .45, cy: .45, leaf: 'tsutsuji', n: 44, cs: .2, core: .95, clip: 1, solo: 1 },
+    egg: { rx: .52, ry: .95, rz: .52, cy: .93, leaf: 'tsutsuji', n: 80, cs: .2, core: .95, clip: 1, solo: 1 },
+    flower: { rx: .46, ry: .3, rz: .42, cy: .27, leaf: 'ajisai', n: 48, cs: .26, core: .5, heads: 15, lob: .6 },
     tsubaki: { rx: .62, ry: .85, rz: .56, cy: .82, leaf: 'tsubaki', n: 70, cs: .5, core: .6, lob: .78 },
     ajisai: { rx: .88, ry: .52, rz: .72, cy: .45, leaf: 'ajisai', n: 55, cs: .46, core: .62, heads: 11, lob: .6 }
   };
   function bShrub(pt, r, s, o, sp) { // 灌木：数个不规则的叶团（各有暗色内芯）+ 外壳叶片；可选花球、雪帽
-    const D = SHRUB[sp], L = pt('leaf:' + D.leaf), C = pt(sp === 'tsutsuji' ? 'core:tsutsuji' : 'core');
+    const D = SHRUB[sp], L = pt('leaf:' + D.leaf),C = pt(D.clip ? 'core:tsutsuji' : 'core');
     const rx = D.rx * s, ry = D.ry * s, rz = D.rz * s, c = [0, D.cy * s, 0];
     // 叶团：修剪过的杜鹃是一两个圆润的团，山茶与紫阳花是几团参差的枝叶
     const lobes = [[c, rx, ry, rz]];
-    const nl = sp === 'tsutsuji' ? (r() < .5 ? 1 : 0) : sp === 'tsubaki' ? 4 : 3;
+const nl = D.solo ? 0 : D.clip ? (r() < .5 ? 1 : 0) : sp === 'tsubaki' ? 4 : 3;
     for (let k = 0; k < nl; k++) {
       const a = k / Math.max(1, nl) * TAU + r() * 1.2, up = sp === 'tsubaki' ? .1 + r() * .8 : r() * .4;
       const k2 = .5 + r() * .22;
@@ -1309,12 +1616,12 @@ float wR = mix(.06, .75, foam);
         const yy = 1 - (k + .5) / n * 1.6; if (yy < -.6) continue;
         const rr = Math.sqrt(Math.max(0, 1 - yy * yy)), a = k * 2.39996 + r() * .3;
         const dir = [Math.cos(a) * rr, yy, Math.sin(a) * rr];
-        const bump = (sp === 'tsutsuji' ? .95 : .82) + (sp === 'tsutsuji' ? .1 : .35) * vn3(dir[0] * 2.2 + li * 7, dir[1] * 2.2, dir[2] * 2.2, 17);
+const bump = (D.clip ? .95 : .82) + (D.clip ? .1 : .35) * vn3(dir[0] * 2.2 + li * 7, dir[1] * 2.2, dir[2] * 2.2, 17);
         const p = [lc[0] + dir[0] * lx * bump, lc[1] + dir[1] * ly * bump, lc[2] + dir[2] * lz * bump];
         if (p[1] < .06 || inside(p, li) || (o.block && o.block(p))) continue;
         // 卡片朝向：修剪的杜鹃贴着外形，山茶 / 紫阳花随机朝向，让轮廓毛茸茸的
         const nn = nf(p); let ax, ay;
-        if (sp === 'tsutsuji') { ax = norm(rot(perp(nn), nn, r() * TAU)); ay = norm(add(cross(nn, ax), nn, .45 * (r() - .2))); }
+if (D.clip) { ax = norm(rot(perp(nn), nn, r() * TAU)); ay = norm(add(cross(nn, ax), nn, .45 * (r() - .2))); }
         else { ay = norm([(r() - .5) * 1.2 + nn[0] * .6, .5 + r() * .7, (r() - .5) * 1.2 + nn[2] * .6]); ax = norm(cross(ay, [r() - .5, r() - .5, r() - .5])); }
         const sz = D.cs * s * (.75 + .5 * r());
         card(L, p, ax, ay, sz * 1.15, sz, nf, () => .08);
@@ -1330,7 +1637,7 @@ float wR = mix(.06, .75, foam);
         const l = lobes[k % lobes.length], a = r() * TAU, yy = .25 + r() * .65, rr = Math.sqrt(1 - yy * yy);
         const p = [l[0][0] + Math.cos(a) * rr * l[1] * .95, l[0][1] + yy * l[2] * .95, l[0][2] + Math.sin(a) * rr * l[3] * .95];
         const hr = (.08 + r() * .035) * s, col = o.snow ? pick(r, [[.3, .24, .19], [.34, .27, .21]]) : pick(r, [[.44, .27, .32], [.3, .36, .25], [.3, .3, .42], [.42, .28, .24], [.38, .34, .24]]);
-        const gg = icosphere(1);
+        const gg = icosphere(D.heads > 12 ? 0 : 1); /* 花坛的小花球用低面数 */
         pushMesh(H, gg.V.map(v => [p[0] + v[0] * hr * (1 + (ih(Math.round(v[0] * 7), Math.round(v[1] * 7), k) - .5) * .5), p[1] + Math.max(v[1], -.4) * hr * .62, p[2] + v[2] * hr * (1 + (ih(Math.round(v[2] * 7), Math.round(v[1] * 7), k + 9) - .5) * .5)]), gg.F, () => col, () => .08);
       }
     }
@@ -1345,23 +1652,39 @@ float wR = mix(.06, .75, foam);
 
   /* 岩石：位移的二十面体球 + 切面（劈裂的平面）+ 压平的底；顶点色作缝隙暗部 */
   function bRock(gb, seed, s, det) {
+    // 先是多面体（一圈随机切面围出的凸块，棱角分明），再略微磨圆、沿层理刻出台阶、加上风化的起伏：
+    // 看得出是劈裂、层叠的石头，而不是一个被揉过的球
     const g = icosphere(det), r = srng('rock|' + seed);
-    const ey = .58 + r() * .18, ex = 1 + (r() - .5) * .25, ez = .9 + (r() - .5) * .3;
-    const planes = []; const np = 2 + Math.floor(r() * 4);
-    for (let k = 0; k < np; k++) { const a = r() * TAU, el = (r() - .3) * 1.2; planes.push([Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el), .55 + r() * .3]); }
-    const sd = seed % 9973;
+    const form = r(); // 外形：多数是敦实的块石，少数是卧着的石板或立着的石
+    const ey = form < .2 ? .4 + r() * .12 : form > .86 ? .9 + r() * .2 : .58 + r() * .2;
+    const ex = (form < .2 ? 1.1 : form > .86 ? .78 : 1) + (r() - .5) * .2, ez = (form > .86 ? .7 : .9) + (r() - .5) * .25;
+    const np = 8 + Math.floor(r() * 6), planes = [];
+    for (let k = 0; k < np; k++) {
+      const a = r() * TAU + k * 2.39996, el = Math.asin(clamp(-.3 + r() * 1.25, -1, 1));
+      planes.push([Math.cos(a) * Math.cos(el), Math.sin(el), Math.sin(a) * Math.cos(el), .66 + r() * .3]);
+    }
+    planes.push([(r() - .5) * .3, 1, (r() - .5) * .3, .7 + r() * .22]); // 顶面
+    const dip = norm([(r() - .5) * .8, 1, (r() - .5) * .8]), lay = .2 + r() * .14, lph = r(); // 层理面的法线、层厚
+    const sd = seed % 9973, soft = .1 + r() * .08;
     const disp = [];
     const P = g.V.map(v => {
-      const n1 = fbm3(v[0] * 1.4 + sd, v[1] * 1.4, v[2] * 1.4, 7, 3), n2 = fbm3(v[0] * 4.5, v[1] * 4.5 + sd, v[2] * 4.5, 9, 2);
-      const rr = 1 + (n1 - .5) * .5 + (n2 - .5) * .14;
+      // 沿方向 v 到多面体表面的距离；最近的两个面之间做一点圆角（soft）
+      let r1 = 1.2, r2 = 1.2;
+      for (const [a, b, c, d] of planes) { const dn = v[0] * a + v[1] * b + v[2] * c; if (dn > .08) { const t = d / dn; if (t < r1) { r2 = r1; r1 = t; } else if (t < r2) r2 = t; } }
+      const e = clamp((r2 - r1) / soft, 0, 1);
+      let rr = r1 - soft * .25 * (1 - e) * (1 - e);
+      const n1 = fbm3(v[0] * 1.3 + sd, v[1] * 1.3, v[2] * 1.3, 7, 3), n2 = fbm3(v[0] * 5 + 3, v[1] * 5 + sd, v[2] * 5, 9, 2);
+      rr *= 1 + (n1 - .5) * .26 + (n2 - .5) * .09;
+      // 层理：每一层的边缘向外探出一点，层与层之间是一道内收的缝
+      const lt = (v[0] * dip[0] + v[1] * dip[1] * ey + v[2] * dip[2]) * rr / lay + lph, lf = lt - Math.floor(lt);
+      const led = sstep(.0, .18, lf) * sstep(1, .82, lf);
+      rr *= .955 + .06 * led * (.5 + ih(Math.floor(lt), sd, 5));
+      disp.push((1 - e) * .35 + (n1 - .5) * .9 + (led - .7) * .5);
       let p = [v[0] * rr * ex, v[1] * rr * ey, v[2] * rr * ez];
-      planes.forEach(([a, b, c, d]) => { const t = p[0] * a + p[1] * b + p[2] * c - d; if (t > 0) p = [p[0] - a * t * .9, p[1] - b * t * .9, p[2] - c * t * .9]; });
-      p[1] += Math.sin(p[1] * 20 + sd) * .012;
       if (p[1] < -.15) p[1] = -.15 + (p[1] + .15) * 2.2; // 埋入地下的部分拉长，斜坡上也不会悬空
-      disp.push(rr);
       return [p[0] * s, (p[1] + .3) * s, p[2] * s];
     });
-    pushMesh(gb, P, g.F, (p, i) => clamp(.62 + (disp[i] - 1) * 1.2 + (p[1] / s) * .25, .45, 1));
+    pushMesh(gb, P, g.F, (p, i) => clamp(.74 + disp[i] * .42 + (p[1] / s) * .2, .5, 1.05));
   }
   /* 雪堆：被风雕出的不对称雪丘，边缘埋入地面 */
   function bDrift(gb, seed, s) {
@@ -1387,22 +1710,25 @@ float wR = mix(.06, .75, foam);
   function ST(kit) {
     if (!kit._nat) {
       kit._nat = { plants: [], rocks: [], drifts: [], paths: [], terrains: [], waters: [], covers: [], mg: {}, inst: {}, snowy: false, stats: {} };
+      U().uSeaY.value = -999; // 共享 uniform：上一个舞台的海平面不带到没有海的舞台（否则低处的地面与岩石会出现一道“潮湿带”）
       const fin = kit.finalize;
       kit.finalize = function () { try { natureFinalize(this); } catch (e) { console.error('[nature] finalize', e); } return fin.apply(this, arguments); };
       hookAnim(kit);
     }
     return kit._nat;
   }
-  const SNOWABLE = k => k.startsWith('bark:') || k.startsWith('leaf:') || k.startsWith('core');
+  const SNOWABLE = k => k.startsWith('bark:') || k.startsWith('leaf:') || k.startsWith('core') || k.startsWith('blade:');
   const sKey = (k, snow) => snow && SNOWABLE(k) ? k + ':s' : k;
   function matFor(key) {
     key = key.split('|')[0];
     if (MATS['K:' + key]) return MATS['K:' + key];
     const [kind, name, s] = key.split(':'); const snow = s === 's' || name === 's';
     let m;
-    if (kind === 'bark') m = natMat(key, { map: TEX.bark(name), bump: name === 'bamboo' ? .3 : 2.2, rough: name === 'bamboo' ? .45 : .95, snow: snow ? .9 : 0, wetDark: true });
-    else if (kind === 'leaf') m = natMat(key, { map: TEX.leaf(name), alpha: .42, rough: name === 'tsubaki' || name === 'kusu' ? .55 : .8, snow: snow ? .85 : 0, flutter: !['sugi', 'fir', 'pine', 'kuro'].includes(name), sph: true, trans: .45, color: snow && name === 'sugi' ? 0xd2c0a2 : 0xffffff });
+    const nv = key.endsWith(':nv'); // 不带顶点色的版本（kit.add 会删掉 color 属性）
+    if (kind === 'bark') m = natMat(key, { map: TEX.bark(name), bump: name === 'bamboo' ? .3 : 1.5, rough: name === 'bamboo' ? .45 : .95, snow: snow ? .9 : 0, wetDark: true, bark: name === 'bamboo' ? 0 : name === 'smooth' ? 1.6 : 1, paint: 1 });
+    else if (kind === 'leaf') m = natMat(key, { map: TEX.leaf(name), alpha: name === 'twig' ? .3 : .38, rough: name === 'tsubaki' || name === 'kusu' ? .7 : .85, snow: snow ? (name === 'twig' ? .5 : .85) : 0, flutter: !['sugi', 'hinoki', 'momi', 'fir', 'pine', 'kuro', 'twig'].includes(name), sph: true, trans: name === 'twig' ? 0 : .45, vc: !nv, paint: .55, color: snow && (name === 'sugi' || name === 'hinoki') ? 0xd2c0a2 : nv ? 0xd0d0d0 : 0xffffff });
     else if (kind === 'snowcard') m = natMat(key, { map: TEX.card('snowClump'), alpha: .4, rough: .75, sph: true });
+    else if (kind === 'blade') m = natMat(key, { map: TEX.card(name), alpha: .35, rough: .9, snow: snow ? .6 : 0, flutter: true });
     else if (kind === 'snowSolid') m = snowMat();
     else if (kind === 'fruit') m = natMat(key, { color: 0xe0661c, rough: .35, emissive: 0x2a0c00 });
     else if (kind === 'core' && name === 'tsutsuji') { const t = TEX.leaf('tsutsuji').clone(); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.needsUpdate = true; m = natMat(key, { map: t, color: 0xb8c0a8, rough: .85, snow: snow ? .8 : 0, sph: true }); }
@@ -1412,25 +1738,37 @@ float wR = mix(.06, .75, foam);
     else m = natMat(key, {});
     return (MATS['K:' + key] = m);
   }
-  function mgb(st, key) { return st.mg[key] || (st.mg[key] = new GB(key.startsWith('rock:') || key.startsWith('ajisai'))); }
+  const hasVC = key => key.startsWith('rock:') || key.startsWith('ajisai') || key.startsWith('leaf:');
+  function mgb(st, key) { return st.mg[key] || (st.mg[key] = new GB(hasVC(key))); }
+  /* 草本：一簇簇交叉的草叶卡片。stubble = 收割后成行的稻茬（o.n × o.r 米的一块田）；aze = 田埂上的一行草（长 o.n）；kusa = 一丛草；susukiC = 一丛芒 */
+  const HERB = { stubble: 'grassDry', aze: 'grass', kusa: 'grass', susukiC: 'susuki', kusaDry: 'grassDry' };
+  function bHerb(pt, r, s, o, sp) {
+    const G = pt('blade:' + HERB[sp]), up = () => [0, 1, 0];
+    const tuft = (x, z, w, h, n) => { const a0 = r() * PI; for (let k = 0; k < n; k++) { const a = a0 + k / n * PI + (r() - .5) * .4; card(G, [x, h / 2 - .01, z], [Math.cos(a), 0, Math.sin(a)], norm([(r() - .5) * .25, 1, (r() - .5) * .25]), w, h, up, p => clamp(p[1] / h, 0, 1) * .25); } };
+    if (sp === 'stubble') { const W = o.n || 4, D = o.r || 3; for (let z = -D / 2 + .25; z < D / 2 - .15; z += .3) for (let x = -W / 2 + .2 + r() * .1; x < W / 2 - .15; x += .21 + r() * .05) tuft(x + (r() - .5) * .04, z + (r() - .5) * .05, .2 + r() * .08, .12 + r() * .08, 2); }
+    else if (sp === 'aze') { const L = o.n || 3; for (let x = -L / 2 + .1; x < L / 2; x += .2 + r() * .14) tuft(x, (r() - .5) * .16, .34 + r() * .2, .2 + r() * .22, 2); }
+    else { const big = sp === 'susukiC', n = big ? 7 : 6; for (let k = 0; k < n; k++) { const a = r() * TAU, d = Math.sqrt(r()) * (big ? .32 : .28) * s; tuft(Math.cos(a) * d, Math.sin(a) * d, (big ? .95 : .5) * s * (.8 + r() * .4), (big ? 1.55 : .42) * s * (.75 + r() * .5), 2); } }
+  }
   function BUILD(sp, pt, r, h, o) {
-    if (sp === 'sugi') return bSugi(pt, r, h, o);
-    if (sp === 'momi') return bMomi(pt, r, h, o);
+    if (CONE[sp]) return bCone(pt, r, h, o, sp);
     if (sp === 'akamatsu') return bAka(pt, r, h, o);
     if (sp === 'kuromatsu') return bKuro(pt, r, h, o);
+    if (sp === 'kuroW') return bKuroW(pt, r, h, o);
+    if (sp === 'palm') return bPalm(pt, r, h, o);
     if (sp === 'bamboo') return bBamboo(pt, r, h, o);
     if (BROAD[sp]) return bBroad(pt, r, h, o, sp);
     if (SHRUB[sp]) return bShrub(pt, r, h, o, sp);
+    if (HERB[sp]) return bHerb(pt, r, h, o, sp);
   }
   /* 非 Kit 的收集器（例如动态组）：立即生成并交给 f.kit.add */
   function bakeInto(f, sp, h, o, isRock) {
     const parts = {}, snow = !!o.snow;
-    const pt = key => { const kk = sKey(key, snow); if (!parts[kk]) parts[kk] = new GB(kk.startsWith('ajisai') || kk.startsWith('rock:')).xf(f.m); return parts[kk]; };
+    const pt = key => { const kk = sKey(key, snow); if (!parts[kk]) parts[kk] = new GB(hasVC(kk)).xf(f.m); return parts[kk]; };
     if (isRock) bRock(pt(isRock), o.seed || 1, h, 1); else if (sp === 'drift') bDrift(pt('snowSolid'), o.seed || 1, h);
     else BUILD(sp, pt, srng(sp + '|bake'), h, { hi: true, snow, bare: o.bare });
     // kit.add 会删掉 color 属性：带顶点色的材质换成不用顶点色的版本
     for (const k in parts) if (parts[k].cnt) {
-      const m = k.startsWith('rock:') ? rockMat(k.split(':')[1], snow, true) : k === 'ajisai' ? natMat('ajisaiNV', { color: 0x9a8a96, rough: .9 }) : matFor(k);
+      const m = k.startsWith('rock:') ? rockMat(k.split(':')[1], snow, true) : k === 'ajisai' ? natMat('ajisaiNV', { color: 0x9a8a96, rough: .9 }) : k.startsWith('leaf:') ? matFor(k + ':nv') : matFor(k);
       f.kit.add(parts[k].geometry(), m, { local: true, cast: true });
     }
   }
@@ -1440,10 +1778,11 @@ float wR = mix(.06, .75, foam);
     if (!realKit(kit)) { bakeInto(f, sp, h, o); return; }
     ST(kit).plants.push({ sp, h, m: f.m.clone(), x: p.x, y: p.y, z: p.z, o, forest: !!o.forest, seed: pseed(p.x, p.z, sp.length) });
   }
-  const CONIFER = { sugi: 1, momi: 1, akamatsu: 1, kuromatsu: 1, bamboo: 1 };
+  const CONIFER = { sugi: 1, hinoki: 1, momi: 1, akamatsu: 1, kuromatsu: 1, kuroW: 1, bamboo: 1, palm: 1 };
   function treeR(P) {
     const h = P.h, sp = P.sp;
-    if (sp === 'sugi') return h * .1 + .8; if (sp === 'momi') return h * .26 + .3; if (sp === 'akamatsu') return h * .22; if (sp === 'kuromatsu') return h * .5;
+    if (sp === 'palm') return 2.4;
+    if (sp === 'sugi') return h * .1 + .8; if (sp === 'hinoki') return h * .13 + .8; if (sp === 'momi') return h * .26 + .3; if (sp === 'akamatsu') return h * .22; if (sp === 'kuromatsu') return h * .5; if (sp === 'kuroW') return h * .4;
     if (sp === 'bamboo') return (P.o.r || 1.3) + 1.4; if (SHRUB[sp]) return h * .9; return h * .42;
   }
 
@@ -1505,7 +1844,9 @@ float wR = mix(.06, .75, foam);
     return { kit, indoor, playDist, footDist, indoorBlock, blockFor, pathDist, addTree, treeAt, seaY: kit.sea ? kit.sea.y : null, dry: kit.sea ? .12 : .42 };
   }
   const NEAR_D = 10;
-  const MAX_NEAR_FOREST = 40;
+  const MAX_NEAR_FOREST = 30;
+  const MAX_FINE_ROCK = 12; // 最细一级网格的岩石数上限
+  const LEE = [.86, .5]; // 海风的背风方向（世界 x, z）
   function flushPlants(kit, ctx) {
     const st = kit._nat;
     // 林木：离可走区域最近的至多 40 棵用高模，其余低模
@@ -1517,13 +1858,18 @@ float wR = mix(.06, .75, foam);
       // 近景（可走区域附近、或直接摆放的庭木）逐棵高模；远景低模。都按材质并入同一批网格，绘制调用只取决于材质数
       const pd = P.forest ? P._pd : 0, near = !P.forest || P._near, sfx = pd > 25 ? '|f' : ''; // |f：远处不投影
       const pt = key => { const g = mgb(st, sKey(key, snow) + sfx); if (g._own !== P) { g.xf(P.m); g._own = P; g.ph = (P.seed % 997) * .0137; } return g; };
-      BUILD(P.sp, pt, srng(P.sp + '|' + P.seed), P.h, { hi: near, snow, bare, block: near ? ctx.blockFor(P.m) : null, n: P.o.n, r: P.o.r });
+      // 背风方向（海风从西北来）换算到这棵树自己的坐标系：整座岛上被风压弯的树朝同一边倒
+      const me = P.m.elements, lee = [LEE[0] * me[0] + LEE[1] * me[2], LEE[0] * me[8] + LEE[1] * me[10]];
+      BUILD(P.sp, pt, srng(P.sp + '|' + P.seed), P.h, { hi: near, snow, bare, block: near ? ctx.blockFor(P.m) : null, n: P.o.n, r: P.o.r, lee });
       st.stats[near ? 'treesNear' : 'treesFar'] = (st.stats[near ? 'treesNear' : 'treesFar'] || 0) + 1;
       ctx.addTree(P);
     }
     const kindOf = m => ({ rock: 'rock', mossStone: 'mossStone', stoneGrey: 'stoneGrey', snow: 'snow', basalt: 'basalt' })[m] || 'rock';
+    // 走得到跟前的大石用最细的网格（棱与层理才立得住），数量有上限：先给离路最近、个头最大的
+    st.rocks.forEach(R => { R._pd = ctx.playDist(R.x, R.z); });
+    const fine = new Set(st.rocks.filter(R => R.s >= .85 && R._pd < 9).sort((a, b) => (a._pd - a.s * 2) - (b._pd - b.s * 2)).slice(0, MAX_FINE_ROCK));
     for (const R of st.rocks) {
-      const det = R.s >= .45 && ctx.playDist(R.x, R.z) < 26 ? 2 : 1;
+      const det = fine.has(R) ? 3 : R.s >= .45 && R._pd < 26 ? 2 : 1;
       const g = mgb(st, 'rock:' + kindOf(R.mat) + (st.snowy ? ':s' : '')); g.xf(R.m); g.ph = 0;
       bRock(g, R.seed, R.s, det);
     }
@@ -1703,7 +2049,12 @@ float wR = mix(.06, .75, foam);
     leaves: { card: 'leafScatter', geo: 'flat', fade: [20, 28], max: 2400, flat: true },
     twigs: { card: 'needleScatter', geo: 'flat', fade: [20, 28], max: 1500, flat: true },
     pebble: { geo: 'pebble', fade: [14, 22], max: 1600, solid: true },
-    lump: { geo: 'lump', fade: [30, 42], max: 700, snow: true }
+    lump: { geo: 'lump', fade: [30, 42], max: 700, snow: true },
+    // 脚边的细草：只在走得到的地方、离镜头十来米内才有，让近处的草地密实起来
+    fine: { card: 'grassFine', geo: 'fine', fade: [10, 16], max: 7000 },
+    // 散落的石块（半埋在土里）与林下的断枝
+    stone: { geo: 'stone', max: 150, rock: true },
+    stick: { geo: 'stick', fade: [26, 36], max: 200, solid: true, bark: true }
   };
   const CG = {};
   function coverGeo(kind) {
@@ -1723,11 +2074,23 @@ float wR = mix(.06, .75, foam);
       for (let i = 0; i < 3; i++) gb.q(b + i * 2, b + i * 2 + 1, b + i * 2 + 3, b + i * 2 + 2);
     }
     else if (kind === 'pebble' || kind === 'lump') { const g = icosphere(0); pushMesh(gb, g.V.map(v => [v[0] * (1 + (ih(Math.round(v[0] * 5), Math.round(v[2] * 5), 9) - .5) * .3), v[1] * .5 + .12, v[2]]), g.F); }
+    else if (kind === 'fine') crossed(.42, .2, 2, .16);
+    else if (kind === 'stone') { // 一块带棱的小石（单位大小，实例各自缩放、旋转）
+      const g = icosphere(1), pl = [[.7, .5, .2, .78], [-.5, .6, .5, .74], [.1, .55, -.8, .8], [-.6, .3, -.5, .82], [.4, .2, .85, .86], [0, 1, .1, .66]].map(p => { const l = Math.hypot(p[0], p[1], p[2]); return [p[0] / l, p[1] / l, p[2] / l, p[3]]; });
+      pushMesh(gb, g.V.map(v => { let rr = 1.1; for (const [a, b, c, d] of pl) { const dn = v[0] * a + v[1] * b + v[2] * c; if (dn > .1) rr = Math.min(rr, d / dn); } rr *= 1 + (fbm3(v[0] * 2.2, v[1] * 2.2, v[2] * 2.2, 19, 2) - .5) * .2; return [v[0] * rr, Math.max(-.25, v[1] * rr * .7) + .12, v[2] * rr]; }), g.F);
+    } else if (kind === 'stick') { // 一截断枝：微弯的主枝带两根小杈（长约 1，实例缩放）
+      const up0 = p => 0;
+      tube(gb, [[-.5, .035, 0, .03], [-.18, .05, .04, .027], [.16, .04, -.02, .021], [.5, .03, .05, .012]], 5, { vS: .5, wind: up0 });
+      tube(gb, [[-.1, .05, .03, .016], [.05, .06, .2, .011], [.16, .05, .34, .006]], 3, { vS: .5, wind: up0 });
+      tube(gb, [[.2, .04, -.02, .014], [.3, .07, -.16, .009], [.34, .09, -.27, .005]], 3, { vS: .5, wind: up0 });
+    }
     return (CG[kind] = gb.geometry());
   }
-  function coverMat(type) {
+  function coverMat(type, snowy) {
     const C = COVER[type];
     if (C.snow) return snowMat();
+    if (C.rock) return rockMat('rock', !!snowy, true);
+    if (C.bark) return natMat('C:' + type, { map: TEX.bark('kaki'), bump: 1.2, rough: .95, fade: C.fade, wind: false, wetDark: true, paint: .9 });
     if (C.solid) return natMat('C:' + type, { color: 0xffffff, rough: .85, fade: C.fade, wind: false });
     return natMat('C:' + type, { map: TEX.card(C.card), alpha: .45, rough: .92, fade: C.fade, wind: !C.flat, trans: C.flat ? 0 : .3, sph: true }); // sph：背面不翻转法线（否则阴影里的草是黑的）
   }
@@ -1736,7 +2099,7 @@ float wR = mix(.06, .75, foam);
     const q = new THREE.Quaternion(), e = new THREE.Euler(), M = new THREE.Matrix4(), V = new THREE.Vector3(), Sc = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), nrm = new THREE.Vector3(), q2 = new THREE.Quaternion();
     const put = (type, x, y, z, s, col, nv, tilt, rr) => {
       const L = out[type] || (out[type] = { m: [], c: [] });
-      if (COVER[type].flat || COVER[type].solid || COVER[type].snow) { q2.setFromUnitVectors(up, nv); q.setFromAxisAngle(up, rr() * TAU); q.premultiply(q2); }
+      if (COVER[type].flat || COVER[type].solid || COVER[type].snow || COVER[type].rock) { q2.setFromUnitVectors(up, nv); q.setFromAxisAngle(up, rr() * TAU); q.premultiply(q2); }
       else { e.set((rr() - .5) * tilt, rr() * TAU, (rr() - .5) * tilt, 'YXZ'); q.setFromEuler(e); }
       V.set(x, y, z); Sc.set(s[0], s[1], s[2]); M.compose(V, q, Sc);
       L.m.push(M.clone()); L.c.push(col);
@@ -1763,7 +2126,11 @@ float wR = mix(.06, .75, foam);
       const gcol = [lerp(.95, 1.28, dry * .85) * (.8 + .32 * bri), lerp(1.02, 1.06, dry) * (.8 + .32 * bri), lerp(.9, .58, dry * .85) * (.8 + .32 * bri)];
       const rough = fbm(x * .07, z * .07, 61, 2), pdist = SK.pd, fdist = SK.fd, tc = SK.tc, tb = SK.tb;
       const clump = vn(x * .22, z * .22, 97);
+      // 脚边的细草：手动区域里随 tuft 的密度走
+      const fineP = p => P ? (P.fine != null ? P.fine : (P.tuft || 0) * .6) * D * p : p;
+      const fine = (p, hk) => { for (let q = 0; q < 2; q++) if (rr() < fineP(p)) { const fx = x0 + (i + rr()) * C, fz = z0 + (j + rr()) * C, k2 = .88 + rr() * .24; put('fine', fx, Lt.hAt(fx, fz) - .015, fz, [.8 + rr() * .6, (.7 + rr() * .8) * hk, .8 + rr() * .6], [gcol[0] * k2, gcol[1] * k2, gcol[2] * k2], nrm, .3, rr); } };
       if (f & F_TIDY) { // 庭院：低矮的苔草、少许落叶与卵石
+        if (!snow && w[0] > .3 && pd < 7) fine(.4 + .3 * clump, .7);
         if (!snow && w[0] > .3 && rr() < want('tuft', .45 * clump)) put('tuft', x, y - .02, z, [.6 + rr() * .4, .28 + rr() * .22, .6 + rr() * .4], [gcol[0] * .85, gcol[1] * .95, gcol[2] * .8], nrm, .2, rr);
         if (!snow && rr() < want('leaves', .05 + tb * .3)) { const s = .4 + rr() * .3; put('leaves', x, y, z, [s, 1, s], [1, 1, 1], nrm, 0, rr); }
         if (snow && rr() < want('lump', .015)) { const s = .1 + rr() * .2; put('lump', x, y - .05, z, [s * 1.4, s * .7, s], [1, 1, 1], nrm, 0, rr); }
@@ -1771,6 +2138,7 @@ float wR = mix(.06, .75, foam);
       }
       if (!snow) {
         const g = w[0];
+        if (g > .35 && pd < 7) fine(g * (.5 + .45 * clump), 1);
         if (g > .25 && rr() < want('tuft', g * dens * (.3 + .85 * clump))) put('tuft', x, y - .02, z, [.75 + rr() * .55, .6 + rr() * .7 * (.5 + clump), .75 + rr() * .55], gcol, nrm, .25, rr);
         if (g > .5 && rough > .55 && pdist > 1.2 && fdist > 2.5 && rr() < want('tall', .22 * dens)) put('tall', x, y - .02, z, [.8 + rr() * .5, .8 + rr() * .6, .8 + rr() * .5], [gcol[0] * 1.08, gcol[1], gcol[2] * .92], nrm, .2, rr);
         if (g > .45 && rough > .64 && pdist > 2.5 && fdist > 4 && rr() < want('susuki', .1 * dens)) put('susuki', x, y - .03, z, [.8 + rr() * .4, .75 + rr() * .5, .8 + rr() * .4], [1, 1, 1], nrm, .15, rr);
@@ -1790,13 +2158,23 @@ float wR = mix(.06, .75, foam);
         const s = .03 + Math.pow(rr(), 2) * .08, g = .75 + rr() * .4;
         put('pebble', x, y - s * .25, z, [s * (1 + rr() * .5), s, s], [g, g * .97, g * .92], nrm, 0, rr);
       }
+      // 半埋的石块：泥地、露岩处、海滩、小路边上
+      if (rr() < want('stone', (w[1] * .02 + w[2] * .06 + (snow ? 0 : w[4] * .03) + (pdist > .15 && pdist < .9 ? .025 : 0)) * dens)) {
+        const s = .07 + Math.pow(rr(), 1.6) * .17, g2 = .8 + rr() * .3;
+        put('stone', x, y - s * .22, z, [s * (1 + rr() * .5), s * (.6 + rr() * .5), s * (1 + rr() * .3)], [g2, g2 * .98, g2 * .94], nrm, 0, rr);
+      }
+      // 林下的断枝
+      if ((tc + tb > .3 || w[3] > .4) && pdist > .6 && rr() < want('stick', .024 * dens)) {
+        const s = .5 + rr() * .7, g2 = .75 + rr() * .35;
+        put('stick', x, y + .004, z, [s, .8 + rr() * .5, s], [g2, g2, g2], nrm, 0, rr);
+      }
     }
     const L = kit.layer('nature'); let tris = 0, calls = 0, inst = 0;
     for (const type in out) {
       let { m, c } = out[type]; const max = COVER[type].max;
       if (m.length > max) { const keep = []; const kc = []; const r = srng('thin|' + type), p = max / m.length; m.forEach((mm, i) => { if (r() < p) { keep.push(mm); kc.push(c[i]); } }); m = keep; c = kc; }
       if (!m.length) continue;
-      const geo = coverGeo(COVER[type].geo), mat = coverMat(type), im = new THREE.InstancedMesh(geo, mat, m.length);
+      const geo = coverGeo(COVER[type].geo), mat = coverMat(type, snow), im = new THREE.InstancedMesh(geo, mat, m.length);
       const col = new THREE.Color();
       m.forEach((mm, i) => { im.setMatrixAt(i, mm); col.setRGB(c[i][0], c[i][1], c[i][2]); im.setColorAt(i, col); });
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
@@ -1931,17 +2309,52 @@ float wR = mix(.06, .75, foam);
       Cc[i * 3] = c[0]; Cc[i * 3 + 1] = c[1]; Cc[i * 3 + 2] = c[2];
     }
     g.setAttribute('color', new THREE.BufferAttribute(Cc, 3));
+    g.setAttribute('mfar', new THREE.BufferAttribute(new Float32Array(P.count), 1));
     const mesh = new THREE.Mesh(g, mountMat()); mesh.userData.nat = 'mountains'; mesh.matrixAutoUpdate = false;
     kit.layer('far').add(mesh);
+    { // 更远的一层山影：只有轮廓，被空气染得很淡（近处的林、中景的山、远景的山影，三层才有远近）
+      const NB = 180, R1 = rout + 30, p2 = [], c2 = [], i2 = [];
+      for (let ia = 0; ia < NB; ia++) {
+        const a = ia / NB * TAU, dx = Math.cos(a), dz = Math.sin(a);
+        const rg = 1 - Math.abs(2 * fbm(dx * 2.6 + 9, dz * 2.6, seed + 21, 4) - 1), bump = fbm(dx * 9, dz * 9 + 4, seed + 23, 3);
+        const top = (o.hmax || 45) * (.7 + rg * 1.1) + bump * 24 + 16;
+        [[R1, -8, 0], [R1 + 40, top * .62, .5], [R1 + 85, top, 1]].forEach(([rr, y, t]) => {
+          p2.push(dx * rr, y, dz * rr);
+          const sn = o.snowcap ? sstep(.35, .8, t) : 0;
+          c2.push(lerp(.15, .62, sn), lerp(.18, .66, sn), lerp(.2, .72, sn));
+        });
+      }
+      for (let ia = 0; ia < NB; ia++) { const ib = (ia + 1) % NB; for (let k = 0; k < 2; k++) { const a = ia * 3 + k, b = ib * 3 + k; i2.push(a, b, a + 1, a + 1, b, b + 1); } }
+      const g2 = new THREE.BufferGeometry();
+      g2.setAttribute('position', new THREE.Float32BufferAttribute(p2, 3)); g2.setIndex(i2); g2.computeVertexNormals();
+      g2.setAttribute('color', new THREE.Float32BufferAttribute(c2, 3));
+      g2.setAttribute('mfar', new THREE.BufferAttribute(new Float32Array(p2.length / 3).fill(1), 1));
+      const m2 = new THREE.Mesh(g2, mountMat()); m2.userData.nat = 'mountains'; m2.matrixAutoUpdate = false;
+      kit.layer('far').add(m2);
+    }
     return mesh;
   };
   /* 林：沿用调用方的 o.rng（消耗次数与旧实现相同），另以私有种子补植以加密林相 */
+  // 树种后的 '!' = 落尽了叶的（只剩枝桠）
   const MIX = {
+    snow: [['sugi', .42], ['momi', .36], ['hinoki', .08], ['keyaki', .14]],
+    broad: [['keyaki', .22], ['kusunoki', .18], ['momiji', .14], ['sugi', .26], ['akamatsu', .14], ['kaki', .06]],
+    village: [['sugi', .36], ['hinoki', .14], ['akamatsu', .14], ['momiji', .13], ['keyaki', .11], ['kusunoki', .06], ['kaki', .06]],
+    // 馆：阴沉的冷杉林里夹着落尽了叶的枯树
+    yakata: [['momi', .4], ['keyaki!', .2], ['sugi', .14], ['kaki!', .07], ['akamatsu', .07], ['keyaki', .07], ['momiji', .05]]
+  };
+  const MIX_OLD = {
     snow: [['sugi', .5], ['momi', .35], ['keyaki', .15]],
     broad: [['keyaki', .22], ['kusunoki', .18], ['momiji', .14], ['sugi', .26], ['akamatsu', .14], ['kaki', .06]],
     village: [['sugi', .46], ['akamatsu', .18], ['momiji', .12], ['keyaki', .12], ['kusunoki', .06], ['kaki', .06]]
   };
-  const HGT = { sugi: [14, 12], momi: [9, 8], akamatsu: [10, 7], keyaki: [9, 7], kusunoki: [8, 6], momiji: [5, 3], kaki: [5, 2.5], bamboo: [8, 4] };
+  const HGT = { sugi: [14, 12], hinoki: [11, 9], momi: [9, 8], akamatsu: [10, 7], keyaki: [9, 7], kusunoki: [8, 6], momiji: [5, 3], kaki: [5, 2.5], bamboo: [8, 4] };
+  /* 这个 kit 是哪个舞台（只用来挑树种；查不到就按调用特征猜）：当前案件的种子与 kit.seed 一致时取案件的舞台 id */
+  function locOf(kit) {
+    const C = MMG.game && MMG.game.C;
+    if (C && C.loc && C.loc.id && (kit.seed == null || C.seed === kit.seed)) return C.loc.id;
+    return (kit._nat && kit._nat.loc) || (kit.sea ? 'island' : null);
+  }
   function pickSp(mix, x, z, bambooOK) {
     if (bambooOK && vn(x * .055, z * .055, 77) > .72) return 'bamboo';
     const r = ih(Math.round(x * 7), Math.round(z * 7), 79), plantation = vn(x * .04, z * .04, 78) > .58;
@@ -1965,14 +2378,20 @@ float wR = mix(.06, .75, foam);
       if (o.avoid && o.avoid(x, z)) continue;
       pl.push([x, z, r2() * 6, r2()]);
     }
-    const mix = o.mix || (o.snow ? MIX.snow : o.kind === 'tree' ? MIX.broad : MIX.village);
+    const st = ST(kit);
+    if (o.kind === 'tree' && !st.loc) st.loc = 'yakata'; // 只有「馆」种阔叶林（kind:'tree'）
+    const yk = locOf(kit) === 'yakata' && !o.snow;
+    const mix = o.mix || (yk ? MIX.yakata : o.snow ? MIX.snow : o.kind === 'tree' ? MIX.broad : MIX.village);
+    // 碰撞圆沿用旧的树种表（竹丛的位置与各处的半径都不变），只有看得见的树种换了新的配比
+    const mixOld = o.mix || (o.snow ? MIX_OLD.snow : o.kind === 'tree' ? MIX_OLD.broad : MIX_OLD.village);
     const bambooOK = !o.snow && o.kind !== 'tree' && o.bamboo !== false;
     const seaY = kit.sea ? kit.sea.y : -1e9;
     pl.forEach(([x, z, rot, u]) => {
       const y = kit.groundFn ? kit.groundFn(x, z) : 0; if (y < seaY + .3) return;
-      const sp = pickSp(mix, x, z, bambooOK), H = HGT[sp];
-      plant(kit.f.sub(x, y, z, rot), sp, H[0] + u * H[1], { snow: o.snow, forest: true });
-      kit.circle(x, z, sp === 'sugi' ? .45 : sp === 'bamboo' ? 1.2 : .35);
+      const spOld = pickSp(mixOld, x, z, bambooOK);
+      const sp0 = spOld === 'bamboo' ? 'bamboo' : pickSp(mix, x, z, false), bare = sp0.endsWith('!'), sp = bare ? sp0.slice(0, -1) : sp0, H = HGT[sp];
+      plant(kit.f.sub(x, y, z, rot), sp, H[0] + u * H[1], bare ? { snow: o.snow, forest: true, bare: true } : { snow: o.snow, forest: true });
+      kit.circle(x, z, spOld === 'sugi' ? .45 : spOld === 'bamboo' ? 1.2 : .35);
     });
   };
   /* 海：Gerstner 波（GPU），保留 kit.sea = { mesh, base, amp } 约定 */
@@ -2083,15 +2502,18 @@ float wR = mix(.06, .75, foam);
   };
   function stepStone(kit, x, z, r, mat, seed) {
     const gf = (px, pz) => kit.groundFn ? kit.groundFn(px, pz) : 0, n = 10, rim = [];
-    let ymax = gf(x, z), ymin = ymax;
-    for (let k = 0; k < n; k++) { const a = k / n * TAU + (ih(k, seed, 3) - .5) * .45, rr = r * (.8 + .32 * ih(k, seed, 4)); const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr; rim.push([px, pz]); const g = gf(px, pz); ymax = Math.max(ymax, g); ymin = Math.min(ymin, g); }
-    const yt = ymax + .03 + ih(seed, 1, 6) * .02, yb = ymin - .12;
+    // 踏石顺着地面的坡度铺：每个边缘顶点各取脚下的地面高度，石面只高出地面四五厘米、四周埋进土里
+    //（以前整块石取最高点放平，坡上的石头下坡一侧会露出一截厚厚的侧壁）
+    const yc = gf(x, z), th = .042 + ih(seed, 1, 6) * .02;
+    let ysum = 0;
+    for (let k = 0; k < n; k++) { const a = k / n * TAU + (ih(k, seed, 3) - .5) * .45, rr = r * (.8 + .32 * ih(k, seed, 4)); const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr, g = gf(px, pz); rim.push([px, pz, g]); ysum += g; }
+    const y0 = Math.max(yc, ysum / n);
     const pos = [], ind = [];
-    pos.push(x, yt + .008, z);
-    rim.forEach(([px, pz]) => pos.push(x + (px - x) * .88, yt, z + (pz - z) * .88));
-    rim.forEach(([px, pz]) => pos.push(px, yt - .025, pz));
-    rim.forEach(([px, pz]) => pos.push(px, yt - .025, pz));
-    rim.forEach(([px, pz]) => pos.push(x + (px - x) * 1.04, yb, z + (pz - z) * 1.04));
+    pos.push(x, y0 + th + .008, z);
+    rim.forEach(([px, pz, g]) => pos.push(x + (px - x) * .88, Math.max(y0 + (g - y0) * .88, g) + th, z + (pz - z) * .88));
+    rim.forEach(([px, pz, g]) => pos.push(px, g + th - .022, pz));
+    rim.forEach(([px, pz, g]) => pos.push(px, g + th - .022, pz));
+    rim.forEach(([px, pz, g]) => pos.push(x + (px - x) * 1.04, g - .12, z + (pz - z) * 1.04));
     for (let k = 0; k < n; k++) {
       const k2 = (k + 1) % n;
       ind.push(0, 1 + k2, 1 + k);
@@ -2108,6 +2530,140 @@ float wR = mix(.06, .75, foam);
     st.covers.push({ b, types: o.types || { tuft: 1 }, dens: o.dens != null ? o.dens : 1 });
   };
 
+  /* ================= 庭院植栽：沿外墙的基础种植 + 院子里成组的庭木 =================
+   * o = { style: 'jp' | 'west', seed, snow, spawn: plan.spawn, avoid(x, z, r) → true 则不种,
+   *       base: 0（室外地面的高度）, dy: .6（地面高差超过它不种）,
+   *       found: { off: 1.0, dens: 1 } | false,
+   *       scatter: { box: [x0, z0, x1, z1], n: 10, d0: 3, d1: 16, trees: .5 } | false }
+   * 全部用带叶片的植物（plant）；小灌木不设碰撞体，乔木与大石有。用自己的随机流，不动建筑的随机数。 */
+  S.dressGrounds = function (kit, o) {
+    o = o || {};
+    const st = ST(kit), r = MMG.rng((o.seed != null ? o.seed : kit.seed != null ? kit.seed : 'g') + '|grounds');
+    const jp = o.style === 'jp', snow = o.snow != null ? !!o.snow : !!st.snowy, base = o.base || 0, dy = o.dy != null ? o.dy : .6;
+    const rooms = (kit.rooms || []).filter(q => q.poly && q.poly.length > 2), byId = {}; rooms.forEach(q => { byId[q.id] = q; });
+    const indoor = rooms.filter(q => !q.outdoor && (q.level || 0) === 0 && (q.y || 0) > -.5);
+    const decks = rooms.filter(q => q.outdoor && q.floor && !q.noFloor && q.kind !== 'yard');
+    const bbOf = q => { if (!q._gbb) { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; q.poly.forEach(p => { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); }); q._gbb = [a, b, c, d]; } return q._gbb; };
+    const inPoly = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+    const dSeg = (x, z, ax, az, bx, bz) => { const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz, t = l ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l)) : 0; return Math.hypot(x - ax - dx * t, z - az - dz * t); };
+    const dPoly = (P, x, z) => { let d = 1e9; for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, dSeg(x, z, P[j][0], P[j][1], P[i][0], P[i][1])); return d; };
+    const dRooms = (list, x, z, lim) => { let d = 1e9; for (const q of list) { const b = bbOf(q); if (x < b[0] - lim || x > b[2] + lim || z < b[1] - lim || z > b[3] + lim) continue; if (inPoly(q.poly, x, z)) return 0; d = Math.min(d, dPoly(q.poly, x, z)); } return d; };
+    const dIn = (x, z) => dRooms(indoor, x, z, 20);
+    const keep = [];
+    (kit.portals || []).forEach(l => { const A = byId[l.a], B = byId[l.b]; if (l.b === '@ext' || (A && A.outdoor) || (B && B.outdoor)) keep.push([l.x, l.z, 1.9]); });
+    if (o.spawn) ['arrive', 'porch', 'front'].forEach(k => { const p = o.spawn[k]; if (p && p.length >= 2) keep.push([p[0], p[1], 2.4]); });
+    const nP0 = st.plants.length, nR0 = st.rocks.length, placed = [];
+    const free = (x, z, rad) => {
+      if (o.avoid && o.avoid(x, z, rad)) return false;
+      for (const k of keep) if (Math.hypot(x - k[0], z - k[1]) < k[2] + rad) return false;
+      for (const c of kit.circles) if (c.y0 < base + 1.5 && Math.hypot(x - c.x, z - c.z) < c.r + rad) return false;
+      for (const s of kit.segs) if (s.y0 < base + 1.5 && s.y1 > base - .5 && dSeg(x, z, s.ax, s.az, s.bx, s.bz) < s.r + rad) return false;
+      for (let i = 0; i < nP0; i++) { const P = st.plants[i]; if (!P.forest && Math.hypot(x - P.x, z - P.z) < rad + .6) return false; }
+      for (let i = 0; i < nR0; i++) { const R = st.rocks[i]; if (Math.hypot(x - R.x, z - R.z) < rad + R.s * .7) return false; }
+      for (const p of placed) if (Math.hypot(x - p[0], z - p[1]) < rad + p[2]) return false;
+      for (const p of st.paths) if (dSeg(x, z, p.ax, p.az, p.bx, p.bz) < p.r + rad + .15) return false;
+      if (dRooms(decks, x, z, 4) < rad * .7 + .1) return false;
+      return true;
+    };
+    const gy = (x, z) => kit.groundFn ? kit.groundFn(x, z) : 0;
+    const okGround = (x, z) => { const y = gy(x, z); return Math.abs(y - base) <= dy && Math.abs(gy(x + .8, z) - y) < .45 && Math.abs(gy(x, z + .8) - y) < .45; };
+    const so = snow ? { snow: true } : {};
+    const shrub = (x, z, ry, sp, s, rad) => { plant(kit.f.sub(x, gy(x, z) - .03, z, ry), sp, s, so); placed.push([x, z, rad != null ? rad : .35 * s]); st.stats.grounds = (st.stats.grounds || 0) + 1; };
+    const rock = (x, z, s, m) => { P.rock(kit.f.sub(x, gy(x, z) - .04 * s, z, r() * 6), s, m || (jp ? 'mossStone' : 'stoneGrey')); placed.push([x, z, s * .6]); };
+    const cover = (x, z, R, types) => { if (!snow) S.groundCover(kit, { cx: x, cz: z, r: R, types, dens: 1.6 }); };
+
+    /* —— 基础种植：贴着外墙脚的一丛丛灌木（门口、台阶、廊下与已有的东西都让开） —— */
+    if (o.found !== false) {
+      const F = o.found || {}, off = F.off || 1.0, dens = F.dens != null ? F.dens : 1;
+      // 一段的种类：[种, 大小下限, 大小跨度, 间距系数, 离墙的额外距离]
+      const RUNS = jp
+        ? [['tsutsuji', .55, .35, 1.55, 0], ['tsutsuji', .7, .4, 1.6, .1], ['ajisai', .7, .3, 1.5, .05], ['tsubaki', .7, .25, 1.25, .1]]
+        : snow ? [['tsutsuji', .6, .35, 1.6, 0], ['tsubaki', .65, .25, 1.2, .05], ['hedge', 1.0, .3, .72, -.2], ['ball', .8, .5, 1.25, -.05]]
+          : [['tsutsuji', .6, .35, 1.6, 0], ['ajisai', .7, .3, 1.5, .05], ['flower', .9, .4, .82, -.15], ['ball', .8, .5, 1.25, -.05], ['hedge', 1.0, .3, .72, -.2], ['tsubaki', .7, .25, 1.25, .1]];
+      const WT = jp ? [.36, .22, .27, .15] : snow ? [.36, .24, .2, .2] : [.22, .2, .2, .12, .14, .12];
+      const pickRun = () => { let u = r(), k = 0; while (k < WT.length - 1 && u > WT[k]) { u -= WT[k]; k++; } return RUNS[k]; };
+      indoor.forEach(q => {
+        const Pn = q.poly, n = Pn.length;
+        for (let i = 0; i < n; i++) {
+          const a = Pn[i], b = Pn[(i + 1) % n], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1.8) continue;
+          const tx = (b[0] - a[0]) / L, tz = (b[1] - a[1]) / L; let nx = tz, nz = -tx;
+          if (inPoly(Pn, (a[0] + b[0]) / 2 + nx * .3, (a[1] + b[1]) / 2 + nz * .3)) { nx = -nx; nz = -nz; }
+          const ry = Math.atan2(-tz, tx);
+          let s = .7 + r() * 1.2;
+          while (s < L - .6) {
+            if (r() > .62 * dens) { s += 1.6 + r() * 2.6; continue; }                 // 空着的一段
+            const R0 = pickRun(), cnt = R0[0] === 'tsubaki' ? 1 + r.int(2) : R0[0] === 'ball' ? 1 + r.int(2) : 2 + r.int(4);
+            let any = false;
+            for (let k = 0; k < cnt && s < L - .6; k++) {
+              const sc = R0[1] + r() * R0[2], d = off + R0[4] + (r() - .5) * .16, x = a[0] + tx * s + nx * d, z = a[1] + tz * s + nz * d;
+              const rad = R0[0] === 'tsubaki' ? .5 * sc : .4 * sc;
+              if (dIn(x, z) > d - .14 && okGround(x, z) && free(x, z, rad)) { shrub(x, z, ry + (r() - .5) * .3, R0[0], sc, rad * .55); any = true; }
+              s += R0[3] * sc * (.9 + r() * .2);
+            }
+            if (any && r() < .45) { const x = a[0] + tx * (s - .2) + nx * (off + .35), z = a[1] + tz * (s - .2) + nz * (off + .35); if (dIn(x, z) > off && okGround(x, z) && free(x, z, .3)) rock(x, z, .22 + r() * .22); }
+            s += .5 + r() * 1.8;
+          }
+        }
+      });
+    }
+
+    /* —— 院子里成组的庭木：一棵树或几丛灌木，配石头与地被 —— */
+    if (o.scatter) {
+      const Sc = o.scatter, B = Sc.box, d0 = Sc.d0 != null ? Sc.d0 : 3, d1 = Sc.d1 != null ? Sc.d1 : 16, nT = Sc.n != null ? Sc.n : 10, pT = Sc.trees != null ? Sc.trees : .5;
+      let got = 0;
+      for (let t = 0; t < nT * 24 && got < nT; t++) {
+        const x = B[0] + r() * (B[2] - B[0]), z = B[1] + r() * (B[3] - B[1]), d = dIn(x, z), tree = r() < pT, R = tree ? 2.3 : 1.5;
+        if (d < (tree ? Math.max(d0 + 1.2, 4.2) : d0) || d > d1 || !okGround(x, z) || !free(x, z, R)) continue;
+        got++;
+        const ring = (k, n, r0, r1) => { const a = k / n * TAU + r() * 1.3, q = r0 + r() * (r1 - r0); return [x + Math.cos(a) * q, z + Math.sin(a) * q, a]; };
+        const tryS = (p, sp, s) => { if (okGround(p[0], p[1]) && dIn(p[0], p[1]) > .9 && free(p[0], p[1], .3 * s)) shrub(p[0], p[1], p[2], sp, s, .3 * s); };
+        const tryR = (p, s) => { if (okGround(p[0], p[1]) && dIn(p[0], p[1]) > .9 && free(p[0], p[1], s * .5)) rock(p[0], p[1], s); };
+        const f0 = kit.f.sub(x, gy(x, z) - .04, z, r() * TAU);
+        if (tree) {
+          const u = r();
+          if (jp) {
+            if (u < .4) P.maple(f0, { h: 3.4 + r() * 1.8 });
+            else if (u < .75) P.jpPine(f0, { h: 2.6 + r() * 1.4 });
+            else if (u < .88) P.persimmon(f0, { h: 4 + r() * 1.4 });
+            else P.bamboo(f0, { h: 5.5 + r() * 2, n: 5 + r.int(3), r: .7 });
+          } else if (snow) {
+            if (u < .7) { P.pine(f0, { h: 2.4 + r() * 2.6 }); if (r() < .6) { const p = ring(0, 1, 1.3, 1.9); if (okGround(p[0], p[1]) && free(p[0], p[1], .6)) { P.pine(kit.f.sub(p[0], gy(p[0], p[1]) - .04, p[1], r() * 6), { h: 1.6 + r() * 1.4 }); placed.push([p[0], p[1], .6]); } } }
+            else P.tree(f0, { h: 4.5 + r() * 2 });
+          } else P.tree(f0, { h: 4.6 + r() * 2.4, dark: true });
+          placed.push([x, z, 1.3]);
+          const ns = 1 + r.int(3); for (let k = 0; k < ns; k++) tryS(ring(k, ns, 1.2, 1.9), jp ? (r() < .65 ? 'tsutsuji' : 'ajisai') : snow ? (r() < .6 ? 'tsutsuji' : 'tsubaki') : (r() < .5 ? 'ajisai' : r() < .5 ? 'tsutsuji' : 'flower'), .55 + r() * .4);
+          if (r() < .8) tryR(ring(0, 1, .9, 1.5), .3 + r() * .35);
+          cover(x, z, 2.2, jp ? { fern: .5, tuft: 1, leaves: .5, hbana: .12 } : { tall: .5, tuft: 1, wflow: .3, leaves: .4 });
+        } else {
+          const u = r();
+          if (u < .5) {                                                               // 大刈込：大小不一的几丛挤在一起
+            const sp = jp || snow ? 'tsutsuji' : (r() < .5 ? 'tsutsuji' : 'ajisai'), s0 = .85 + r() * .4;
+            shrub(x, z, r() * TAU, sp, s0, .5 * s0);
+            const ns = 2 + r.int(2); for (let k = 0; k < ns; k++) tryS(ring(k, ns, .9 * s0, 1.25 * s0), r() < .75 ? sp : (jp ? 'ajisai' : 'tsubaki'), .5 + r() * .35);
+            if (r() < .6) tryR(ring(0, 1, 1.2, 1.7), .25 + r() * .3);
+          } else if (u < .78) {                                                       // 山茶 / 紫阳花
+            const sp = snow ? 'tsubaki' : (r() < .5 ? 'tsubaki' : 'ajisai'), s0 = .8 + r() * .35;
+            shrub(x, z, r() * TAU, sp, s0, .45 * s0);
+            const ns = 1 + r.int(2); for (let k = 0; k < ns; k++) tryS(ring(k, ns, .9, 1.4), snow || jp ? 'tsutsuji' : 'flower', .5 + r() * .4);
+          } else {                                                                    // 石组与草
+            const s0 = .5 + r() * .45; rock(x, z, s0); kit.circle(x, z, s0 * .7);
+            tryR(ring(0, 2, s0 * .9, s0 * 1.3), .25 + r() * .25); tryR(ring(1, 2, s0 * .9, s0 * 1.4), .18 + r() * .2);
+            tryS(ring(0, 1, s0 + .4, s0 + .8), jp || snow ? 'tsutsuji' : 'flower', .45 + r() * .3);
+            cover(x, z, 1.8, jp ? { fern: .8, tuft: 1, susuki: .25 } : { tall: .7, tuft: 1, susuki: .3, wflow: .2 });
+          }
+        }
+      }
+    }
+    return placed;
+  };
+  /* 造型树（托皮亚里）：一层层修剪成球与卵形的常绿树，全是叶片。kind 0 = 三层宝塔，1 = 卵形顶一只球，2 = 单球 */
+  S.topiary = function (f, kind, s) {
+    s = s || 1; const so = {};
+    if (kind === 0) { plant(f.sub(0, 0, 0), 'ball', 1.3 * s, so); plant(f.sub(0, .98 * s, 0), 'ball', .95 * s, so); plant(f.sub(0, 1.7 * s, 0), 'ball', .62 * s, so); }
+    else if (kind === 1) { plant(f.sub(0, 0, 0), 'egg', 1.0 * s, so); plant(f.sub(0, 1.72 * s, 0), 'ball', .6 * s, so); }
+    else plant(f.sub(0, 0, 0), 'ball', 1.2 * s, so);
+  };
+
   /* ================= MMG.P 覆盖（签名、碰撞体与旧实现一致） ================= */
   const P = MMG.P = MMG.P || {};
   const snowOf = (f, o) => o.snow != null ? o.snow : undefined;
@@ -2119,6 +2675,7 @@ float wR = mix(.06, .75, foam);
     const p = f.world(0, 0, 0), r = ih(Math.round(p.x * 5), Math.round(p.z * 5), 83), st = realKit(f.kit) ? ST(f.kit) : null;
     const snow = o.snow != null ? o.snow : st && st.snowy;
     if (snow) return r < .6 ? 'keyaki' : 'kaki';
+    if (o.dark && st && locOf(f.kit) === 'island') return r < .38 ? 'kuroW' : r < .72 ? 'kusunoki' : r < .86 ? 'palm' : r < .94 ? 'keyaki' : 'momiji'; // 孤岛：被海风压弯的黑松、常绿的樟，间有几株海枣
     if (o.dark) return r < .55 ? 'kusunoki' : r < .8 ? 'keyaki' : 'momiji';
     return r < .35 ? 'keyaki' : r < .65 ? 'momiji' : r < .85 ? 'kusunoki' : 'kaki';
   }
@@ -2136,8 +2693,12 @@ float wR = mix(.06, .75, foam);
     if (st && st.snowy) return r < .5 ? 'tsubaki' : 'tsutsuji';
     return r < .45 ? 'tsutsuji' : r < .75 ? 'tsubaki' : 'ajisai';
   }
+  // 指定种类的灌木（tsutsuji / tsubaki / ajisai / hedge / ball / flower）；绿篱 = 沿 x 排开的一行修剪灌木（h = 高度）
+  P.shrub = (f, sp, s = 1, o) => typeof sp === 'string' ? plant(f, SHRUB[sp] ? sp : 'tsutsuji', s, o || {}) : plant(f, (sp && sp.species) || pickShrub(f), (sp && sp.s) || 1, { snow: sp && sp.snow }); // 两种写法都认：('flower', .6) 与 ({ species, s, snow })
+  P.hedge = (f, L, o = {}) => { const s = (o.h || .65) / .77, n = Math.max(1, Math.round(L / (.5 * s))); for (let k = 0; k < n; k++) { const x = -L / 2 + (k + .5) * L / n; plant(f.sub(x, 0, (ih(k, Math.round(L * 10), 7) - .5) * .05), 'hedge', s * (.94 + .12 * ih(k, 3, 11)), {}); } };
   P.bush = (f, s = 1) => { if (typeof s !== 'number' || !isFinite(s)) s = 1; plant(f, pickShrub(f), s, {}); };
-  P.shrub = (f, o = {}) => plant(f, o.species || pickShrub(f), o.s || 1, { snow: o.snow });
+  P.herb = (f, sp, s = 1, o) => plant(f, HERB[sp] ? sp : 'kusa', s, o || {}); // 草本：stubble / aze / kusa / kusaDry / susukiC
+
   P.rock = (f, s = 1, mat) => {
     const p = f.world(0, 0, 0);
     if (!realKit(f.kit)) bakeInto(f, null, s, { seed: pseed(p.x, p.z, 3) }, 'rock:' + (mat || 'rock'));
@@ -2151,5 +2712,11 @@ float wR = mix(.06, .75, foam);
   };
 
   /* 运行时接口：wet(v) 立即设定地面湿度（例如暴雨过后的清晨），uniforms 供调试 */
-  MMG.nature = { TEX, natMat, rockMat, snowMat, waterMat, waveAt, U, wet: v => { U().uWet.value = clamp(v, 0, 1); }, stats: () => MMG.natureStats };
+  /* 给动态物件用（封闭时才出现的倒木等）：返回 [几何体, 材质] 的列表，m 是摆放的矩阵（可以倾倒） */
+  const buildParts = (sp, h, o, m) => { o = o || {}; const parts = {}, snow = !!o.snow, out = [];
+    const pt = key => { const kk = sKey(key, snow); if (!parts[kk]) { parts[kk] = new GB(hasVC(kk)); if (m) parts[kk].xf(m); } return parts[kk]; };
+    BUILD(sp, pt, srng(sp + '|' + (o.seed || 'dyn')), h, { hi: true, snow, bare: o.bare, n: o.n, r: o.r });
+    for (const k in parts) if (parts[k].cnt) out.push([parts[k].geometry(), k.startsWith('leaf:') ? matFor(k + ':nv') : k === 'ajisai' ? natMat('ajisaiNV', { color: 0x9a8a96, rough: .9 }) : matFor(k)]);
+    return out; };
+  MMG.nature = { build: buildParts, TEX, natMat, rockMat, snowMat, waterMat, waveAt, U, wet: v => { U().uWet.value = clamp(v, 0, 1); }, stats: () => MMG.natureStats };
 })();

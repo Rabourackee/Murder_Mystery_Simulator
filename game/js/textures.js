@@ -3,6 +3,9 @@
  * 地板一块一块铺、错缝接头；壁纸按年代纹样（大马士革、莫里斯藤蔓、摄政条纹）；
  * 榻榻米、和纸、襖绘、挂轴、波斯地毯、书脊、钟面、琴键……都是独立的贴图。 */
 window.MMG = window.MMG || {};
+/* 牌匾、暖帘、石碑、表札上的字：毛笔写的 / 照着毛笔字刻的，用系统自带的行楷、楷体（印刷品——日历、报纸、时刻表——仍用明朝体）。
+   Windows：华文行楷 / 楷体；macOS：行楷-简 / 楷体-简；都没有时退回衬线体 */
+MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKaiti", "Kaiti SC", "DFKai-SB", "Yuji Syuku", serif';
 
 (function () {
   const TEX = {};
@@ -125,7 +128,7 @@ window.MMG = window.MMG || {};
         if (o.nails !== false) joints.forEach(j => { [-1, 1].forEach(s => { x.fillStyle = 'rgba(25,20,15,.6)'; x.beginPath(); x.arc((j + s * 9 + S) % S, y0 + h * .3, 1.4, 0, TAU); x.arc((j + s * 9 + S) % S, y0 + h * .7, 1.4, 0, TAU); x.fill(); }); });
       }
       // 打蜡的光泽不匀
-      for (let i = 0; i < 40; i++) { const g = x.createRadialGradient(rnd() * S, rnd() * S, 0, rnd() * S, rnd() * S, 80 + rnd() * 200); g.addColorStop(0, 'rgba(0,0,0,.06)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
+      for (let i = 0; i < 40; i++) { const gx = rnd() * S, gy = rnd() * S, g = x.createRadialGradient(gx, gy, 0, gx, gy, 80 + rnd() * 200); g.addColorStop(0, 'rgba(0,0,0,.06)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
       noise(x, S, S, 8);
       return toTex(c, [1 / (o.size || 3), 1 / (o.size || 3)]);
     },
@@ -203,6 +206,37 @@ window.MMG = window.MMG || {};
     },
     /* 壁纸 + 护墙板。贴图对应 1.6m × 6.4m（v = 墙脚起算的高度），所以 5 米高的洋馆房间也不会在上面重复出护墙板。
      * 护墙板区域只画木面，压条、腰线、踢脚线由 MMG.F.trim 用几何体做出来。 */
+    panel(o) { // 通高的木镶板墙：踢脚、腰线以下的矮镶板、腰线、高镶板、檐口线，再往上是一段深色的墙面（画布 = 1.6 m × 6.4 m，自地面起算）
+      const W = 512, H = 2048, c = canvas(W, H), x = c.getContext('2d'), ppm = H / 6.4, Y = m => H - m * ppm;
+      const wood = o.color || '#4a2c1a', topM = o.top || 3.15;
+      // 檐口线以上：旧墙面
+      x.fillStyle = o.above || '#3a3226'; x.fillRect(0, 0, W, Y(topM));
+      for (let i = 0; i < 200; i++) { x.fillStyle = hex(rnd() < .5 ? '#000000' : '#d8c8a0', .03); x.beginPath(); x.ellipse(rnd() * W, rnd() * Y(topM), 20 + rnd() * 70, 30 + rnd() * 90, 0, 0, TAU); x.fill(); }
+      // 木面：竖向木纹
+      const wh = Math.round(topM * ppm), tmp = canvas(wh, W), tx = tmp.getContext('2d');
+      paintGrain(tx, 0, 0, wh, W, wood, { spacing: 7, depth: 2, dark: .34, cathedral: .7 });
+      x.save(); x.translate(0, H); x.rotate(-Math.PI / 2); x.drawImage(tmp, 0, 0); x.restore();
+      const band = (m0, m1, k) => { x.fillStyle = k > 0 ? `rgba(255,225,180,${k})` : `rgba(0,0,0,${-k})`; x.fillRect(0, Y(m1), W, (m1 - m0) * ppm); };
+      // 镶板：凹进的芯板（四周斜面：上、左暗，下、右亮），中间略亮
+      const field = (x0, m0, w, m1) => {
+        const y0 = Y(m1), h = (m1 - m0) * ppm, b = 13;
+        x.fillStyle = 'rgba(0,0,0,.34)'; x.fillRect(x0, y0, w, h);
+        x.fillStyle = 'rgba(0,0,0,.5)'; x.fillRect(x0, y0, w, 4); x.fillRect(x0, y0, 4, h);
+        x.fillStyle = 'rgba(255,220,170,.22)'; x.fillRect(x0, y0 + h - 4, w, 4); x.fillRect(x0 + w - 4, y0, 4, h);
+        x.fillStyle = 'rgba(255,225,185,.12)'; x.fillRect(x0 + b, y0 + b, w - 2 * b, h - 2 * b);
+        x.fillStyle = 'rgba(255,230,190,.25)'; x.fillRect(x0 + b, y0 + b, w - 2 * b, 3); x.fillRect(x0 + b, y0 + b, 3, h - 2 * b);
+        x.fillStyle = 'rgba(0,0,0,.4)'; x.fillRect(x0 + b, y0 + h - b - 3, w - 2 * b, 3); x.fillRect(x0 + w - b - 3, y0 + b, 3, h - 2 * b);
+      };
+      const n = o.cols || 2, cw = W / n, st = 30;
+      for (let i = 0; i < n; i++) { field(i * cw + st / 2, .3, cw - st, .95); field(i * cw + st / 2, 1.22, cw - st, topM - .3); if (o.frieze !== false) field(i * cw + st / 2, topM - .24, cw - st, topM - .1); }
+      // 线脚：踢脚、腰线、檐口线（上亮下暗的几道）
+      band(0, .2, -.3); band(.2, .225, .2); band(1.03, 1.06, .28); band(1.06, 1.13, -.12); band(1.13, 1.15, -.5);
+      band(topM - .06, topM - .03, .3); band(topM - .03, topM, -.1); x.fillStyle = 'rgba(0,0,0,.6)'; x.fillRect(0, Y(topM) - 5, W, 5);
+      // 下半截手摸、脚踢的磨损
+      const g = x.createLinearGradient(0, Y(1.2), 0, H); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,.22)'); x.fillStyle = g; x.fillRect(0, Y(1.2), W, 1.2 * ppm);
+      noise(x, W, H, 7);
+      return toTex(c, [1 / 1.6, 1 / 6.4]);
+    },
     wallpaper(o) {
       const W = 512, H = 2048, c = canvas(W, H), x = c.getContext('2d');
       const ppm = H / 6.4, wainH = Math.round(1.05 * ppm), wy = H - wainH; // 护墙板顶端（画布坐标）
@@ -212,7 +246,15 @@ window.MMG = window.MMG || {};
       for (let i = 0; i < 260; i++) { x.fillStyle = hex(rnd() < .5 ? '#000000' : '#ffffff', .02); x.beginPath(); x.ellipse(rnd() * W, rnd() * wy, 20 + rnd() * 60, 40 + rnd() * 120, 0, 0, TAU); x.fill(); }
       const pc = o.pattern || 'rgba(255,220,160,.14)';
       x.save(); x.beginPath(); x.rect(0, 0, W, wy); x.clip();
-      MOTIF[motif](x, W, wy, pc, base, ppm);
+      const wim = MMG.WALLPAPER && MMG.WALLPAPER[o.img || 'willow'];
+      if (wim && motif !== 'stripe') { // 真实的历史纹样（镜像拼接成无缝），再按房间的底色套色、压暗
+        const T = Math.round(.62 * ppm);
+        for (let j = 0; j * T < wy + T; j++) for (let i = 0; i * T < W + T; i++) { x.save(); x.translate(i * T + (i % 2 ? T : 0), j * T + (j % 2 ? T : 0)); x.scale(i % 2 ? -1 : 1, j % 2 ? -1 : 1); x.drawImage(wim, 0, 0, T, T); x.restore(); }
+        // 柳枝是浅底的线稿，整张按房间的底色套色；其余几种本身有颜色，只用冲淡的底色罩一层，保留原来的配色
+        const tb = rgbOf(base), tint = o.img && o.img !== 'willow' ? `rgb(${tb.map(v => Math.round(v + (255 - v) * .6)).join(',')})` : base;
+        x.globalCompositeOperation = 'multiply'; x.fillStyle = tint; x.fillRect(0, 0, W, wy);
+        x.globalCompositeOperation = 'source-over'; x.fillStyle = hex(base, .1); x.fillRect(0, 0, W, wy);
+      } else MOTIF[motif](x, W, wy, pc, base, ppm);
       x.restore();
       // 纸张接缝（每幅 0.53m 宽）
       for (let k = 0; k < 3; k++) { x.fillStyle = 'rgba(0,0,0,.05)'; x.fillRect(Math.round(k * W / 3), 0, 1, wy); }
@@ -295,8 +337,18 @@ window.MMG = window.MMG || {};
       noise(x, S, S, 18);
       return toTex(c, [1 / 1.4, 1 / 1.4]);
     },
+    realCloth(o) { // 真实的布料花纹（wallpapers.js）：镜像拼成无缝
+      const S = 512, c = canvas(S), x = c.getContext('2d'), im = (MMG.CLOTH || {})[o.img];
+      if (!im) { x.fillStyle = o.color || '#2a3550'; x.fillRect(0, 0, S, S); noise(x, S, S, 10); return toTex(c, [1 / (o.size || .8), 1 / (o.size || .8)]); }
+      const T = S / 2; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { x.save(); x.translate(i * T + (i ? T : 0), j * T + (j ? T : 0)); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(im, 0, 0, T, T); x.restore(); }
+      noise(x, S, S, 7);
+      return toTex(c, [1 / (o.size || .8), 1 / (o.size || .8)]);
+    },
     carpet(o) { // 满铺地毯（小花纹）
       const S = 512, c = canvas(S), x = c.getContext('2d');
+      // 有真实的织毯花纹就用它（镜像拼成无缝），再按地毯的颜色套色
+      { const im = MMG.CARPET && MMG.CARPET.floral; if (im) { const T = S / 2; for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { x.save(); x.translate(i * T + (i ? T : 0), j * T + (j ? T : 0)); x.scale(i ? -1 : 1, j ? -1 : 1); x.drawImage(im, 0, 0, T, T); x.restore(); }
+        const cb = rgbOf(o.color || '#6b1f1f'); x.globalCompositeOperation = 'multiply'; x.fillStyle = `rgb(${cb.map(v => Math.round(v + (255 - v) * .45)).join(',')})`; x.fillRect(0, 0, S, S); x.globalCompositeOperation = 'source-over'; x.fillStyle = hex(o.color || '#6b1f1f', .25); x.fillRect(0, 0, S, S); noise(x, S, S, 8); return toTex(c, [1 / 1.5, 1 / 1.5]); } }
       x.fillStyle = o.color || '#6b1f1f'; x.fillRect(0, 0, S, S);
       x.strokeStyle = o.pattern || 'rgba(230,190,120,.25)'; x.lineWidth = 3;
       for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
@@ -309,6 +361,13 @@ window.MMG = window.MMG || {};
     },
     runner(o) { // 走廊长地毯（本地 UV，沿长度方向无缝重复）：两侧镶边 + 重复的小章纹
       const W = 256, H = 512, c = canvas(W, H), x = c.getContext('2d');
+      // 有真实的古董地毯图就用它：取地毯中段（带两侧的边饰，不含两端的横边），上下镜像接成可以沿长度无缝重复的一段
+      { const R = MMG.RUG || {}, ks = ['faded'].filter(k => R[k]); if (ks.length) { // 只用那张褪色的长毯：花纹疏、颜色旧，铺一长条不乱（几何纹的高加索毯镜像重复后太花）
+        const im = R[ks[(o.v || 0) % ks.length]], sh = Math.min(im.height * .7, im.width * (H / 2) / W), sy = (im.height - sh) / 2; // 取的这一段与画布上的半幅同一长宽比：不拉伸
+        x.drawImage(im, 0, sy, im.width, sh, 0, 0, W, H / 2);
+        x.save(); x.translate(0, H); x.scale(1, -1); x.drawImage(im, 0, sy, im.width, sh, 0, 0, W, H / 2); x.restore();
+        x.fillStyle = 'rgba(40,24,12,.18)'; x.fillRect(0, 0, W, H); noise(x, W, H, 9);
+        const t = toTex(c); t.wrapS = THREE.ClampToEdgeWrapping; return t; } }
       const P = RUGPAL[o.v || 0];
       x.fillStyle = P.field; x.fillRect(0, 0, W, H);
       // 地纹：斜格（周期 32，保证上下无缝）
@@ -342,6 +401,8 @@ window.MMG = window.MMG || {};
     },
     rug(o) { // 整张波斯地毯（本地 UV）：外缘、主边、中心大章纹、角花
       const W = 512, H = 768, c = canvas(W, H), x = c.getContext('2d');
+      // 有真实的古董地毯图（wallpapers.js）就用它：按编号轮流取一张，压暗一点、加些旧色
+      { const R = MMG.RUG || {}, ks = Object.keys(R); if (ks.length) { x.drawImage(R[ks[(o.v || 0) % ks.length]], 0, 0, W, H); x.fillStyle = 'rgba(40,24,12,.16)'; x.fillRect(0, 0, W, H); noise(x, W, H, 9); return clampT(toTex(c)); } }
       const P = RUGPAL[o.v || 0];
       x.fillStyle = P.field; x.fillRect(0, 0, W, H);
       // 地纹：菱形网格 + 小花
@@ -391,13 +452,22 @@ window.MMG = window.MMG || {};
         x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(a + .6) * l * .5, py + Math.sin(a + .6) * l * .5, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
       }
       for (let i = 0; i < W * H / 3000; i++) { x.fillStyle = 'rgba(140,110,70,.18)'; x.beginPath(); x.arc(rnd() * W, rnd() * H, .8 + rnd() * 1.6, 0, TAU); x.fill(); }
-      for (let i = 0; i < 14; i++) { const g = x.createRadialGradient(rnd() * W, rnd() * H, 0, rnd() * W, rnd() * H, 60); g.addColorStop(0, 'rgba(200,180,130,.05)'); g.addColorStop(1, 'rgba(200,180,130,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+      for (let i = 0; i < 14; i++) { const g = x.createRadialGradient(...(q => [q[0], q[1], 0, q[0], q[1]])([rnd() * W, rnd() * H]), 60); g.addColorStop(0, 'rgba(200,180,130,.05)'); g.addColorStop(1, 'rgba(200,180,130,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
       return c;
     },
     washi() { const c = GEN._washi(512, 512); return toTex(c, [1, 1]); },
     fusuma(o) { // 襖绘：一张贴图 = 并排两扇（u 0..0.5 左扇，0.5..1 右扇）
       const W = 1024, H = 1024, c = canvas(W, H), x = c.getContext('2d');
-      FUSUMA[(o.v || 0) % FUSUMA.length](x, W, H);
+      // 有真实的画（wallpapers.js：水墨山水、红叶屏风）就用它：铺满两扇，按高度裁切居中，不拉伸
+      const SC = MMG.SCREEN || {}, sk = Object.keys(SC);
+      // 襖要素（业主：拉门的图案太花）：三扇里两扇是素的和纸，一扇是冲淡了的水墨山水；金地的花鸟、物语画面只给屏风用（o.wide）
+      const plainF = !o.wide && !o.asp && ((o.v || 0) % 3 !== 2 || !SC.ink);
+      if (plainF) { x.fillStyle = ['#ddd2b6', '#d6cdb8', '#e0d6bc'][(o.v || 0) % 3]; x.fillRect(0, 0, W, H);
+        for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${rnd() < .5 ? '90,70,40' : '255,250,235'},${.03 + rnd() * .04})`; x.fillRect(rnd() * W, rnd() * H, 6 + rnd() * 40, 1); } }
+      else if (sk.length) { const im = o.wide || o.asp ? SC[sk[(o.v || 0) % sk.length]] : SC.ink, A = o.asp || (o.wide ? 1.6 : 1); // 贴图是方的；襖两扇合起来近似方形，屏风六扇展开约 1.6:1——按用途的长宽比从原画里裁一块，画面不变形
+        let sw = im.width, sh = im.height; if (sw / sh > A) sw = sh * A; else sh = sw / A;
+        x.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, 0, 0, W, H); x.fillStyle = o.wide || o.asp ? 'rgba(60,40,20,.1)' : 'rgba(221,210,182,.45)'; x.fillRect(0, 0, W, H); }
+      else FUSUMA[(o.v || 0) % FUSUMA.length](x, W, H);
       noise(x, W, H, 8);
       return clampT(toTex(c));
     },
@@ -511,7 +581,11 @@ window.MMG = window.MMG || {};
       x.fillStyle = '#b89a50'; x.fillRect(28, 110, W - 56, 10); x.fillRect(28, H - 100, W - 56, 10); // 一文字
       x.fillStyle = '#efe8d4'; x.fillRect(28, 120, W - 56, H - 220); // 本纸
       const px0 = 28, py0 = 120, pw = W - 56, ph = H - 220;
-      if (v % 2 === 0) { // 水墨山水
+      const SR = MMG.SCROLL || {}, rk = Object.keys(SR), rim = rk.length ? SR[rk[v % rk.length]] : null;
+      if (rim) { // 真实的画心（wallpapers.js）：按本纸的大小裁切居中，不拉伸
+        const k = Math.max(pw / rim.width, ph / rim.height), dw = rim.width * k, dh = rim.height * k;
+        x.save(); x.beginPath(); x.rect(px0, py0, pw, ph); x.clip(); x.drawImage(rim, px0 + (pw - dw) / 2, py0 + (ph - dh) / 2, dw, dh); x.restore();
+      } else if (v % 2 === 0) { // 水墨山水
         for (let k = 0; k < 3; k++) { x.fillStyle = `rgba(30,30,30,${.18 + k * .15})`; x.beginPath(); x.moveTo(px0, py0 + ph * (.4 + k * .18)); for (let t = 0; t <= pw; t += 6) x.lineTo(px0 + t, py0 + ph * (.35 + k * .18) - Math.abs(Math.sin(t / (18 + k * 6) + k)) * (40 - k * 8)); x.lineTo(px0 + pw, py0 + ph); x.lineTo(px0, py0 + ph); x.fill(); }
         x.strokeStyle = 'rgba(20,20,20,.7)'; x.lineWidth = 2; x.beginPath(); x.moveTo(px0 + pw * .7, py0 + ph * .85); x.lineTo(px0 + pw * .72, py0 + ph * .6); x.stroke();
         x.fillStyle = 'rgba(20,20,20,.6)'; x.beginPath(); x.ellipse(px0 + pw * .72, py0 + ph * .58, 14, 6, -.3, 0, TAU); x.fill();
@@ -519,7 +593,7 @@ window.MMG = window.MMG || {};
         x.strokeStyle = 'rgba(15,15,15,.88)'; x.lineCap = 'round';
         for (let k = 0; k < 5; k++) { x.lineWidth = 7 + rnd() * 5; x.beginPath(); const cy = py0 + 40 + k * 70; x.moveTo(W / 2 - 18 + rnd() * 10, cy); x.quadraticCurveTo(W / 2 + rnd() * 20 - 10, cy + 20, W / 2 + 14, cy + 34); x.moveTo(W / 2 - 4, cy - 10); x.lineTo(W / 2 + rnd() * 8, cy + 40); x.stroke(); }
       }
-      x.fillStyle = '#b0281d'; x.fillRect(W / 2 + 22, py0 + ph - 40, 14, 14); x.fillRect(W / 2 + 22, py0 + ph - 22, 14, 14);
+      if (!rim) { x.fillStyle = '#b0281d'; x.fillRect(W / 2 + 22, py0 + ph - 40, 14, 14); x.fillRect(W / 2 + 22, py0 + ph - 22, 14, 14); }
       noise(x, W, H, 8);
       return clampT(toTex(c));
     },
@@ -555,17 +629,17 @@ window.MMG = window.MMG || {};
       for (let i = 0; i < W * H / 45; i++) { x.fillStyle = 'rgba(255,255,255,.03)'; x.fillRect(rnd() * W, rnd() * H, 1, 3); }
       const cols = Math.max(chars.length, o.cols || chars.length), cw = W / cols;
       const fs = Math.min(H * .5, cw * .78);
-      x.fillStyle = '#f2ead8'; x.font = `bold ${Math.round(fs)}px "Shippori Mincho", serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = '#f2ead8'; x.font = `bold ${Math.round(fs)}px ${MMG.BRUSH}`; x.textAlign = 'center'; x.textBaseline = 'middle';
       chars.forEach((ch, i) => x.fillText(ch, W / 2 + (i - (chars.length - 1) / 2) * cw, H * .44)); // 字数少于分片时整组居中（单字跨在两片的接缝上）
       x.fillStyle = 'rgba(242,234,216,.85)'; x.fillRect(0, H * .9, W, H * .012); x.fillRect(0, H * .93, W, H * .006);
-      for (let i = 0; i < 20; i++) { const g = x.createRadialGradient(rnd() * W, rnd() * H, 0, rnd() * W, rnd() * H, H * .25); g.addColorStop(0, 'rgba(0,0,0,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
+      for (let i = 0; i < 20; i++) { const g = x.createRadialGradient(...(q => [q[0], q[1], 0, q[0], q[1]])([rnd() * W, rnd() * H]), H * .25); g.addColorStop(0, 'rgba(0,0,0,.08)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); }
       return clampT(toTex(c));
     },
     sign(o) { // 木牌 / 门牌
       const c = canvas(256, 96), x = c.getContext('2d');
       x.fillStyle = o.bg || '#d9c39a'; x.fillRect(0, 0, 256, 96);
       x.strokeStyle = '#3a2614'; x.lineWidth = 6; x.strokeRect(3, 3, 250, 90);
-      x.fillStyle = o.fg || '#2a1a0d'; x.font = `bold ${o.size || 54}px "Shippori Mincho", serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      x.fillStyle = o.fg || '#2a1a0d'; x.font = `bold ${o.size || 54}px ${MMG.BRUSH}`; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillText(o.text, 128, 50);
       const t = toTex(c); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t;
     },
@@ -620,7 +694,7 @@ window.MMG = window.MMG || {};
         for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
           const dark = (i + j) % 2 === 1, x0 = i * T + 1.5, y0 = j * T + 1.5, w = T - 3;
           if (P === 'marble') marbleCell(x0, y0, w, dark ? '#1e1c1b' : '#e9e5dc', dark ? '#c8c0b0' : '#6a645a');
-          else { x.fillStyle = shadeHex(dark ? (o.b || '#1d1c1a') : (o.a || '#ece7da'), .94 + rnd() * .1); x.fillRect(x0, y0, w, w); glaze(x0, y0, w, w); }
+          else { x.fillStyle = shadeHex(dark ? (o.b || '#6e3c2c') : (o.a || '#c9bb9c'), .9 + rnd() * .16); /* 红陶砖与米色砖相间（原来的纯黑纯白太跳） */ x.fillRect(x0, y0, w, w); glaze(x0, y0, w, w); }
           x.fillStyle = 'rgba(0,0,0,.05)'; x.fillRect(x0, y0 + w - 3, w, 3);
         }
       } else if (P === 'hex') { // 白色六角马赛克，间或一朵黑色小花（浴室、厨房）
@@ -685,7 +759,7 @@ window.MMG = window.MMG || {};
       }
       // 列与列之间的接缝
       x.fillStyle = 'rgba(10,5,2,.7)'; for (let ci = 0; ci <= ncol; ci++) x.fillRect(ci * cw - 1, 0, 2, S);
-      for (let i = 0; i < 30; i++) { const g = x.createRadialGradient(rnd() * S, rnd() * S, 0, rnd() * S, rnd() * S, 80 + rnd() * 200); g.addColorStop(0, 'rgba(0,0,0,.05)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
+      for (let i = 0; i < 30; i++) { const g = x.createRadialGradient(...(q => [q[0], q[1], 0, q[0], q[1]])([rnd() * S, rnd() * S]), 80 + rnd() * 200); g.addColorStop(0, 'rgba(0,0,0,.05)'); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
       noise(x, S, S, 6);
       return toTex(c, [1 / (o.size || 2.4), 1 / (o.size || 2.4)]);
     },
@@ -750,7 +824,7 @@ window.MMG = window.MMG || {};
       const S = 256, c = canvas(S), x = c.getContext('2d');
       x.fillStyle = o.color || '#4a2a1a'; x.fillRect(0, 0, S, S);
       for (let i = 0; i < 1400; i++) { x.strokeStyle = 'rgba(0,0,0,.12)'; x.lineWidth = .7; x.beginPath(); const px = rnd() * S, py = rnd() * S; x.moveTo(px, py); x.lineTo(px + (rnd() - .5) * 8, py + (rnd() - .5) * 8); x.stroke(); }
-      for (let i = 0; i < 18; i++) { const g = x.createRadialGradient(rnd() * S, rnd() * S, 0, rnd() * S, rnd() * S, 50); g.addColorStop(0, 'rgba(255,220,170,.07)'); g.addColorStop(1, 'rgba(255,220,170,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
+      for (let i = 0; i < 18; i++) { const gx = rnd() * S, gy = rnd() * S, g = x.createRadialGradient(gx, gy, 0, gx, gy, 30 + rnd() * 40); g.addColorStop(0, 'rgba(255,220,170,.07)'); g.addColorStop(1, 'rgba(255,220,170,0)'); x.fillStyle = g; x.fillRect(0, 0, S, S); }
       noise(x, S, S, 12);
       return toTex(c, [1 / .6, 1 / .6]);
     },
@@ -950,8 +1024,8 @@ window.MMG = window.MMG || {};
     }
   ];
   const RUGPAL = [
-    { field: '#6a1c1c', field2: '#2a2a4a', border: '#1f2440', outer: '#5a1818', accent: '#c8a060', minor: '#d8c8a0' },
-    { field: '#1f2a46', field2: '#7a2420', border: '#6a1c1c', outer: '#1a2238', accent: '#d0b070', minor: '#c8b898' },
+    { field: '#58201c', field2: '#2c2830', border: '#2a2830', outer: '#4a1c18', accent: '#a8864e', minor: '#b0a07c' },
+    { field: '#262c38', field2: '#5e2620', border: '#52201c', outer: '#20242e', accent: '#a88e58', minor: '#a89a7c' },
     { field: '#1f3b30', field2: '#6a2a1c', border: '#3a2a18', outer: '#1a2c24', accent: '#c8a868', minor: '#d4c4a0' },
     { field: '#7a5a3a', field2: '#3a1e18', border: '#2a1a12', outer: '#5a3a24', accent: '#d8c08a', minor: '#efe2c4' }
   ];
@@ -959,7 +1033,7 @@ window.MMG = window.MMG || {};
   /* 带参数的贴图按 key 缓存 */
   /* 延迟生成：耗时的程序贴图先给一张纯色占位，真正的贴图在开场镜头期间分批生成后替换进去。
    * 载入画面因此从十几秒缩短到几秒；生成顺序固定（先进先出），同一编号的贴图仍然一致。 */
-  const DEFER = new Set(['planks', 'wood', 'wallpaper', 'fabric', 'painting', 'plaster', 'rug', 'runner', 'floorTile', 'herringbone', 'stone', 'logs', 'marble', 'carpet', 'leather', 'brick', 'parquet', 'fusuma', 'books', 'globe', 'ceiling', 'clapboard', 'roofTile', 'slate', 'lace', 'tile']);
+  const DEFER = new Set(['panel', 'planks', 'wood', 'wallpaper', 'fabric', 'painting', 'plaster', 'rug', 'runner', 'floorTile', 'herringbone', 'stone', 'logs', 'marble', 'carpet', 'leather', 'brick', 'parquet', 'fusuma', 'books', 'globe', 'ceiling', 'clapboard', 'roofTile', 'slate', 'lace', 'tile']);
   const PENDING = [];
   MMG.texDefer = false;
   MMG.tex = function (kind, opts) {
@@ -969,13 +1043,99 @@ window.MMG = window.MMG || {};
       const c = canvas(4), x = c.getContext('2d');
       x.fillStyle = (opts && /^#[0-9a-f]{6}$/i.test(opts.color || '')) ? opts.color : '#8a7a68'; x.fillRect(0, 0, 4, 4);
       const t = toTex(c);
+      t.userData.kind = kind;
       TEX[key] = t;
       PENDING.push({ t, kind, opts: opts || {} });
       return t;
     }
     TEX[key] = GEN[kind](opts || {});
+    TEX[key].userData.kind = kind;
+    ageCanvas(TEX[key].image, kind);
     return TEX[key];
   };
+
+  /* 做旧 + 手绘感：贴图画好之后统一再过一遍——
+       笔触：把一小条一小条的画面略微挪一下、半透明地盖回去（干笔拖过的痕迹，边缘不再是电脑画的那种齐整）；
+       污渍：大块的受潮、手泽、日晒褪色；磨痕：地板、石面上细细的划痕与亮斑。
+     每种贴图的强度 [笔触, 污渍, 磨痕]。钟面、招牌、书脊上的字、油画（本身已有笔触）等不处理。 */
+  const AGE = { panel: [.8, .8, .7], planks: [1, .6, 1], parquet: [.8, .6, 1], herringbone: [.8, .6, 1], plaster: [1.2, .4, .3], wallpaper: [.7, 1.3, .2], clapboard: [1, 1, .4], logs: [1, .8, .3],
+    stone: [1, 1, .5], brick: [1, 1, .3], carpet: [.6, .9, 0], runner: [.5, .9, .2], rug: [.5, 1, .2], roofTile: [.8, 1.2, .3], slate: [.8, 1, .4], wood: [.8, .5, .6],
+    ceiling: [.8, 1, 0], fabric: [.6, .6, 0], leather: [.5, .8, .8], floorTile: [.5, .8, .9], tatami: [.5, .7, .3], tatamiMat: [.5, .7, .3], fusuma: [.3, .7, 0],
+    marble: [.3, .4, .5], tiles: [.4, .6, .3], hearth: [.4, .7, .5], ground: [.8, .5, 0], books: [.5, .5, 0], tile: [.5, .8, .9], washi: [.4, .6, 0] };
+  function ageCanvas(c, kind) {
+    const a = AGE[kind]; if (!a || !MMG.LOOK || !MMG.LOOK.on || !MMG.LOOK.vary || !c || c.width < 64) return;
+    const W = c.width, H = c.height, x = c.getContext('2d'), sc = W / 1024, area = W * H / (1024 * 1024);
+    x.save();
+    // 笔触
+    x.globalAlpha = .32;
+    for (let i = 0, n = Math.round(a[0] * 1300 * area); i < n; i++) {
+      let w = (14 + rnd() * 46) * sc, h = (3 + rnd() * 9) * sc; if (rnd() < .25) { const t = w; w = h; h = t; }
+      const px = rnd() * (W - w), py = rnd() * (H - h), k = w > h ? 1 : 0;
+      x.drawImage(c, px, py, w, h, px + (rnd() - .5) * (k ? 9 : 2.5) * sc, py + (rnd() - .5) * (k ? 2.5 : 9) * sc, w, h);
+    }
+    // 污渍与褪色（同心的柔和色块；越过边缘的部分在对面补上，保持可平铺）
+    const blot = (op, col, n, r0, r1, al) => {
+      x.globalCompositeOperation = op;
+      for (let i = 0; i < n; i++) {
+        const bx = rnd() * W, by = rnd() * H, r = (r0 + rnd() * (r1 - r0)) * sc, A = al * (.4 + rnd() * .6);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const cx = bx + ox * W, cy = by + oy * H; if (cx + r < 0 || cx - r > W || cy + r < 0 || cy - r > H) continue;
+          const g = x.createRadialGradient(cx, cy, r * .15, cx, cy, r); g.addColorStop(0, `rgba(${col},${A})`); g.addColorStop(.6, `rgba(${col},${A * .45})`); g.addColorStop(1, `rgba(${col},0)`);
+          x.fillStyle = g; x.fillRect(cx - r, cy - r, r * 2, r * 2);
+        }
+      }
+    };
+    x.globalAlpha = 1;
+    blot('multiply', '92,72,48', Math.round(9 * a[1] * Math.max(.3, area)), 60, 260, .2 * Math.min(1.3, a[1]));
+    blot('multiply', '60,66,72', Math.round(4 * a[1] * Math.max(.3, area)), 40, 160, .14);
+    blot('screen', '255,236,200', Math.round(5 * a[1] * Math.max(.3, area)), 60, 220, .07);
+    // 磨痕
+    if (a[2] > 0) {
+      x.globalCompositeOperation = 'overlay'; x.lineCap = 'round';
+      for (let i = 0, n = Math.round(a[2] * 150 * area); i < n; i++) {
+        const px = rnd() * W, py = rnd() * H, an = rnd() * Math.PI, len = (8 + rnd() * 60) * sc;
+        x.strokeStyle = `rgba(255,245,225,${.05 + rnd() * .1})`; x.lineWidth = (.6 + rnd() * 1.4) * sc;
+        x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(an) * len * .5 + (rnd() - .5) * 8 * sc, py + Math.sin(an) * len * .5 + (rnd() - .5) * 8 * sc, px + Math.cos(an) * len, py + Math.sin(an) * len); x.stroke();
+      }
+      x.globalCompositeOperation = 'multiply';
+      for (let i = 0, n = Math.round(a[2] * 260 * area); i < n; i++) { x.fillStyle = `rgba(40,30,20,${.1 + rnd() * .25})`; x.beginPath(); x.arc(rnd() * W, rnd() * H, (.5 + rnd() * 1.6) * sc, 0, TAU); x.fill(); }
+    }
+    x.restore();
+  }
+
+  /* 法线贴图：由贴图自身的明暗推出高度（板缝、砖缝、木纹、织纹、壁纸的压花），斜光下才有凹凸与高光的变化。
+     强度按贴图种类给（NRM）；延迟生成的贴图先用一张平的占位，真正的贴图画好后再算。 */
+  const NRM = { panel: 2.2, planks: 1.5, parquet: 1.3, herringbone: 1.3, stone: 2.6, brick: 2.6, logs: 3, plaster: .8, wallpaper: .35, clapboard: 2.2, roofTile: 2.6, slate: 1.7,
+    floorTile: .8, tatami: 1.3, tatamiMat: 1.3, wood: .8, fabric: 1, carpet: 1.2, leather: 1.2, ground: 1.8, ceiling: 1.3, books: 1.5, tiles: .7, hearth: .8,
+    rug: .8, runner: .8, marble: .1, fusuma: .25, washi: .5, goldLeaf: .5, spine: .5, tile: .8 };
+  function normalCanvas(src, k, out) {
+    const S = Math.min(512, src.width), H = Math.max(1, Math.round(S * src.height / src.width));
+    const c = out || canvas(S, H); c.width = S; c.height = H;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(src, 0, 0, S, H);
+    const img = x.getImageData(0, 0, S, H), d = img.data, h = new Float32Array(S * H);
+    for (let i = 0, j = 0; i < h.length; i++, j += 4) h[i] = (d[j] * .3 + d[j + 1] * .59 + d[j + 2] * .11) / 255;
+    const kk = k * 2.2 * S / 512;
+    for (let y = 0; y < H; y++) {
+      const ya = ((y + H - 1) % H) * S, yb = ((y + 1) % H) * S, y0 = y * S;
+      for (let xx = 0; xx < S; xx++) {
+        const xa = (xx + S - 1) % S, xb = (xx + 1) % S;
+        const nx = -(h[y0 + xb] - h[y0 + xa]) * kk, ny = (h[yb + xx] - h[ya + xx]) * kk, il = 127.5 / Math.sqrt(nx * nx + ny * ny + 1);
+        const j = (y0 + xx) * 4; d[j] = 127.5 + nx * il; d[j + 1] = 127.5 + ny * il; d[j + 2] = 127.5 + il; d[j + 3] = 255;
+      }
+    }
+    x.putImageData(img, 0, 0);
+    return c;
+  }
+  function normalOf(t) {
+    const k = NRM[t.userData.kind]; if (!k) return null;
+    if (t.userData.nrm) return t.userData.nrm;
+    const ready = t.image && t.image.width > 4;
+    let c;
+    if (ready) c = normalCanvas(t.image, k); else { c = canvas(4); const x = c.getContext('2d'); x.fillStyle = '#8080ff'; x.fillRect(0, 0, 4, 4); }
+    const n = new THREE.CanvasTexture(c); n.wrapS = t.wrapS; n.wrapT = t.wrapT; n.repeat.copy(t.repeat); n.offset.copy(t.offset); n.anisotropy = 4;
+    return (t.userData.nrm = n);
+  }
+  MMG.normalOf = normalOf;
   /* 每帧调用：在 budget 毫秒内尽量多地完成几张（至少一张） */
   MMG.texPump = function (budget) {
     if (!PENDING.length) return 0;
@@ -984,10 +1144,13 @@ window.MMG = window.MMG || {};
       const job = PENDING.shift();
       try {
         const real = GEN[job.kind](job.opts), t = job.t;
+        ageCanvas(real.image, job.kind);
         t.image = real.image; t.repeat.copy(real.repeat); t.offset.copy(real.offset);
         t.wrapS = real.wrapS; t.wrapT = real.wrapT; t.colorSpace = real.colorSpace; t.anisotropy = real.anisotropy;
         // 占位图可能已经以 4×4 的尺寸上传到显卡（不可变存储）：先释放，下次使用时按新尺寸重新分配
         t.dispose(); t.needsUpdate = true;
+        const n = t.userData.nrm; // 法线贴图跟着重算
+        if (n && NRM[job.kind]) { n.image = normalCanvas(t.image, NRM[job.kind]); n.wrapS = t.wrapS; n.wrapT = t.wrapT; n.repeat.copy(t.repeat); n.offset.copy(t.offset); n.dispose(); n.needsUpdate = true; }
       } catch (e) { console.warn('[tex] deferred', job.kind, e); }
     } while (PENDING.length && performance.now() - t0 < (budget || 8));
     return PENDING.length;
@@ -1001,11 +1164,11 @@ window.MMG = window.MMG || {};
   const fab = (color, kind, extra, mx) => () => Object.assign({ map: MMG.tex('fabric', Object.assign({ color, kind }, extra || {})), roughness: .95 }, mx && mx.double ? { side: THREE.DoubleSide } : {});
   const DEF = {
     // 地板
-    oak: () => ({ map: MMG.tex('planks', { color: '#8a5b36', n: 22, flecks: true }), roughness: .5, envMap: ENV(), envMapIntensity: .15 }),
-    darkFloor: () => ({ map: MMG.tex('planks', { color: '#4b2e1c', n: 24 }), roughness: .4, envMap: ENV(), envMapIntensity: .2 }),
+    oak: () => ({ map: MMG.tex('planks', { color: '#6e4526', n: 22, flecks: true }), roughness: .34, envMap: ENV(), envMapIntensity: .3 }),
+    darkFloor: () => ({ map: MMG.tex('planks', { color: '#3e2616', n: 24 }), roughness: .3, envMap: ENV(), envMapIntensity: .32 }),
     pine: () => ({ map: MMG.tex('planks', { color: '#a77a4c', n: 16, size: 3.5, knotty: .45 }), roughness: .7 }),
     engawa: () => ({ map: MMG.tex('planks', { color: '#7b5a3a', n: 14, size: 2, nails: false }), roughness: .3, envMap: ENV(), envMapIntensity: .25 }),
-    parquet: () => ({ map: MMG.tex('parquet', { color: '#6a4226' }), roughness: .4, envMap: ENV(), envMapIntensity: .2 }),
+    parquet: () => ({ map: MMG.tex('parquet', { color: '#553420' }), roughness: .3, envMap: ENV(), envMapIntensity: .32 }),
     tatami: () => ({ map: MMG.tex('tatami'), roughness: .9 }),
     carpetRed: () => ({ map: MMG.tex('carpet', { color: '#5e1a1d' }), roughness: 1 }),
     carpetGreen: () => ({ map: MMG.tex('carpet', { color: '#1f3b30', pattern: 'rgba(220,200,140,.2)' }), roughness: 1 }),
@@ -1019,18 +1182,25 @@ window.MMG = window.MMG || {};
     tileEncaustic: () => ({ map: MMG.tex('floorTile', { pattern: 'encaustic', size: 1.6 }), roughness: .35, envMap: ENV(), envMapIntensity: .2 }),
     terrazzo: () => ({ map: MMG.tex('floorTile', { pattern: 'terrazzo', size: 1 }), roughness: .2, envMap: ENV(), envMapIntensity: .35 }),
     marbleChecker: () => ({ map: MMG.tex('floorTile', { pattern: 'marble', n: 4, size: 2.4, grout: '#6a645a' }), roughness: .12, envMap: ENV(), envMapIntensity: .5 }),
-    herringbone: () => ({ map: MMG.tex('herringbone', { color: '#6e4528' }), roughness: .38, envMap: ENV(), envMapIntensity: .22 }),
+    herringbone: () => ({ map: MMG.tex('herringbone', { color: '#583621' }), roughness: .3, envMap: ENV(), envMapIntensity: .32 }),
     hearthTile: () => ({ map: MMG.tex('hearth'), roughness: .35 }),
     // 墙
-    stucco: () => ({ map: MMG.tex('plaster', { color: '#e7e0cf' }), roughness: .95 }),
-    plasterWhite: () => ({ map: MMG.tex('plaster', { color: '#f1ede3' }), roughness: .9 }),
+    stucco: () => ({ map: MMG.tex('plaster', { color: '#c4b594' }), roughness: .95 }),
+    plasterWhite: () => ({ map: MMG.tex('plaster', { color: '#cdbf9f' }), roughness: .9 }),
     plasterSand: () => ({ map: MMG.tex('plaster', { color: '#c9b48e', sand: 1, straw: true }), roughness: .98 }),
     plasterDark: () => ({ map: MMG.tex('plaster', { color: '#4a4440', sand: .5 }), roughness: .95 }),
-    wpRed: () => ({ map: MMG.tex('wallpaper', { color: '#5b2b2b', motif: 'damask', pattern: 'rgba(255,200,150,.13)' }), roughness: .85 }),
-    wpGreen: () => ({ map: MMG.tex('wallpaper', { color: '#2e4a3c', motif: 'morris', pattern: 'rgba(230,210,150,.2)' }), roughness: .85 }),
-    wpBlue: () => ({ map: MMG.tex('wallpaper', { color: '#2d3b57', motif: 'stripe', pattern: 'rgba(220,200,160,.2)' }), roughness: .85 }),
-    wpCream: () => ({ map: MMG.tex('wallpaper', { color: '#b9a47e', motif: 'sprig', wood: '#5a3a22' }), roughness: .85 }),
-    wpPlum: () => ({ map: MMG.tex('wallpaper', { color: '#45283f', motif: 'pomegranate', pattern: 'rgba(230,200,150,.14)' }), roughness: .85 }),
+    // 通高木镶板（洋馆的书房、图书室、大厅、走廊）
+    panelWalnut: () => ({ map: MMG.tex('panel', { color: '#472a19', above: '#33302a' }), roughness: .46, envMap: ENV(), envMapIntensity: .16 }),
+    panelOak: () => ({ map: MMG.tex('panel', { color: '#6a4628', above: '#4a3f2c' }), roughness: .5, envMap: ENV(), envMapIntensity: .14 }),
+    panelMahog: () => ({ map: MMG.tex('panel', { color: '#4f2218', above: '#3a2826' }), roughness: .4, envMap: ENV(), envMapIntensity: .2 }),
+    wpAcanthus: () => ({ map: MMG.tex('wallpaper', { color: '#6e3430', motif: 'damask', img: 'acanthus' }), roughness: .85 }),
+    wpPeacock: () => ({ map: MMG.tex('wallpaper', { color: '#4a6068', motif: 'damask', img: 'peacock' }), roughness: .85 }),
+    wpTulipRose: () => ({ map: MMG.tex('wallpaper', { color: '#566470', motif: 'damask', img: 'tuliprose' }), roughness: .85 }),
+    wpRed: () => ({ map: MMG.tex('wallpaper', { color: '#7a4238', motif: 'damask', img: 'marigold', pattern: 'rgba(255,200,150,.09)' }), roughness: .85 }),
+    wpGreen: () => ({ map: MMG.tex('wallpaper', { color: '#5a7058', motif: 'damask', img: 'windrush', pattern: 'rgba(230,210,150,.08)' }), roughness: .85 }),
+    wpBlue: () => ({ map: MMG.tex('wallpaper', { color: '#3a5262', motif: 'damask', img: 'tulip', pattern: 'rgba(220,200,160,.1)' }), roughness: .85 }),
+    wpCream: () => ({ map: MMG.tex('wallpaper', { color: '#b29c70', motif: 'sprig', wood: '#5a3a22' }), roughness: .85 }),
+    wpPlum: () => ({ map: MMG.tex('wallpaper', { color: '#56506a', motif: 'pomegranate', img: 'snakeshead', pattern: 'rgba(230,200,150,.09)' }), roughness: .85 }),
     clapWhite: () => ({ map: MMG.tex('clapboard', { color: '#e8e4d8' }), roughness: .8 }),
     clapBlue: () => ({ map: MMG.tex('clapboard', { color: '#a9bccb' }), roughness: .8 }),
     clapGreen: () => ({ map: MMG.tex('clapboard', { color: '#a8b89a' }), roughness: .8 }),
@@ -1045,7 +1215,7 @@ window.MMG = window.MMG || {};
     roofRed: () => ({ map: MMG.tex('roofTile', { color: '#6b2a22' }), roughness: .6 }),
     roofGreen: () => ({ map: MMG.tex('roofTile', { color: '#3d5a4c' }), roughness: .6 }),
     // 天花板
-    ceilPlaster: () => ({ map: MMG.tex('plaster', { color: '#ddd5c2' }), roughness: 1, side: THREE.FrontSide }),
+    ceilPlaster: () => ({ map: MMG.tex('plaster', { color: '#a89a7a' }), roughness: 1, side: THREE.FrontSide }),
     ceilWood: () => ({ map: MMG.tex('planks', { color: '#a8875e', n: 7, size: 2.7, nails: false, dark: .25 }), roughness: .9 }),
     ceilCoffer: () => ({ map: MMG.tex('ceiling', {}), roughness: 1 }),
     // 地面
@@ -1067,7 +1237,7 @@ window.MMG = window.MMG || {};
     kiri: wood('#d8c4a0', { spacing: 5, cathedral: .2, dark: .12 }, .7), // 桐
     sugi: wood('#a07850', { spacing: 9, cathedral: 1.2, dark: .3 }, .65), // 杉：天井板
     bamboo: () => ({ map: MMG.tex('wood', { color: '#a89a5a', spacing: 3, cathedral: 0, dark: .15 }), roughness: .55 }),
-    paintCream: () => ({ color: 0xe6dcc4, roughness: .45, envMap: ENV(), envMapIntensity: .15 }),
+    paintCream: () => ({ color: 0xb7a682, roughness: .45, envMap: ENV(), envMapIntensity: .15 }),
     paintGreen: () => ({ color: 0x3a4c3e, roughness: .45, envMap: ENV(), envMapIntensity: .15 }),
     blackLacquer: () => ({ color: 0x120d0b, roughness: .18, envMap: ENV(), envMapIntensity: .7 }),
     redLacquer: () => ({ color: 0x8a1c14, roughness: .22, envMap: ENV(), envMapIntensity: .6 }),
@@ -1116,7 +1286,8 @@ window.MMG = window.MMG || {};
     clothBlue: fab('#2b3a5a', null, { size: .4 }),
     clothIndigo: fab('#1d2742', 'kasuri', { size: .35 }),
     futon: fab('#e8e1d0', null, { size: .4 }),
-    futonRed: fab('#8c2a2a', 'asanoha', { pattern: 'rgba(255,220,200,.28)', size: .5 }),
+    futonRed: () => ({ map: MMG.tex('realCloth', { img: 'indigo', size: .9 }), roughness: .95 }), // 被面：真实的蓝染型染布（键名沿用）
+    futonBrocade: () => ({ map: MMG.tex('realCloth', { img: 'brocade', size: .7 }), roughness: .85 }),
     redCloth: () => ({ color: 0x9a2020, roughness: .9 }),
     heri: () => ({ color: 0x1b2620, roughness: .8 }),
     // 纸、瓷、杂项
@@ -1127,7 +1298,7 @@ window.MMG = window.MMG || {};
     marbleBlack: () => ({ map: MMG.tex('marble', { color: '#1c1a1a', cloud: '#3a3634', vein: '#c8c0b0' }), roughness: .12, envMap: ENV(), envMapIntensity: .5 }),
     marbleGreen: () => ({ map: MMG.tex('marble', { color: '#2a4a3a', cloud: '#10241a', vein: '#d8e0d0' }), roughness: .12, envMap: ENV(), envMapIntensity: .5 }),
     black: () => ({ color: 0x101010, roughness: .8 }),
-    white: () => ({ color: 0xf0f0ea, roughness: .55 }),
+    white: () => ({ color: 0xcfc6ae, roughness: .55 }),
     plant: () => ({ color: 0x2f5a2a, roughness: .7 }),
     leafD: () => ({ color: 0x35602c, roughness: .7, side: THREE.DoubleSide }),
     globeMap: () => ({ map: MMG.tex('globe'), roughness: .5, userData: { localUV: true } }),
@@ -1163,6 +1334,8 @@ window.MMG = window.MMG || {};
     DEF['book' + i] = () => ({ map: MMG.tex('spine', { color: c, label: l }), roughness: .7, userData: { localUV: true } });
   });
 
+  // 发光的灯罩、灯泡、火焰：不投影（否则带阴影的主灯会被自己的灯罩整个罩住）
+  const NOCAST = new Set(['lampShade', 'lampWarm', 'lampPaper', 'greenShade', 'fire', 'ember', 'washi']);
   MMG.mat = function (key) {
     if (MAT[key]) return MAT[key];
     let p;
@@ -1170,17 +1343,23 @@ window.MMG = window.MMG || {};
     else if (/^#[0-9a-f]{6}$/i.test(key)) p = { color: new THREE.Color(key), roughness: .8 };
     else { console.warn('[mat] unknown', key); p = { color: 0xff00ff }; }
     const ud = p.userData; delete p.userData;
+    if (p.map && !p.normalMap && !p.transparent && MMG.LOOK && MMG.LOOK.on) { const n = normalOf(p.map); if (n) p.normalMap = n; }
     const m = new THREE.MeshStandardMaterial(p);
     m.name = key;
     if (ud) Object.assign(m.userData, ud);
+    if (NOCAST.has(key)) m.userData.noCast = true;
+    if (MMG.look) MMG.look.patch(m);
     return (MAT[key] = m);
   };
   MMG.hasMat = key => !!DEF[key];
+  /* 登记新材质（别的文件里用）：fn 返回 MeshStandardMaterial 的参数；已有的 key 不覆盖 */
+  MMG.matDef = (key, fn) => { if (!DEF[key]) DEF[key] = fn; };
   /* 本地 UV 的材质（贴图不按世界坐标平铺） */
   MMG.localMat = function (key, map, extra) {
     if (MAT['L:' + key]) return MAT['L:' + key];
     const m = new THREE.MeshStandardMaterial(Object.assign({ map, roughness: .8 }, extra || {}));
     m.userData.localUV = true;
+    if (MMG.look) MMG.look.patch(m);
     return (MAT['L:' + key] = m);
   };
   MMG.envTex = ENV;
