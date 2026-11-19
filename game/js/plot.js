@@ -57,7 +57,7 @@ window.MMG = window.MMG || {};
   const VERIFY_LIE = ['{by}是这么说的？不对，根本就没有这回事。', '奇怪，这件事我一点也不记得了。{by}为什么要这么说呢？', '没有的事。那段时间，我根本就没有见过{by}。'];
 
   /* ---------- 外貌 → 目击描述 ---------- */
-  const styleOf = look => /kimono|furisode|haori|hakama|yukata|kindaichi|kappogi|monk/.test(look.outfit) ? '和服' : /dress|maid|sailor/.test(look.outfit) ? '洋装' : /trench|inverness|cassock|labcoat|cape|thief/.test(look.outfit) ? '长外套' : '西装';
+  const styleOf = look => /kimono|furisode|haori|hakama|yukata|kindaichi|kappogi|monk/.test(look.outfit) ? '和服' : /dress|maid|sailor/.test(look.outfit) ? '洋装' : /trench|inverness|detective|cassock|labcoat|cape|thief/.test(look.outfit) ? '长外套' : '西装';
   const genderOf = p => p.gender === 'f' ? '女人' : '男人';
 
   MMG.plot = {

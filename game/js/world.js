@@ -795,7 +795,21 @@ window.MMG = window.MMG || {};
       // 第一人称：别人从镜头里穿过时暂时隐去（否则衣服、头发会贴着镜头糊成一大块）
       if (this.view === 'fp' && !this.cam.cine) {
         const cp = this.camera.position;
-        Object.values(this.chars).forEach(ch => { if (ch === pl.ch || !ch.person || !ch.person.npc) return; const r = ch.root.position, dy = cp.y - r.y; if (/^dead/.test(ch.pose || '')) { ch.root.visible = true; return; } ch.root.visible = !(dy > -.2 && dy < 2.1 && Math.hypot(cp.x - r.x, cp.z - r.z) < .42); });
+        // 只画看得见的人（MMG.CHAR_CULL = false 关掉）：同一房间、隔两道门以内的房间、12 米以内、同在室外，或一里一外且 18 米以内（隔着门窗）；
+        // 隔着墙在别处的人不画，也不投影。过场与俯瞰视角能同时看到很多房间，不做这个判断
+        const cull = MMG.CHAR_CULL !== false, out = r => !r || r.outdoor, pr = cull ? kit.roomAt(pl.pos.x, pl.pos.z, pl.pos.y) : null, pid = pr ? pr.id : '@out';
+        if (cull && this._visFor !== pid) {
+          this._visFor = pid; const S = this._visSet = new Set();
+          if (pr) { S.add(pid); let fr = [pid]; for (let d = 0; d < 2; d++) { const nx = []; fr.forEach(id => { const rm = kit.roomById[id]; ((rm && rm.links) || []).forEach(l => { const o = l.a === id ? l.b : l.a; if (o !== '@ext' && !S.has(o)) { S.add(o); nx.push(o); } }); }); fr = nx; } }
+        }
+        Object.values(this.chars).forEach(ch => {
+          if (ch === pl.ch || !ch.person || !ch.person.npc) return;
+          const r = ch.root.position, dy = cp.y - r.y, d = Math.hypot(cp.x - r.x, cp.z - r.z);
+          let see = true;
+          if (cull && d >= 12) { const cr = kit.roomAt(r.x, r.z, r.y); see = (cr && this._visSet.has(cr.id)) || (out(pr) && out(cr)) || (out(pr) !== out(cr) && d < 18); }
+          if (/^dead/.test(ch.pose || '')) { ch.root.visible = see; return; }
+          ch.root.visible = see && !(dy > -.2 && dy < 2.1 && d < .42);
+        });
       } else Object.values(this.chars).forEach(ch => { if (ch !== pl.ch) ch.root.visible = true; });
       kit.anim.forEach(f => f(this.t));
       kit.fires.forEach((f, i) => f.children.forEach((m, k) => { m.scale.y = .8 + Math.sin(this.t * 14 + k * 2 + i) * .25 + Math.random() * .1; m.rotation.y = this.t * 2 + k; }));
@@ -1473,7 +1487,7 @@ window.MMG = window.MMG || {};
       bx.imageSmoothingEnabled = false; bx.drawImage(sm, 0, 0, W, H); url = big.toDataURL('image/png');
     } else url = renderer.domElement.toDataURL('image/png');
     scene.remove(ch.root);
-    ch.root.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
+    ch.root.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.skeleton) m.skeleton.dispose(); } });
     return url;
   };
 

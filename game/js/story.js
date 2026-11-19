@@ -230,6 +230,11 @@ window.MMG = window.MMG || {};
     if (L.outfit === 'kimonoM') L.colors = { kimono: rng.pick(['#2f3a3a', '#3a3030', '#2a2e3a', '#4a4236']) };
     if (L.outfit === 'dress') L.colors = { dress: rng.pick(['#3a4a6a', '#4a3a5a', '#2e4a4a', '#5a4a3a']) };
     if (L.outfit === 'suit' || L.outfit === 'suitGrey') L.colors = { tie: rng.pick(['#6b1f24', '#1f2a44', '#2a3b2a', '#5a4a1a']) };
+    // 两个固定搭配的人物（char-cast.js：藏青细条纹西装的绅士、紫紺麻叶纹和服的女性）：每案至多各出现一次。
+    // 用单独的随机流，不动原来的分配
+    const r2 = MMG.rng((C.seed || '') + '|v2cast|' + p.pid);
+    if (!f && /^(suit|suitGrey)$/.test(L.outfit) && L.age !== 'old' && !C._gent && r2() < .4) { C._gent = true; Object.assign(L, { outfit: 'gentleman', hair: 'sidepart', glasses: L.glasses || 'gold', beard: 'mustache', build: 'slim' }); delete L.colors; }
+    if (f && L.outfit === 'kimonoF' && L.age !== 'old' && !C._kimLady && r2() < .5) { C._kimLady = true; Object.assign(L, { outfit: 'kimonoLady', hair: 'updo', build: 'slim' }); delete L.colors; }
     return L;
   }
   function watsonLook(C, w, wt, rng) {
@@ -248,7 +253,8 @@ window.MMG = window.MMG || {};
   MMG.detectiveLook = function (id, g) {
     const f = g === 'f';
     const L = {
-      genius: { outfit: 'inverness', hat: 'deerstalker', hair: f ? 'long' : 'side', stern: true },
+      // 名侦探：男女各按一张设计图专门建模（char-detective.js）
+      genius: f ? { outfit: 'detectiveF', hat: 'deerstalker2', hair: 'longhair', age: 'young', build: 'slim' } : { outfit: 'detective', hat: 'deerstalker2', hair: 'tousled', age: 'young', build: 'slim' },
       armchair: { outfit: 'sweater', hair: 'grey', age: 'old', glasses: 'gold' },
       marple: { outfit: 'kimonoF', colors: { kimono: '#4a4a5a', obi: '#2a2a2e' }, hair: 'grey', age: 'old', glasses: 'gold' },
       priest: { outfit: 'cassock', hair: 'short', glasses: 'black' },
