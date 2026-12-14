@@ -71,8 +71,8 @@ window.MMG = window.MMG || {};
   }
   // 哪些元素用哪种边框（全部挂在 body.retro 下；后面的组覆盖前面的组）
   const USE = {
-    sheet: ['.modal-box', '#scrSetup .title-inner', '#scrArchive .title-inner', '#scrHowto .title-inner', '#scrSettings .title-inner', '#loading .ld-box'],
-    slip: ['.fm', '#dialogue', '.hud-obj', '.prompt', '#lockHint', '.cine-card:not(.center)', '.toast', '.pause-confirm'],
+    sheet: ['.modal-box', '#scrSetup .title-inner', '#scrArchive .title-inner', '#scrSaves .title-inner', '#scrHowto .title-inner', '#scrSettings .title-inner', '#loading .ld-box'],
+    slip: ['.fm', '.ach-pop', '#dialogue', '.hud-obj', '.prompt', '#lockHint', '.cine-card:not(.center)', '.toast', '.pause-confirm'],
     slipHi: ['.fm:hover'],
     bark: ['.label .bark'],
     mini: ['#minimap'],
@@ -132,6 +132,16 @@ window.MMG = window.MMG || {};
     document.querySelectorAll('.loc[data-id] canvas').forEach(c => MMG.drawLocArt && MMG.drawLocArt(c, c.parentNode.dataset.id));
   };
   addEventListener('resize', () => { if (R.on && builtFor !== Math.max(1, Math.round(UI_SCALE * (window.devicePixelRatio || 1)))) MMG.setRetroUI(true); });
-  const init = () => MMG.setRetroUI(RETRO_UI);
+  /* 英文版：像素字体（中文字库）里的弯引号是全角宽，英文里显得很空；显示时换成直引号 */
+  MMG.pxQuotes = s => (R.on && MMG.lang === 'en') ? String(s).replace(/[‘’]/g, "'").replace(/[“”]/g, '"') : s;
+  const QRE = /[‘’“”]/;
+  const fixNode = n => { if (n.nodeType === 3) { if (QRE.test(n.nodeValue)) n.nodeValue = MMG.pxQuotes(n.nodeValue); } else if (n.nodeType === 1 && n.tagName !== 'SCRIPT' && n.tagName !== 'STYLE') { const w = document.createTreeWalker(n, NodeFilter.SHOW_TEXT); let t; while ((t = w.nextNode())) if (QRE.test(t.nodeValue)) t.nodeValue = MMG.pxQuotes(t.nodeValue); } };
+  const watchQuotes = () => {
+    if (MMG.lang !== 'en' || !window.MutationObserver) return;
+    new MutationObserver(ms => { if (!R.on) return; ms.forEach(m => { if (m.type === 'characterData') fixNode(m.target); else m.addedNodes.forEach(fixNode); }); })
+      .observe(document.body, { childList: true, subtree: true, characterData: true });
+    fixNode(document.body);
+  };
+  const init = () => { MMG.setRetroUI(RETRO_UI); watchQuotes(); };
   if (document.body) init(); else document.addEventListener('DOMContentLoaded', init);
 })();

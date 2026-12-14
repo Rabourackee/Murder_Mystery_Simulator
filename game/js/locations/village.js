@@ -35,9 +35,18 @@ MMG.LOC = MMG.LOC || {};
   };
   JX.bar = (kit, a, b, w, h, mat, o = {}) => {
     const L = len3(a, b); if (L < 1e-3) return;
-    const g = new THREE.BoxGeometry(w, h, L);
+    // 粗的梁、桁带倒角（棱上有一道柔光）；细的垂木、格子保持锐利，省三角形
+    const g = Math.min(w, h) >= .1 && !o.sharp && MMG.boxGeo ? MMG.boxGeo(w, h, L) : new THREE.BoxGeometry(w, h, L);
     kit.add(orient(g, a, b), mat, o);
   };
+  /* 挤出的轮廓板：pts 在 f 的局部 XY 平面上，厚 d（以 z 为中心），用于鬼瓦、悬鱼等 */
+  const slab = (f, pts, d, mat, x, y, z, o) => {
+    const sh = new THREE.Shape(pts.map(p => new THREE.Vector2(p[0], p[1])));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: d, bevelEnabled: false, curveSegments: 4 });
+    g.translate(0, 0, -d / 2);
+    return f.geom(g, mat, x, y, z, o);
+  };
+  JX.slab = slab;
   /* 任意三角形 / 多边形面片（双面） */
   JX.tris = (kit, pts, mat, o = {}) => {
     const pos = [];
@@ -52,19 +61,30 @@ MMG.LOC = MMG.LOC || {};
   /* 鬼瓦：f 的局部 +z 指向屋外 */
   JX.oni = (f, s, mat, o) => {
     mat = mat || '#34363b';
-    const L = Object.assign({}, o);
-    f.box(.5 * s, .42 * s, .14 * s, mat, 0, 0, 0, L);
-    f.cyl(.25 * s, .25 * s, .14 * s, mat, 0, .42 * s, -.07 * s, Object.assign({ rx: PI / 2, seg: 10 }, L));
-    [-1, 1].forEach(k => f.box(.07 * s, .2 * s, .12 * s, mat, k * .25 * s, .5 * s, 0, Object.assign({ rz: -k * .35 }, L)));
-    f.cyl(.07 * s, .07 * s, .05 * s, mat, 0, .38 * s, .07 * s, Object.assign({ rx: PI / 2, seg: 8 }, L));
+    const L = Object.assign({}, o), dk = '#2a2c30';
+    // 足元（两侧的鳍脚）+ 盾形的鬼面板 + 肩上的云纹卷 + 额头的角 + 珠 + 顶上伸出的鸟衾
+    f.box(.66 * s, .13 * s, .15 * s, mat, 0, 0, 0, L);
+    slab(f, [[-.27, .1], [.27, .1], [.3, .34], [.24, .52], [.1, .63], [0, .66], [-.1, .63], [-.24, .52], [-.3, .34]].map(p => [p[0] * s, p[1] * s]), .12 * s, mat, 0, 0, 0, L);
+    slab(f, [[-.19, .16], [.19, .16], [.21, .34], [.15, .48], [0, .56], [-.15, .48], [-.21, .34]].map(p => [p[0] * s, p[1] * s]), .05 * s, dk, 0, 0, .07 * s, L); // 凸起的面
+    [-1, 1].forEach(k => {
+      f.cyl(.085 * s, .085 * s, .13 * s, mat, k * .31 * s, .2 * s, -.065 * s, Object.assign({ rx: PI / 2, seg: 8 }, L)); // 云纹卷
+      f.box(.06 * s, .2 * s, .1 * s, mat, k * .2 * s, .56 * s, 0, Object.assign({ rz: -k * .42, sharp: true }, L));        // 角
+      f.sphere(.035 * s, mat, k * .09 * s, .4 * s, .1 * s, Object.assign({ seg: 6, seg2: 4 }, L));                          // 眼
+    });
+    f.cyl(.065 * s, .065 * s, .06 * s, mat, 0, .27 * s, .085 * s, Object.assign({ rx: PI / 2, seg: 8 }, L));               // 珠
+    f.cyl(.07 * s, .075 * s, .36 * s, mat, 0, .66 * s, -.1 * s, Object.assign({ rx: PI / 2 - .22, seg: 8 }, L));           // 鸟衾
+    f.cyl(.085 * s, .085 * s, .03 * s, dk, 0, .66 * s + .345 * s * Math.sin(.22), -.1 * s + .345 * s * Math.cos(.22), Object.assign({ rx: PI / 2 - .22, seg: 8 }, L));
   };
   /* 悬鱼：f 的局部 +z 指向屋外 */
   JX.gegyo = (f, s, o) => {
     const L = Object.assign({}, o);
-    f.box(.36 * s, .42 * s, .05 * s, 'darkTimber', 0, -.42 * s, 0, L);
-    f.box(.24 * s, .2 * s, .06 * s, 'darkTimber', 0, -.6 * s, 0, Object.assign({ rz: PI / 4 }, L));
-    f.cyl(.09 * s, .09 * s, .03 * s, 'gold', 0, -.22 * s, .02 * s, Object.assign({ rx: PI / 2, seg: 10 }, L));
-    [-1, 1].forEach(k => f.sphere(.035 * s, 'gold', k * .1 * s, -.34 * s, .03 * s, Object.assign({ seg: 6, seg2: 4 }, L)));
+    // 蕪悬鱼：肩、两侧的卷（人字形的刳形）、收尖的下垂；两侧各一片鳍；中央六叶与樽口
+    const body = [[-.19, 0], [.19, 0], [.2, -.2], [.27, -.3], [.25, -.42], [.15, -.4], [.19, -.52], [.1, -.62], [.04, -.6], [0, -.76], [-.04, -.6], [-.1, -.62], [-.19, -.52], [-.15, -.4], [-.25, -.42], [-.27, -.3], [-.2, -.2]];
+    slab(f, body.map(p => [p[0] * s, p[1] * s]), .064 * s, 'darkTimber', 0, 0, 0, L);
+    [-1, 1].forEach(k => slab(f, [[.19, -.03], [.42, -.1], [.5, -.2], [.4, -.19], [.34, -.27], [.27, -.22], [.2, -.2]].map(p => [k * p[0] * s, p[1] * s]), .035 * s, 'darkTimber', 0, 0, 0, L));
+    f.cyl(.1 * s, .1 * s, .03 * s, 'darkTimber', 0, -.2 * s, .028 * s, Object.assign({ rx: PI / 2, seg: 6 }, L));   // 六叶
+    f.cyl(.045 * s, .05 * s, .07 * s, 'gold', 0, -.2 * s, .05 * s, Object.assign({ rx: PI / 2, seg: 8 }, L));       // 樽口
+    for (let k = 0; k < 6; k++) { const a = k * PI / 3 + PI / 6; f.sphere(.022 * s, 'gold', Math.cos(a) * .075 * s, -.2 * s + Math.sin(a) * .075 * s, .06 * s, Object.assign({ seg: 5, seg2: 3 }, L)); }
   };
 
   /* ---------- 屋顶 ---------- */
@@ -221,7 +241,15 @@ MMG.LOC = MMG.LOC || {};
     const ang = Math.atan(sl);
     const snowD = o.snow ? (o.snowBack != null ? o.snowBack : .85) : Infinity;
     const cov = (p) => !R.ok(p) || covered(kit, R, p[0], p[1], p[2]);
-    const row = (a, b) => R.parts(a, b).forEach(([p, q]) => { if (!cov(p) || !cov(q)) JX.rod(kit, p, q, rr, tileMat, Object.assign({ seg: 5 }, L)); });
+    // 丸瓦列；檐口一端（a）没有被裁掉、也没被别的屋顶盖住时，加一枚轩丸瓦（巴瓦）的圆当
+    const row = (a, b) => R.parts(a, b).forEach(([p, q]) => {
+      if (cov(p) && cov(q)) return;
+      JX.rod(kit, p, q, rr, tileMat, Object.assign({ seg: 5 }, L));
+      if (len3(p, a) < .01 && !cov(p)) {
+        const Lr = len3(a, b), t0 = -.03 / Lr, t1 = .035 / Lr;
+        JX.rod(kit, lerp3(a, b, t0), lerp3(a, b, t1), rr + .022, '#34373c', Object.assign({ seg: 7 }, L));
+      }
+    });
     /* 1. 丸瓦列 */
     [-1, 1].forEach(sg => { // 长边两坡
       const ve = sg < 0 ? V0 : V1;
@@ -262,8 +290,9 @@ MMG.LOC = MMG.LOC || {};
       for (const [s0, s1] of segs) {
         const m = pt((s0 + s1) / 2, 0, y);
         if (cov(m)) continue;
-        JX.rod(kit, pt(s0, -.02, y + .02), pt(s1, -.02, y + .02), .075, tileMat, Object.assign({ seg: 6 }, L));
-        JX.bar(kit, pt(s0, .03, y - .08), pt(s1, .03, y - .08), .05, .2, 'darkTimber', L);
+        JX.bar(kit, pt(s0, -.012, y + .012), pt(s1, -.012, y + .012), .04, .085, tileMat, L);            // 轩平瓦的垂（瓦当之间的一条瓦唇）
+        JX.bar(kit, pt(s0, .1, y - .02), pt(s1, .1, y - .02), .2, .03, '#3a2a1d', L);                // 广小舞（压在垂木头上的檐板）
+        JX.bar(kit, pt(s0, .03, y - .1), pt(s1, .03, y - .1), .05, .15, 'darkTimber', L);                 // 鼻隐
         if (o.gutter && E.long) JX.rod(kit, pt(s0, -.12, y - .2), pt(s1, -.12, y - .2), .065, 'bamboo', Object.assign({ seg: 6 }, L));
         if (o.snow) { // 雪止金具 + 积雪的檐口厚度
           JX.bar(kit, pt(s0, snowD - .12, y + sl * (snowD - .12) + .08), pt(s1, snowD - .12, y + sl * (snowD - .12) + .08), .025, .1, 'iron', L);
@@ -278,7 +307,7 @@ MMG.LOC = MMG.LOC || {};
           JX.bar(kit, a, b, .07, .08, 'darkTimber', L);
         }
         // 軒桁（墙线外侧的桁）
-        const a = pt(Math.min(ov, Lx / 2), ov - .044, y + sl * ov - .32), b = pt(Math.max(Lx - ov, Lx / 2), ov - .044, y + sl * ov - .32); // 比墙线外移 6mm：桁的侧面不与墙面共面
+        const a = pt(Math.min(ov, Lx / 2), ov - .058, y + sl * ov - .32), b = pt(Math.max(Lx - ov, Lx / 2), ov - .058, y + sl * ov - .32); // 桁的外侧面比墙面（半厚 0.13）再出 8mm、比小壁（0.124）出 14mm：三者都不共面
         R.parts(a, b).forEach(([p, q]) => { if (!cov(lerp3(p, q, .5))) JX.bar(kit, p, q, .16, .2, 'darkTimber', L); });
       }
       if (o.icicles && o.rng) {
@@ -352,6 +381,8 @@ MMG.LOC = MMG.LOC || {};
         // 妻壁（白漆喰 + 木连格子）
         const xw = xg + si * .14, yb = y + sl * (half - e + .14), ew = e - .14;
         JX.tris(kit, [P(xw, yb, vc - ew), P(xw, top - .05, vc), P(xw, yb, vc + ew)], o.gableMat || 'plasterWhite', L);
+        // 铺了野地板的屋顶：从屋里（吹拔）看妻壁的背面是一片熏黑的板，不是被太阳照亮的白漆喰
+        if (o.soffit) { const ewi = (top - .19 - yb) / sl; if (ewi > .2) JX.tris(kit, [P(xw + si * .03, yb, vc - ewi), P(xw + si * .03, top - .19, vc), P(xw + si * .03, yb, vc + ewi)], o.soffit, L); }
         for (let k = -3; k <= 3; k++) {
           const v = vc + k * ew / 4, hh = top - .05 - sl * Math.abs(v - vc) - yb;
           if (hh > .1) JX.bar(kit, P(xw - si * .026, yb, v), P(xw - si * .026, yb + hh, v), .04, .04, 'darkTimber', L); // 离妻壁面 6mm
@@ -361,6 +392,7 @@ MMG.LOC = MMG.LOC || {};
         [-1, 1].forEach(sv => {
           const a = P(xg - si * .04, top - .02, vc), b = P(xg - si * .04, yh - .1, vc + sv * (e + .12));
           JX.bar(kit, [a[0], a[1] - .14, a[2]], [b[0], b[1] - .14, b[2]], .07, .3, 'darkTimber', L);
+          JX.bar(kit, [a[0], a[1] - .27, a[2]], [b[0], b[1] - .27, b[2]], .086, .05, '#3a2a1d', Object.assign({ sharp: true }, L)); // 眉（破风板下缘的一道线脚）
           JX.bar(kit, [a[0], a[1] + .1, a[2]], [b[0], b[1] + .1, b[2]], .22, .14, tileMat, L);
           const ry = Math.atan2(b[0] - a[0], b[2] - a[2]);
           if (!o.snow) JX.oni(kit.f.sub(b[0], b[1] + .03, b[2], ry), .5, null, L);
@@ -376,6 +408,7 @@ MMG.LOC = MMG.LOC || {};
         [-1, 1].forEach(sv => {
           const a = P(ue + si * .04, top + .02, vc), b = P(ue + si * .04, y - .08, vc + sv * (half + .05));
           JX.bar(kit, [a[0], a[1] - .14, a[2]], [b[0], b[1] - .14, b[2]], .07, .3, 'darkTimber', L);
+          JX.bar(kit, [a[0], a[1] - .27, a[2]], [b[0], b[1] - .27, b[2]], .086, .05, '#3a2a1d', Object.assign({ sharp: true }, L)); // 眉
           JX.rod(kit, [a[0], a[1] + .02, a[2]], [b[0], b[1] + .02, b[2]], .07, tileMat, Object.assign({ seg: 6 }, L));
         });
         if (o.gegyo !== false) { const g = P(ue + si * .08, top - .2, vc); JX.gegyo(kit.f.sub(g[0], g[1], g[2], R.ax ? si * PI / 2 : (si > 0 ? 0 : PI)), .8, L); }
@@ -387,7 +420,7 @@ MMG.LOC = MMG.LOC || {};
     for (let yy = ytop; yy > gy + .25; yy -= .2) kit.f.cyl(.05, .025, .09, 'brass', x, yy - .09, z, Object.assign({ seg: 6 }, L));
     kit.f.cyl(.006, .006, ytop - gy, 'iron', x, gy, z, Object.assign({ seg: 3 }, L));
     kit.f.cyl(.2, .17, .14, 'stoneGrey', x, gy, z, { seg: 9 });
-    kit.f.cyl(.15, .15, .01, 'water', x, gy + .13, z, { seg: 9, cast: false });
+    kit.f.cyl(.15, .15, .012, 'water', x, gy + .134, z, { seg: 9, cast: false }); // 水面比石钵顶高 6mm（以前齐平）
   };
 
   /* ---------- 小壁：墙顶到屋檐下缘之间的空隙 ---------- */
@@ -531,6 +564,17 @@ MMG.LOC = MMG.LOC || {};
   JX.hisashi = (f, w, d, y, o = {}) => {
     const a = .32, L = o.layer ? { layer: o.layer } : {};
     f.box(w, .05, d, 'kawara', 0, y, d / 2, Object.assign({ rx: a }, L));
+    {
+      const sa = Math.sin(a), ca = Math.cos(a), tile = '#3b3e44';
+      const at = (n, t) => [y + sa * d / 2 - sa * t + ca * n, d / 2 - ca * d / 2 + ca * t + sa * n]; // 沿坡 t、法向 n → [y, z]
+      // 丸瓦列 + 两端的袖瓦 + 靠墙的雨押え + 板下的垂木
+      const nr = Math.max(2, Math.round(w / .27));
+      for (let i = 0; i < nr; i++) { const x = -w / 2 + w * (i + .5) / nr, p = at(.05, .02); f.cyl(.036, .036, d - .02, tile, x, p[0], p[1], Object.assign({ rx: PI / 2 + a, seg: 5 }, L)); }
+      [-1, 1].forEach(s => { const p = at(-.005, d / 2); f.box(.07, .085, d + .02, tile, s * (w / 2 + .01), p[0], p[1], Object.assign({ rx: a, sharp: true }, L)); });
+      f.box(w + .1, .07, .06, 'darkTimber', 0, y + sa * d / 2 + .03, .03, L);
+      const nk = Math.max(2, Math.round(w / .4));
+      for (let i = 0; i <= nk; i++) { const x = -w / 2 + .06 + (w - .12) * i / nk, p = at(-.045, d / 2); f.box(.045, .05, d - .06, 'darkTimber', x, p[0], p[1], Object.assign({ rx: a, sharp: true }, L)); }
+    }
     f.box(w + .04, .09, .1, '#3b3e44', 0, y - Math.sin(a) * d / 2 - .02, d - .02, L);
     f.box(w + .02, .12, .03, 'darkTimber', 0, y - Math.sin(a) * d / 2 - .1, d - .03, L);
     const ya = y - Math.sin(a) * d * .5 - .1; // 腕木（水平）+ 方杖（斜撑）
@@ -559,6 +603,18 @@ MMG.LOC = MMG.LOC || {};
 (function () {
   const PI = Math.PI;
   const P = MMG.P, D = MMG.D, R = MMG.ROOMS, JX = MMG.JX;
+  const PK = MMG.PK || {};
+
+  /* ---- 村落专用的材质（贴图用到时才生成） ---- */
+  if (MMG.matDef) {
+    MMG.matDef('vSmoke', () => ({ map: MMG.tex('wood', { color: '#261b13', spacing: 8, dark: .35 }), roughness: .78 }));                 // 被炉烟熏黑的梁柱
+    MMG.matDef('vSusu', () => ({ map: MMG.tex('wood', { color: '#3b2a1c', spacing: 3, cathedral: 0, dark: .3 }), roughness: .88 }));     // 熏黑的野地板、煤竹
+    MMG.matDef('vTsuchi', () => ({ map: MMG.tex('plaster', { color: '#8c7556', sand: 1, straw: true }), roughness: 1 }));               // 剥落处露出的荒壁
+    MMG.matDef('vStraw', () => ({ map: MMG.tex('wood', { color: '#b39c62', spacing: 2, cathedral: 0, dark: .25 }), roughness: 1 }));     // 稻草、藁绳、苇
+    MMG.matDef('vNamako', () => ({ map: MMG.tex('ground', { color: '#3e4145', dot: '#000000', blob: 6, size: 1.5, noise: 14 }), roughness: .7 })); // 海鼠壁的平瓦
+    MMG.matDef('vShikkui', () => ({ map: MMG.tex('plaster', { color: '#e6e1d4' }), roughness: .85 }));                                   // 土藏的厚漆喰（略旧）
+    MMG.matDef('vKama', () => ({ map: MMG.tex('plaster', { color: '#2f2a27', sand: .4 }), roughness: .7 }));                             // 竈的黑漆喰
+  }
 
   /* ---- 村落专用的房间陈设 ---- */
   R.nando = (kit, room, ctx) => { // 纳户：储物的暗间
@@ -571,11 +627,22 @@ MMG.LOC = MMG.LOC || {};
 
   /* ---- 小物 ---- */
   function jizo(f, bib) {
-    f.box(.5, .12, .4, 'mossStone', 0, 0, 0);
-    f.cyl(.13, .16, .45, 'stoneGrey', 0, .12, 0, { seg: 8 });
-    f.sphere(.12, 'stoneGrey', 0, .68, 0, { seg: 8 });
-    if (bib) { f.cone(.17, .2, 'redCloth', 0, .38, .02, { seg: 8, rx: PI }); f.sphere(.125, 'redCloth', 0, .75, -.015, { seg: 8, seg2: 4, sy: .55 }); }
-    f.sphere(.04, 'stoneGrey', 0, .44, .12, { seg: 5, seg2: 4 }); // 合掌的手
+    f.box(.46, .1, .38, 'mossStone', 0, 0, 0);
+    if (PK.lt) {
+      PK.lt(f, [[0, 0], [.17, 0], [.18, .03], [.15, .06], [.13, .07], [0, .07]], 'stoneGrey', 0, .1, 0, { seg: 10 });                                             // 莲台
+      PK.lt(f, [[0, 0], [.125, 0], [.135, .05], [.13, .2], [.115, .34], [.1, .4], [.075, .44], [.05, .46], [0, .46]], 'stoneGrey', 0, .17, 0, { seg: 10 });        // 身：衣摆略张开，肩往里收
+      PK.lt(f, [[0, 0], [.05, 0], [.085, .03], [.1, .09], [.098, .14], [.08, .19], [.04, .215], [0, .22]], 'stoneGrey', 0, .615, 0, { seg: 10 });                  // 头
+      [-1, 1].forEach(s => f.sphere(.022, 'stoneGrey', s * .1, .72, 0, { sx: .5, sy: 1.9, seg: 5, seg2: 4 }));                                                    // 垂到肩上的长耳
+      f.box(.07, .1, .05, 'stoneGrey', 0, .43, .095, { rx: -.2 });                                                                                                 // 合掌的手
+      if (bib) {
+        PK.lt(f, [[.139, .4], [.14, .46], [.122, .56], [.086, .615], [.08, .61], [.116, .555], [.133, .46], [.133, .405]], 'redCloth', 0, 0, 0, { seg: 12, phi: -1.2, arc: 2.4 }); // 围兜：围着胸前的一片红布
+        PK.lt(f, [[.106, 0], [.109, .03], [.096, .08], [.06, .115], [0, .125], [0, .11], [.055, .1], [.09, .07], [.1, .03], [.1, 0]], 'redCloth', 0, .735, 0, { seg: 10 });    // 毛线帽
+        f.sphere(.022, 'redCloth', 0, .865, 0, { seg: 5, seg2: 4 });
+      }
+    } else {
+      f.cyl(.13, .16, .45, 'stoneGrey', 0, .12, 0, { seg: 8 }); f.sphere(.12, 'stoneGrey', 0, .68, 0, { seg: 8 });
+      if (bib) { f.cone(.17, .2, 'redCloth', 0, .38, .02, { seg: 8, rx: PI }); f.sphere(.125, 'redCloth', 0, .75, -.015, { seg: 8, seg2: 4, sy: .55 }); }
+    }
     f.cyl(.03, .025, .04, 'porcelain', -.14, .12, .14, { seg: 6 }); f.cyl(.02, .02, .05, 'redCloth', .12, .12, .12);
   }
   function hokora(kit, f) { // 路边的小祠
@@ -603,25 +670,20 @@ MMG.LOC = MMG.LOC || {};
   }
 
   /* ---- 贴图：海鼠壁、家纹、道标 ---- */
-  let namakoM = null;
-  function namako() { // 黑灰平瓦斜铺 + 隆起的白漆喰接缝（贴图 0.6m 一格）
-    if (namakoM) return namakoM;
-    const c = document.createElement('canvas'); c.width = c.height = 256;
-    const x = c.getContext('2d');
-    x.fillStyle = '#e9e4d8'; x.fillRect(0, 0, 256, 256);
-    x.save(); x.translate(128, 128); x.rotate(PI / 4);
-    const s = 181 / 2;
-    for (let i = -2; i <= 1; i++) for (let j = -2; j <= 1; j++) {
-      const g = x.createLinearGradient(i * s, j * s, i * s + s, j * s + s);
-      g.addColorStop(0, '#5a5c60'); g.addColorStop(1, '#2f3134');
-      x.fillStyle = g; x.fillRect(i * s + 9, j * s + 9, s - 18, s - 18);
+  /* 海鼠壁：黑灰的平瓦斜铺，接缝上是真的隆起来的半圆漆喰条（以前只是一张贴图）。
+     wf 的局部 +z 朝外；板面中心 x = m，宽 ww，底 y0，高 h，板的中心 z = zc（厚 10cm，背面埋进墙里） */
+  function namako(kit, wf, ww, h, m, y0, zc) {
+    wf.box(ww, h, .1, 'vNamako', m, y0, zc, { sharp: true });
+    const zf = zc + .05, d = .32, xl = m - ww / 2, R = .024;
+    const rod = (x0, ya, x1, yb, dz) => { const p = wf.world(x0, ya, zf + dz), q = wf.world(x1, yb, zf + dz); JX.rod(kit, [p.x, p.y, p.z], [q.x, q.y, q.z], R, 'vShikkui', { seg: 5, open: true, cast: false }); };
+    for (let c = -h + d / 2; c < ww; c += d) {
+      // 右上斜（x = c + t, y = t）与左上斜（x = c + h − t, y = t）两组，各自裁到板面之内
+      const a0 = Math.max(0, -c), a1 = Math.min(h, ww - c);
+      if (a1 - a0 > .05) rod(xl + c + a0, y0 + a0, xl + c + a1, y0 + a1, 0);
+      const b0 = Math.max(0, c + h - ww), b1 = Math.min(h, c + h);
+      if (b1 - b0 > .05) rod(xl + c + h - b0, y0 + b0, xl + c + h - b1, y0 + b1, .006);
     }
-    x.restore();
-    for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${Math.random() < .5 ? '0,0,0' : '255,255,255'},.05)`; x.fillRect(Math.random() * 256, Math.random() * 256, 2, 2); }
-    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    t.repeat.set(1 / .6, 1 / .6);
-    namakoM = new THREE.MeshStandardMaterial({ map: t, roughness: .6 }); namakoM.name = 'namako';
-    return namakoM;
+    rod(xl, y0 + .02, xl + ww, y0 + .02, .003);
   }
   function crestTex(kind) {
     const key = 'crest' + kind;
@@ -658,7 +720,7 @@ MMG.LOC = MMG.LOC || {};
     const x = c.getContext('2d');
     x.fillStyle = '#7d786e'; x.fillRect(0, 0, 96, 384);
     for (let i = 0; i < 500; i++) { x.fillStyle = `rgba(${Math.random() < .5 ? '0,0,0' : '255,255,255'},.08)`; x.fillRect(Math.random() * 96, Math.random() * 384, 3, 3); }
-    x.font = 'bold 40px "Shippori Mincho", serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.font = 'bold 40px ' + MMG.BRUSH; x.textAlign = 'center'; x.textBaseline = 'middle';
     lines.forEach((ln, li) => [...ln].forEach((ch, i) => {
       const cx = lines.length > 1 ? (li ? 28 : 68) : 48, cy = 36 + i * 46;
       x.fillStyle = 'rgba(255,255,255,.18)'; x.fillText(ch, cx + 1.5, cy + 1.5);
@@ -683,15 +745,31 @@ MMG.LOC = MMG.LOC || {};
     }
     f.box(L, .44, .44, '#55524b', 0, -.05, 0); // 石缝的暗底
     f.box(L, DOBE_H - .435, .32, 'plasterSand', 0, .415, 0);
-    f.box(L + .012, .5, .33, '#8f7b5e', 0, .41, 0); // 下部溅泥（两端比墙身多出 6mm，底面不与墙身共面）
+    f.box(L + .012, .5, .34, '#8f7b5e', 0, .41, 0); // 下部溅泥（两端比墙身多出 6mm、两面各出 10mm，远看也不与墙身打架）
     // 每隔一段的控柱（贯穿墙身的木柱头）与一道水平的瓦带
     for (let s = -L / 2 + 1.8; s < L / 2 - .5; s += 3.6) [-1, 1].forEach(k => f.box(.14, DOBE_H - .9, .03, 'darkTimber', s, .85, k * .165));
     [-1, 1].forEach(k => f.box(L, .05, .04, '#3b3e44', 0, 1.2, k * .17));
     // 剥落处露出的土与草筋
     for (let k = 0; k < L / 3; k++) {
       const s = (rng() - .5) * (L - 1), side = rng() < .5 ? -1 : 1;
-      f.box(.25 + rng() * .5, .15 + rng() * .35, .02, '#7a6044', s, .75 + rng() * .9, side * .165);
+      const pw = .25 + rng() * .5, ph = .15 + rng() * .35, py = .75 + rng() * .9; // （随机数的次序与以前相同）
+      // 漆喰剥落成不规则的一块，露出里面的荒壁；大块的还看得见竹小舞
+      const hh = i => { const v = Math.sin((ax + bz) * 7.3 + k * 3.1 + i * 12.9898) * 43758.5453; return v - Math.floor(v); };
+      const pts = []; for (let i = 0; i < 9; i++) { const a = i / 9 * PI * 2, q = .5 + .5 * hh(i); pts.push([Math.cos(a) * pw / 2 * q, ph / 2 + Math.sin(a) * ph / 2 * q]); }
+      JX.slab(f, pts, .02, 'vTsuchi', s, py, side * .171, { cast: false });
+      if (pw > .48) {
+        for (let j = 0; j < 3; j++) f.box(pw * .5, .014, .008, 'vSusu', s, py + ph * (.28 + j * .2), side * .185, { cast: false, sharp: true });
+        for (let j = -1; j <= 1; j++) f.box(.014, ph * .55, .008, 'vSusu', s + j * pw * .16, py + ph * .22, side * .193, { cast: false, sharp: true });
+      }
     }
+    // 墙脚：雨水溅起的苔痕（贴着石垣的一条不规则的暗绿）
+    for (let s = -L / 2 + .4; s < L / 2 - .4; s += 1.7) [-1, 1].forEach(k => {
+      const v = Math.sin((ax + az) * 3.7 + s * 5.1 + k) * 43758.5453, q = v - Math.floor(v);
+      if (q < .55) {
+        const mw = .5 + q, mh = .1 + q * .3;
+        JX.slab(f, [[-mw / 2, 0], [mw / 2, 0], [mw * .46, mh * .35], [mw * .28, mh * .5], [mw * .12, mh], [-mw * .1, mh * .62], [-mw * .3, mh * .85], [-mw * .47, mh * .3]], .012, '#4f5a38', s + q * .5, .41, k * .1745, { cast: false });
+      }
+    });
     // 瓦笠
     const cap = DOBE_H;
     f.box(L, .08, .38, 'darkTimber', 0, cap, 0);
@@ -734,6 +812,9 @@ MMG.LOC = MMG.LOC || {};
         for (let k = 0; k < 5; k++) lf.sphere(.025, 'iron', -s * .07, yy + .05, -.2 - k * .27, { seg: 5, seg2: 4 });
       });
       lf.box(.1, .03, .14, 'iron', 0, .5, -.08); lf.box(.1, .03, .14, 'iron', 0, 2.1, -.08); // 合页
+      for (let k = 1; k < 5; k++) lf.box(.007, 2.44, .012, '#120c08', -s * .0405, .07, -.01 - k * 1.48 / 5, { sharp: true, cast: false }); // 门板的拼缝
+      [.35, 1.25, 2.15].forEach(yy => lf.box(.014, .086, .3, 'iron', -s * .073, yy + .007, -.2, { sharp: true }));                           // 八双金物（合页一侧的铁皮）
+      hozo(f.sub(s * 1.7, .91, .16, 0), .06, .09, 'darkTimber');                                                                          // 贯的榫头穿出本柱，打着鼻栓
       if (s > 0) { lf.box(.09, 1.4, .03, '#1a120c', -s * .045, .2, -.4); lf.box(.09, 1.4, .03, '#1a120c', -s * .045, .2, -1.15); lf.box(.09, .03, .78, '#1a120c', -s * .045, 1.6, -.78); } // 潜り戸
       kit.seg(x + s * 1.47 * S, z - .16 * S, x + s * 1.47 * S, z - 1.64 * S, .06);
     });
@@ -817,42 +898,33 @@ MMG.LOC = MMG.LOC || {};
     f.sphere(.15, 'linen', 0, 1.7, 0, { seg: 8 }); f.box(.12, .015, .01, 'black', 0, 1.72, .14);
     f.cone(.34, .16, 'hay', 0, 1.8, 0, { seg: 10 });
   }
-  /* ---- 柿树：落叶后的枝条挂着橙色的果实 ---- */
-  function kakiTree(kit, x, z, rng) {
-    const f = kit.f.sub(x, 0, z, rng() * 6);
-    f.cyl(.11, .17, 2.0, 'bark', 0, 0, 0, { seg: 7 });
-    const tips = [];
-    for (let k = 0; k < 6; k++) {
-      const a = k / 6 * PI * 2 + rng() * .5, r = 1.0 + rng() * .9, h = 2.5 + rng() * 1.3;
-      const p0 = f.world(0, 1.7 + rng() * .4, 0), p1 = f.world(Math.cos(a) * r, h, Math.sin(a) * r);
-      JX.rod(kit, [p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z], .05, 'bark', { r2: .025, seg: 5 });
-      for (let j = 0; j < 2; j++) {
-        const b = a + (rng() - .5) * 1.4, p2 = [p1.x + Math.cos(b) * .7, p1.y + .2 + rng() * .5, p1.z + Math.sin(b) * .7];
-        JX.rod(kit, [p1.x, p1.y, p1.z], p2, .022, 'bark', { r2: .01, seg: 4 }); tips.push(p2, [(p1.x + p2[0]) / 2, (p1.y + p2[1]) / 2, (p1.z + p2[2]) / 2]);
-      }
-      tips.push([p1.x, p1.y, p1.z]);
-    }
-    tips.forEach(p => {
-      if (rng() < .5) kit.f.sphere(.32 + rng() * .25, '#6a5a2a', p[0], p[1] + .1, p[2], { seg: 6, seg2: 4, sy: .55 }); // 残叶
-      for (let j = 0; j < 2; j++) if (rng() < .75) kit.f.sphere(.065, '#d8701c', p[0] + (rng() - .5) * .4, p[1] - .12 - rng() * .2, p[2] + (rng() - .5) * .4, { seg: 7, seg2: 5, sy: .85 });
-    });
-    for (let j = 0; j < 4; j++) kit.f.sphere(.06, '#c4601a', x + (rng() - .5) * 2.4, .04, z + (rng() - .5) * 2.4, { seg: 6, seg2: 4, sy: .7, cast: false });
-    kit.circle(x, z, .3);
-  }
   /* ---- 吊瓶井（滑车 + 两只水桶）与洗场 ---- */
   function tsurube(kit, x, z, ry) {
     const f = kit.f.sub(x, 0, z, ry);
-    f.cyl(.62, .66, .72, 'stoneGrey', 0, 0, 0, { seg: 14, open: true }); f.cyl(.5, .5, .72, 'mossStone', 0, 0, 0, { seg: 14, open: true });
-    f.torus(.57, .07, 'stoneGrey', 0, .72, 0, { rx: PI / 2, seg: 14 });
+    // 井筒：两圈错缝的石块（每块略有出入），里面是长了苔的井壁与黑沉沉的水面
+    for (let c = 0; c < 2; c++) for (let i = 0; i < 9; i++) {
+      const a = (i + c * .5) / 9 * PI * 2, q = ((i * 7 + c * 3) % 5) * .008;
+      f.box(.42, .345 + (c ? .03 : 0), .17 + q, c ? 'stoneGrey' : 'mossStone', Math.sin(a) * (.565 + q / 2), c * .345, Math.cos(a) * (.565 + q / 2), { ry: a, bevel: .02 });
+    }
+    f.cyl(.5, .5, .72, 'mossStone', 0, 0, 0, { seg: 14, open: true });
     f.cyl(.5, .5, .02, '#0a0d10', 0, .35, 0, { seg: 14 });
-    f.box(1.1, .04, .42, 'lightWood', 0, .76, -.3); // 半边井盖
-    [-1, 1].forEach(s => f.box(.12, 2.35, .12, 'darkTimber', s * .78, 0, 0));
+    f.box(1.1, .04, .42, 'lightWood', 0, .722, -.3); [-.4, .4].forEach(x => f.box(.06, .03, .4, 'lightWood', x, .76, -.3)); // 半边井盖与两根桟
+    // 井架：两根柱、冠木（两端穿出，打着鼻栓）、方杖；冠木下吊着带槽的木滑车
+    [-1, 1].forEach(s => {
+      f.box(.13, 2.35, .13, 'darkTimber', s * .78, 0, 0); f.box(.3, .1, .3, 'stoneGrey', s * .78, -.02, 0);
+      const p = f.world(s * .72, 1.72, 0), q = f.world(s * .36, 2.24, 0); JX.bar(kit, [p.x, p.y, p.z], [q.x, q.y, q.z], .06, .08, 'darkTimber');
+      hozo(f.sub(s * .86, 2.31, 0, s * PI / 2), .07, .1, 'darkTimber');
+    });
     f.box(1.8, .12, .14, 'darkTimber', 0, 2.25, 0);
-    f.cyl(.15, .15, .06, 'lightWood', .03, 2.02, 0, { rz: PI / 2, seg: 12 }); f.cyl(.02, .02, .3, 'iron', .15, 2.05, 0, { rz: PI / 2, seg: 4 });
-    f.box(.04, .08, .2, 'iron', 0, 2.1, 0);
-    f.cyl(.008, .008, 1.25, 'rope', 0, .85, .15, { seg: 3 }); f.cyl(.008, .008, 1.7, 'rope', 0, .32, -.15, { seg: 3 });
-    D.oke(f.sub(.25, .76, .15)); D.oke(f.sub(0, .2, -.15));
-    f.box(1.0, .06, 1.0, 'kawara', 0, 2.38, 0, { rx: .3 }); // 小屋顶（防落叶）
+    f.box(.03, .16, .1, 'iron', 0, 2.1, 0, { sharp: true });
+    if (PK.lt) PK.lt(f, [[0, -.035], [.15, -.035], [.155, -.02], [.12, 0], [.155, .02], [.15, .035], [0, .035]], 'lightWood', 0, 2.02, 0, { rz: PI / 2, seg: 14 });
+    else f.cyl(.15, .15, .06, 'lightWood', .03, 2.02, 0, { rz: PI / 2, seg: 12 });
+    f.cyl(.014, .014, .14, 'iron', .07, 2.02, 0, { rz: PI / 2, seg: 5 });
+    f.cyl(.009, .009, 1.17, 'rope', 0, .85, .135, { seg: 4 }); f.cyl(.009, .009, 1.7, 'rope', 0, .32, -.135, { seg: 4 });
+    D.oke(f.sub(.3, .722, .48)); D.oke(f.sub(0, .2, -.15));
+    // 小屋顶（防落叶）：两坡的杉板，压着桟与栋木
+    [-1, 1].forEach(s => { f.box(1.5, .025, .62, 'sugi', 0, 2.5, s * .27, { rx: s * .42 }); [-.6, 0, .6].forEach(x => f.box(.05, .03, .62, 'darkTimber', x, 2.523, s * .27, { rx: s * .42, sharp: true })); });
+    f.box(1.6, .07, .09, 'darkTimber', 0, 2.6, 0); [-.5, .5].forEach(x => f.box(.07, .28, .07, 'darkTimber', x, 2.37, 0));
     f.box(1.6, .1, 1.2, 'stoneGrey', 1.4, 0, .2); D.oke(f.sub(1.2, .1, .3)); f.cyl(.35, .3, .14, 'hinoki', 1.6, .1, 0, { seg: 12 });
     const p = f.world(0, 0, 0); kit.circle(p.x, p.z, .75);
     const q = f.world(1.4, 0, .2); kit.circle(q.x, q.z, .55);
@@ -864,7 +936,7 @@ MMG.LOC = MMG.LOC || {};
     f.box(.7, 1.7, .04, '#4a3626', -.1, .12, .61); f.box(.04, .04, .1, 'iron', .2, 1.0, .64);
     f.box(.3, .2, .03, 'paperOld', .2, 1.7, .61); for (let k = 0; k < 4; k++) f.box(.015, .2, .04, 'darkTimber', .1 + k * .07, 1.7, .63); // 小窗
     f.box(1.6, .06, 1.7, 'kawara', 0, 2.25, 0, { rx: .22 });
-    f.box(1.6, .06, .5, '#3b3e44', 0, 2.08, .82);
+    f.box(1.62, .06, .5, '#3b3e44', 0, 2.08, .82);
     f.cyl(.13, .12, .2, 'porcelain', .82, 1.0, .3, { seg: 10 }); f.cyl(.006, .006, .4, 'rope', .82, 1.2, .3, { seg: 3 }); // 吊手水
     f.block(1.3, 1.3);
   }
@@ -903,27 +975,50 @@ MMG.LOC = MMG.LOC || {};
     const w = n * .9 + .25;
     f.block(w, .95);
     MMG.searchSpot(f, 'stove', { y: .5, z: .5, label: '竈' });
-    f.box(w + .04, .14, .99, 'darkTimber', 0, 0, 0);            // 脚下的木框
-    f.box(w, .64, .95, 'plasterDark', 0, .1, 0);                 // 灶身
-    f.box(w + .08, .07, 1.03, 'stoneGrey', 0, .74, 0);           // 灶面压边
-    for (let k = 0; k < n; k++) {
-      const x = -w / 2 + .58 + k * .9, r = k === n - 1 ? .26 : .32;
-      f.cyl(r + .06, r + .06, .03, 'castIron', x, .8, -.03, { seg: 16 });      // 釜的鍔
-      f.sphere(r, 'castIron', x, .78, -.03, { sy: .55, seg: 14, seg2: 6 });   // 釜
-      f.cyl(r + .02, r + .02, .05, 'keyaki', x, .9, -.03, { seg: 16 });        // 木盖
-      f.box(r * 1.2, .05, .07, 'keyaki', x, .95, -.03);
-      f.box(.36, .32, .03, 'black', x, .14, .47);                              // 焚口
-      f.cyl(.18, .18, .03, 'black', x, .46, .47, { rx: PI / 2, seg: 10, sy: .6 });
-      f.box(.26, .06, .02, 'ember', x, .17, .482, { cast: false });
-      D.firewood(f.sub(x + .1, 0, .75), 3);
+    const xs = []; for (let k = 0; k < n; k++) xs.push(-w / 2 + .58 + k * .9);
+    f.box(w + .04, .1, .99, 'stoneGrey', 0, 0, 0);                          // 石的台基
+    f.box(w, .64, .7, 'vKama', 0, .1, -.125, { bevel: .03 });               // 灶身（后半）
+    { // 灶身的前脸：一整块黑漆喰，底边挖出一个个拱形的焚口（焚口是真的凹进去的）
+      const sh = new THREE.Shape(), mw = .17, hw = w / 2 - .012;
+      sh.moveTo(-hw, 0);
+      xs.forEach(x => { sh.lineTo(x - mw, 0); sh.lineTo(x - mw, .2); sh.absarc(x, .2, mw, PI, 0, true); sh.lineTo(x + mw, 0); });
+      sh.lineTo(hw, 0); sh.lineTo(hw, .628); sh.lineTo(-hw, .628); sh.closePath();
+      const g = new THREE.ExtrudeGeometry(sh, { depth: .226, bevelEnabled: true, bevelSize: .012, bevelThickness: .012, bevelSegments: 1, curveSegments: 5 });
+      f.geom(g, 'vKama', 0, .1, .237);
     }
+    f.box(w + .08, .07, 1.03, 'stoneGrey', 0, .74, 0);           // 灶面压边
+    xs.forEach((x, k) => {
+      const r = k === n - 1 ? .26 : .32;
+      if (PK.lt) {
+        PK.lt(f, [[r + .03, 0], [r + .11, 0], [r + .11, .03], [r + .05, .05], [r + .03, .05]], 'vKama', x, .81, -.03, { seg: 16 });                 // 釜口的泥圈
+        PK.lt(f, [[r * .9, 0], [r + .075, 0], [r + .075, .018], [r, .03], [r * .98, .1], [r * .9, .135], [r * .94, .15], [r * .8, .15], [r * .8, .1]], 'castIron', x, .835, -.03, { seg: 16 }); // 羽釜：鍔、上身、卷口
+        PK.lt(f, [[0, 0], [r * .93, 0], [r * .93, .045], [0, .045]], 'keyaki', x, .975, -.03, { seg: 14 });                                         // 厚木盖
+      } else { f.cyl(r + .06, r + .06, .03, 'castIron', x, .8, -.03, { seg: 16 }); f.cyl(r + .02, r + .02, .05, 'keyaki', x, .9, -.03, { seg: 16 }); }
+      [-1, 1].forEach(s => f.box(.055, .05, r * 1.6, 'keyaki', x + s * r * .34, 1.02, -.03));                                                       // 盖上的两根下驮
+      // 焚口里面：熏黑的膛、灰、炭火、两根露在外面的柴
+      f.box(.33, .36, .012, 'black', x, .1, .244, { sharp: true, cast: false });
+      f.box(.32, .02, .22, 'ash', x, .1, .36, { sharp: true, cast: false });
+      for (let j = 0; j < 4; j++) f.cyl(.025, .03, .1, j % 2 ? 'ember' : 'coal', x - .08 + j * .05, .125, .3 + (j % 2) * .05, { rz: PI / 2 - .3, ry: j * 1.3, seg: 5, cast: false });
+      f.box(.24, .04, .1, 'ember', x, .115, .29, { cast: false, sharp: true });
+      f.cyl(.03, .035, .46, 'bark', x - .05, .13, .28, { rx: PI / 2 + .04, ry: .12, seg: 6 }); f.cyl(.028, .03, .4, 'bark', x + .06, .135, .3, { rx: PI / 2 + .03, ry: -.2, seg: 6 });
+      D.firewood(f.sub(x + .1, 0, .75), 3);
+    });
+    f.cyl(.2, .24, .012, 'ash', xs[0] + .05, .004, .7, { seg: 9, sz: .65, cast: false }); // 焚口前扒出来的一摊灰
     // 吹火竹、火箸
     f.cyl(.02, .02, .7, 'bamboo', -w / 2 - .12, 0, .42, { rz: .25, seg: 5 });
     f.cyl(.008, .008, .5, 'iron', -w / 2 - .2, 0, .5, { rz: .15, seg: 4 });
     // 荒神棚：灶后墙上的小神棚，供着松枝与火伏的护符
-    f.box(.8, .04, .3, 'hinoki', 0, 2.25, -.35); f.box(.04, .2, .25, 'hinoki', -.3, 2.05, -.35); f.box(.04, .2, .25, 'hinoki', .3, 2.05, -.35);
-    f.box(.3, .25, .18, 'hinoki', 0, 2.29, -.38); f.cone(.22, .1, 'hinoki', 0, 2.54, -.38, { seg: 4, ry: PI / 4, sz: .6 });
-    [-.25, .25].forEach(x => { f.cyl(.03, .04, .1, 'porcelain', x, 2.29, -.3, { seg: 8 }); f.cyl(.006, .006, .25, 'plantDark', x, 2.37, -.3, { seg: 3 }); f.sphere(.05, 'plantDark', x, 2.6, -.3, { seg: 5, seg2: 3 }); });
+    { const K = MMG.PK; // 神棚：棚板与雕成云形的腕木；宫形（台阶、两扇小门、切妻屋顶、千木与鲣木）；注连绳；两只榊立（瓷瓶里插着成簇的榊叶）、水玉与小皿
+      K.wb(f, .84, .03, .32, 'hinoki', 0, 2.25, -.34); [-1, 1].forEach(e => K.ex(f, [[0, 0], [.26, 0], [.26, -.03], [.16, -.06], [.08, -.14], [.03, -.2], [0, -.2]], .03, 'hinoki', e * .32, 2.25, -.5, { ry: -Math.PI / 2 }));
+      K.wb(f, .34, .03, .2, 'hinoki', 0, 2.28, -.37); K.wb(f, .28, .025, .16, 'hinoki', 0, 2.31, -.38); K.wb(f, .24, .2, .14, 'hinoki', 0, 2.335, -.39);
+      [-1, 1].forEach(e => { K.wb(f, .1, .16, .008, 'hinoki', e * .053, 2.35, -.316); f.sphere(.005, 'brassAged', e * .012, 2.43, -.31, { seg: 4, seg2: 3 }); });
+      [-1, 1].forEach(e => K.wb(f, .2, .012, .2, 'hinoki', e * .085, 2.535, -.39, { rz: -e * .55 }));                                              // 屋顶两坡
+      [-1, 1].forEach(z => [-1, 1].forEach(e => K.wb(f, .012, .16, .012, 'hinoki', e * .04, 2.57, -.39 + z * .09, { rz: e * .55 })));            // 千木
+      [-.05, 0, .05].forEach(z => f.cyl(.011, .011, .07, 'hinoki', .035, 2.615, -.39 + z, { rz: Math.PI / 2, seg: 6 }));                         // 鲣木
+      K.sw(f, [[-.2, 2.52, -.3, .008], [0, 2.5, -.3, .011], [.2, 2.52, -.3, .008]], 'hay', { seg: 5 }); [-.1, 0, .1].forEach(x => K.wb(f, .02, .05, .002, 'paper', x, 2.44, -.298));
+      [-.3, .3].forEach((x, q) => { K.lt(f, [[0, 0], [.022, 0], [.03, .03], [.026, .07], [.012, .09], [.016, .1], [0, .1]], 'porcelain', x, 2.28, -.28, { seg: 8 });
+        f.cyl(.003, .003, .22, 'bark', x, 2.38, -.28, { seg: 3 }); [[2.42, 4, .8], [2.48, 4, .7], [2.54, 4, .65], [2.59, 3, 1.0]].forEach(([y, n, el], j) => K.tuft(f, x, y, -.28, n, .055, .016, { el, salt: 40 + q * 7 + j, cast: false })); }); // 榊：一层层的叶
+      K.lt(f, [[0, 0], [.018, 0], [.026, .02], [.014, .04], [.014, .046], [0, .046]], 'porcelain', -.12, 2.28, -.26, { seg: 8 }); K.lt(f, [[0, 0], [.014, 0], [.028, .01], [0, .006]], 'porcelain', .12, 2.28, -.26, { seg: 8 }); }
     D.ofuda(f.sub(0, 0, -.47), 1.8);
     const p = f.world(0, .3, .7); kit.lamp(p.x, p.y, p.z, { color: 0xff7a30, intensity: 2.2, range: 4.5, flicker: true });
   }
@@ -953,25 +1048,48 @@ MMG.LOC = MMG.LOC || {};
   function mizuya(f, era) {
     f.block(1.5, .52);
     MMG.searchSpot(f, 'cabinet', { y: .9, z: .28, w: 1.5, drawer: true, label: '水屋箪笥' });
-    f.box(1.5, .86, .5, 'keyaki', 0, 0, 0); f.box(1.54, .05, .54, 'darkTimber', 0, .86, 0);
-    f.box(1.46, .96, .42, 'keyaki', 0, .91, -.03); f.box(1.52, .06, .46, 'darkTimber', 0, 1.87, -.03);
-    for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
-      const x = -.36 + c * .72, y = .08 + r * .38;
-      f.box(.66, .32, .015, '#4a2e1c', x, y, .255); f.box(.12, .025, .02, 'iron', x, y + .15, .27);
-    }
-    [-.36, .36].forEach(x => {
-      f.box(.68, .82, .01, era.id === 'taisho' ? 'shoji' : 'glass', x, .98, .19, { cast: false }); // 离柜体正面 5mm
-      f.box(.7, .03, .03, 'darkTimber', x, 1.39, .19);
+    const wb = PK.wb || ((ff, w, h, d, mat, x, y, z, oo) => ff.box(w, h, d, mat, x, y, z, oo));
+    const glassy = era.id !== 'taisho';
+    // 下台：柜体 + 正面的框（竖梃通长、横档夹在中间）；上排三只抽屉，下面两扇舞良户（横桟的板门）
+    f.box(1.5, .86, .46, 'keyaki', 0, 0, -.02, { sharp: true });
+    [-.73, .73].forEach(x => wb(f, .04, .86, .04, 'keyaki', x, 0, .23));
+    [[0, .06], [.56, .035], [.825, .035]].forEach(([y, h]) => wb(f, 1.42, h, .04, 'keyaki', 0, y, .23));
+    wb(f, .04, .5, .04, 'keyaki', 0, .06, .23);
+    [-.485, 0, .485].forEach((x, c) => { if (PK.drawer) PK.drawer(f, c === 1 ? .448 : .438, .218, 'keyaki', x, .601, .216, { metal: 'iron', lock: false }); });
+    [-.245, .245].forEach(x => wb(f, .03, .23, .034, 'keyaki', x, .595, .227));
+    [-.365, .365].forEach((x, i) => {
+      wb(f, .67, .48, .02, 'keyaki', x, .07, .224);
+      for (let k = 0; k < 7; k++) wb(f, .67, .014, .012, '#4a2e1c', x, .1 + k * .066, .238, { sharp: true });
+      f.cyl(.016, .016, .01, 'iron', x + (i ? -.27 : .27), .3, .245, { rx: PI / 2, seg: 8 });   // 引手
     });
-    for (let k = 0; k < 6; k++) f.cyl(.06, .045, .05, k % 2 ? 'porcelain' : 'celadon', -.6 + k * .24, 1.0, 0, { seg: 8 });
-    for (let k = 0; k < 4; k++) f.box(.22, .03, .22, k % 2 ? 'blueWhite' : 'porcelain', -.5 + k * .33, 1.42 + (k % 2) * .03, -.02);
+    f.box(1.54, .05, .54, 'darkTimber', 0, .86, 0);
+    // 上台：敞着的柜体（侧板、背板、搁板、顶），正面两扇错开的拉门：昭和是玻璃，大正是纸
+    [-1, 1].forEach(s => wb(f, .03, .96, .42, 'keyaki', s * .715, .91, -.03));
+    wb(f, 1.4, .96, .02, 'keyaki', 0, .91, -.23); wb(f, 1.4, .025, .355, 'keyaki', 0, 1.38, -.0425); wb(f, 1.4, .02, .355, 'keyaki', 0, .912, -.0425); // 搁板前缘止于拉门之后
+    f.box(1.52, .06, .46, 'darkTimber', 0, 1.87, -.03);
+    [-.345, .345].forEach((x, i) => {
+      const z = .15 + i * .022, dw = .72, dh = .94;
+      [-1, 1].forEach(s => wb(f, .035, dh, .02, 'keyaki', x + s * (dw / 2 - .0175), .92, z));
+      [.92, .92 + dh - .035].forEach(y => wb(f, dw - .07, .035, .02, 'keyaki', x, y, z));
+      wb(f, dw - .07, .016, .016, 'keyaki', x, 1.385, z, { sharp: true }); wb(f, .016, dh - .07, .008, 'keyaki', x, .955, z, { sharp: true });
+      f.box(dw - .06, dh - .06, .004, glassy ? 'glass' : 'shoji', x, .95, z - .004, { cast: false, sharp: true });
+    });
+    // 柜里的碗碟（隔着玻璃看得见）
+    for (let k = 0; k < 6; k++) f.cyl(.06, .045, .05, k % 2 ? 'porcelain' : 'celadon', -.56 + k * .225, .932, -.02, { seg: 8 });
+    for (let k = 0; k < 4; k++) { const x = -.5 + k * .33; for (let j = 0; j < 2 + k % 2; j++) f.cyl(.1, .06, .016, k % 2 ? 'blueWhite' : 'porcelain', x, 1.405 + j * .016, -.03, { seg: 10 }); }
+    f.cyl(.07, .08, .2, 'celadon', .52, .932, -.1, { seg: 9 }); f.cyl(.05, .07, .04, 'celadon', .52, 1.132, -.1, { seg: 9 });   // 德利形的壶
   }
-  function usuKine(f) { // 臼与杵
-    f.block(.62, .62);
-    f.cyl(.31, .28, .56, 'keyaki', 0, 0, 0, { seg: 14 }); f.cyl(.23, .23, .02, '#2a1d14', 0, .55, 0, { seg: 14 });
-    f.cyl(.315, .315, .04, 'iron', 0, .44, 0, { seg: 14 });
-    const k = f.sub(.34, 0, .1, .3);
-    k.cyl(.025, .025, .95, 'lightWood', 0, 0, 0, { rz: .22, seg: 6 }); k.cyl(.09, .09, .34, 'keyaki', -.2, .9, 0, { rz: PI / 2 + .22, seg: 10 });
+  function usuKine(f) { // 臼与杵：榉木的臼（腰部略收、上口挖成碗形、上下两道铁箍、木纹的年轮顶面），横杵靠在臼边：杵头躺在地上，杵柄斜搭在臼口
+    const K = MMG.PK, m = f.sub(-.24, 0, 0);
+    f.block(1.15, .68);
+    K.lt(m, [[0, 0], [.29, 0], [.305, .03], [.3, .12], [.285, .26], [.29, .38], [.31, .5], [.318, .56], [.27, .565], [.22, .53], [.15, .47], [.07, .44], [0, .435]], 'keyaki', 0, 0, 0, { seg: 20 });
+    [[.1, .3], [.47, .314]].forEach(([y, r]) => K.tor(m, r, .009, 'iron', 0, y, 0, { rx: PI / 2, seg: 20 }));
+    K.tor(m, .295, .006, '#5a3a22', 0, .563, 0, { rx: PI / 2, seg: 20 }); // 口沿被杵磨得发亮的一圈
+    // 横杵：杵头（两端略细、端面包铁）躺在地上，轴线与杵柄垂直；杵柄从杵头中央插出，斜着搭在臼口上
+    const hx = .48, hy = .1;
+    K.lt(f.sub(hx, hy, 0), [[0, -.19], [.085, -.19], [.098, -.15], [.1, 0], [.098, .15], [.085, .19], [0, .19]], 'keyaki', 0, 0, 0, { seg: 14, rx: PI / 2 });
+    [-1, 1].forEach(e => f.cyl(.088, .088, .012, 'iron', hx, hy, e * .186, { rx: PI / 2, seg: 14 }));
+    K.sw(f, [[hx, hy, 0, .024], [.078, .6, 0, .022], [-.145, .87, 0, .02]], 'lightWood', { seg: 7 }); // 中间一点正好压在臼口外缘（x = -.24 + .318，口沿高 .565）
   }
   function tsukemono(f, n) { // 渍物桶：杉木桶 + 竹箍 + 木盖 + 压石
     for (let k = 0; k < n; k++) {
@@ -997,37 +1115,76 @@ MMG.LOC = MMG.LOC || {};
   /* 地炉：炉缘、灰、炭火、五德与铁瓶、自在钩与横木（鱼形）、火棚、弁庆（插着烤鱼的草把） */
   function irori(kit, room, x, z, era, hookTop) {
     const y = room.y, f = kit.f.sub(x, y, z, 0), S = 1.55;
-    [-1, 1].forEach(s => { f.box(S, .055, .13, 'keyaki', 0, 0, s * (S / 2 - .065)); f.box(.13, .055, S - .26, 'keyaki', s * (S / 2 - .065), 0, 0); });
-    f.box(S - .26, .025, S - .26, 'ash', 0, 0, 0, { cast: false });
-    f.box(S - .3, .01, S - .3, '#2a2420', 0, .025, 0, { cast: false, sy: 1 });
-    for (let k = 0; k < 7; k++) f.box(.1 + (k % 3) * .03, .05, .06, k % 2 ? 'coal' : 'ember', -.18 + (k % 4) * .1, .025, -.15 + Math.floor(k / 4) * .16, { ry: k * .9, cast: false });
+    // 炉缘：四根榉木（长的两根通长，短的两根夹在中间），内侧一圈铜板的炉壁
+    const RB = .14, RH = .075, IN = S - 2 * RB - .024;
+    [-1, 1].forEach(s => { f.box(S, RH, RB, 'keyaki', 0, 0, s * (S / 2 - RB / 2)); f.box(RB, RH, S - 2 * RB, 'keyaki', s * (S / 2 - RB / 2), 0, 0); });
+    [-1, 1].forEach(s => { f.box(S - 2 * RB, .05, .012, 'copper', 0, 0, s * (S / 2 - RB - .006), { sharp: true }); f.box(.012, .05, IN, 'copper', s * (S / 2 - RB - .006), 0, 0, { sharp: true }); });
+    // 灰：平铺一层，中央拢成一个浅浅的灰堆，火就生在堆上
+    f.box(IN, .028, IN, '#6a655d', 0, 0, 0, { cast: false, sharp: true });
+    f.sphere(.42, '#5f5a53', 0, .012, 0, { sy: .16, seg: 14, seg2: 6, cast: false });
+    f.cyl(.2, .26, .012, '#3a342e', 0, .068, 0, { seg: 12, cast: false });   // 火床：烧黑的一圈
+    // 炭：烧红的在中间，黑的靠外；三根烧了一半的柴朝中心架着
+    for (let k = 0; k < 11; k++) {
+      const a = k * 2.4, rr = .03 + (k % 5) * .028, hot = k % 3 !== 2;
+      f.cyl(.022 + (k % 3) * .006, .026 + (k % 2) * .006, .09 + (k % 4) * .02, hot ? 'ember' : 'coal', Math.cos(a) * rr, .085 + (k % 2) * .02, Math.sin(a) * rr, { rz: PI / 2 - .25 + (k % 3) * .2, ry: a, seg: 5, cast: false });
+    }
+    [[.9, .34], [-2.3, .3], [2.6, .32]].forEach(([a, L2]) => {
+      f.cyl(.035, .04, L2, 'bark', Math.cos(a) * .1, .13, Math.sin(a) * .1, { rz: PI / 2 + .22, ry: PI - a, seg: 6 });
+      f.cyl(.042, .042, .09, 'coal', Math.cos(a) * .095, .131, Math.sin(a) * .095, { rz: PI / 2 + .22, ry: PI - a, seg: 6, cast: false });
+    });
     // 五德与铁瓶
     f.torus(.17, .015, 'castIron', -.32, .22, .3, { rx: PI / 2, seg: 12 });
     [0, 1, 2].forEach(k => { const a = k * PI * 2 / 3; f.cyl(.012, .012, .22, 'castIron', -.32 + Math.cos(a) * .17, .02, .3 + Math.sin(a) * .17, { seg: 4 }); });
     D.tetsubin(f.sub(-.32, .22, .3));
     // 自在钩：从梁上垂下的竹筒 + 铁钩，横木雕成鲤鱼的样子
     const ht = (hookTop || 4.4) - y;
-    f.cyl(.035, .035, ht - 1.35, 'bamboo', 0, 1.35, 0, { seg: 8 });
-    f.cyl(.01, .01, .7, 'iron', 0, .72, 0, { seg: 4 }); f.torus(.05, .01, 'iron', 0, .7, 0, { seg: 8 });
-    const fish = f.sub(0, 1.48, 0, .4);
-    fish.sphere(.09, 'keyaki', 0, 0, 0, { sx: 2.6, sy: 1, sz: .45, seg: 10, seg2: 6 }); fish.cone(.09, .14, 'keyaki', -.28, -.07, 0, { rz: PI / 2, sz: .3, seg: 6 });
-    fish.sphere(.018, 'black', .17, .02, .04, { seg: 5, seg2: 3 });
-    f.sphere(.17, 'castIron', 0, .45, 0, { sy: .75, seg: 12, seg2: 6 }); f.cyl(.16, .16, .03, 'keyaki', 0, .55, 0, { seg: 12 }); // 吊着的铁锅
-    f.torus(.12, .008, 'iron', 0, .66, 0, { rx: PI / 2, seg: 10, arc: PI });
+    // 自在钩：梁上的藁绳圈 → 煤竹筒（带竹节）→ 铁棒 → 钩；鱼形的横木用绳子吊在筒侧
+    f.cyl(.03, .03, ht - 1.5, 'vSusu', 0, 1.5, 0, { seg: 8 });
+    for (let yy = 1.62; yy < ht - .1; yy += .34) f.cyl(.034, .034, .014, '#2a1d12', 0, yy, 0, { seg: 8 });   // 竹节
+    f.torus(.07, .014, 'vStraw', 0, ht - .05, 0, { seg: 8 });                                             // 挂在梁上的绳圈
+    f.cyl(.009, .009, 1.0, 'iron', 0, .72, 0, { seg: 5 });
+    if (PK.sw) PK.sw(f, [[0, .73, 0, .009], [0, .69, 0, .009], [.03, .655, 0, .009], [.06, .68, 0, .008], [.055, .71, 0, .006]], 'iron', { seg: 4 }); // 钩
+    const fish = f.sub(0, 1.42, 0, .4, .72);
+    if (PK.ex) {
+      const fp = [[.3, 0], [.24, .06], [.1, .1], [-.06, .085], [-.2, .03], [-.3, .09], [-.34, .08], [-.31, 0], [-.34, -.08], [-.3, -.09], [-.2, -.03], [-.06, -.085], [.1, -.1], [.24, -.06]];
+      PK.ex(fish, fp, .05, 'keyaki', .04, 0, .06, { bevel: .008 });
+      PK.ex(fish, [[.02, .09], [.1, .14], [-.02, .15], [-.08, .1]], .02, 'keyaki', .04, 0, .06);          // 背鳍
+      fish.sphere(.016, 'black', .26, .025, .095, { seg: 5, seg2: 3 });
+    }
+    fish.cyl(.006, .006, .3, 'vStraw', -.06, .08, .06, { seg: 3 }); fish.cyl(.006, .006, .3, 'vStraw', .18, .06, .06, { seg: 3, rz: .5 });
+    // 吊着的铁锅：车削的锅身、木盖与提梁
+    if (PK.lt) {
+      PK.lt(f, [[0, 0], [.09, .005], [.16, .05], [.19, .12], [.185, .18], [.165, .2], [.175, .215], [.16, .215], [.15, .2], [0, .2]], 'castIron', 0, .33, 0, { seg: 14 });
+      PK.lt(f, [[0, 0], [.158, 0], [.158, .022], [.03, .03], [.03, .05], [.045, .06], [0, .065]], 'keyaki', 0, .535, 0, { seg: 12 });
+    }
+    if (PK.sw) PK.sw(f, [[-.17, .5, 0, .006], [-.15, .6, 0, .006], [-.07, .665, 0, .006], [0, .68, 0, .006], [.07, .665, 0, .006], [.15, .6, 0, .006], [.17, .5, 0, .006]], 'iron', { seg: 4 });
     // 火棚
-    const hy = 2.55;
-    for (let k = -3; k <= 3; k++) f.box(.04, .04, 1.5, 'bamboo', k * .2, hy, 0);
-    [-1, 1].forEach(s => { f.box(1.5, .07, .07, 'darkTimber', 0, hy - .07, s * .72); f.box(.07, .07, 1.5, 'darkTimber', s * .72, hy - .07, 0); });
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.cyl(.008, .008, ht - hy + .1, 'rope', a * .7, hy, b * .7, { seg: 3 }));
+    const hy = 2.55, HS = 1.56;
+    // 火棚：四根框木（长的通长，短的夹在中间）、下层的煤竹、上层稀疏的横竹，四角用藁绳吊在梁上
+    [-1, 1].forEach(s => { f.box(HS, .08, .08, 'vSmoke', 0, hy - .08, s * (HS / 2 - .04)); f.box(.08, .08, HS - .16, 'vSmoke', s * (HS / 2 - .04), hy - .08, 0); });
+    for (let k = -5; k <= 5; k++) f.cyl(.016, .016, HS - .1, 'vSusu', k * .13, hy - .045, -(HS - .1) / 2, { rx: PI / 2, seg: 5 });
+    for (let k = -2; k <= 2; k++) f.cyl(.016, .016, HS - .1, 'vSusu', -(HS - .1) / 2, hy - .012, k * .3, { rz: -PI / 2, seg: 5 });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => { f.cyl(.011, .011, ht - hy + .1, 'vStraw', a * (HS / 2 - .04), hy - .02, b * (HS / 2 - .04), { seg: 4 }); f.cyl(.022, .022, .05, 'vStraw', a * (HS / 2 - .04), hy - .02, b * (HS / 2 - .04), { seg: 5 }); });
+    // 棚上烘着的东西：一束稻草、两只叠着的笊篱
+    f.cyl(.09, .11, .7, 'vStraw', .1, hy + .1, -.45, { rz: PI / 2, ry: .3, seg: 7 });
+    f.cyl(.2, .14, .07, 'bamboo', .3, hy + .005, .3, { seg: 10 }); f.cyl(.17, .12, .06, 'bamboo', .34, hy + .076, .28, { seg: 10 });
     // 弁庆：草把上插着几串烤鱼
     const bk = f.sub(.95, 0, -.95, 0);
     bk.cyl(.012, .012, ht - 1.9, 'rope', 0, 1.9, 0, { seg: 3 });
-    bk.cyl(.16, .12, .55, 'hay', 0, 1.35, 0, { seg: 10 });
-    for (let k = 0; k < 5; k++) { const a = k * 1.25; bk.cyl(.006, .006, .45, 'bamboo', Math.cos(a) * .12, 1.3, Math.sin(a) * .12, { rz: Math.cos(a) * .5, rx: -Math.sin(a) * .5, seg: 3 }); bk.sphere(.035, '#5a4a3a', Math.cos(a) * .3, 1.62, Math.sin(a) * .3, { sx: .6, sy: 1.8, sz: .5, seg: 6, seg2: 4 }); }
+    // 草把：上下两道绳箍，下端散开；竹签斜插在把上，签头各穿一条熏干的小鱼
+    bk.cyl(.085, .075, .5, 'vStraw', 0, 1.4, 0, { seg: 9 }); bk.cyl(.075, .11, .12, 'vStraw', 0, 1.28, 0, { seg: 9 });
+    [1.46, 1.8].forEach(yy => bk.cyl(.09, .09, .025, 'rope', 0, yy, 0, { seg: 9 }));
+    for (let k = 0; k < 6; k++) {
+      const a = k * 1.05 + .3, ca = Math.cos(a), sa = Math.sin(a), y0 = 1.5 + (k % 3) * .1;
+      bk.cyl(.004, .004, .34, 'bamboo', ca * .06, y0, sa * .06, { rz: -ca * .75, rx: sa * .75, seg: 3 });
+      bk.sphere(.03, '#4a3d30', ca * .27, y0 + .25, sa * .27, { sx: .5, sy: 1.9, sz: .8, ry: -a, rz: -.75, seg: 6, seg2: 4 });
+    }
     // 座布团：横座（主人）、客座、嬶座、木尻
     [[0, -1.12, 0, 'velvetRed'], [1.12, 0, -PI / 2, 'clothIndigo'], [-1.12, 0, PI / 2, 'clothIndigo'], [0, 1.12, PI, 'linen']].forEach(([a, b, r, c]) => P.zabuton(f.sub(a, 0, b, r), c));
-    D.teaSet(f.sub(.4, .055, -.62), true);
-    f.box(.04, .02, .3, 'iron', .52, .055, .55); f.box(.04, .02, .3, 'iron', .58, .055, .55, { ry: .1 }); // 火箸
+    D.teaSet(f.sub(.4, RH, -(S / 2 - RB / 2)), true);
+    [0, 1].forEach(k => f.cyl(.004, .003, .34, 'iron', .42 + k * .018, .02, .4, { rz: -.16 - k * .05, rx: .1, seg: 4 }));   // 火箸：插在灰里
+    f.cyl(.007, .007, .3, 'iron', .28, .03, .44, { rz: .9, ry: .6, seg: 4 }); f.box(.09, .05, .004, 'iron', .28, .028, .44, { ry: .6, rx: -.5 }); // 灰均し
+    f.torus(.1, .02, 'vStraw', -.92, .02, -.52, { rx: PI / 2, seg: 10 });   // 锅敷（藁编的圈）
     MMG.searchSpot(f, 'hibachi', { y: .15, z: S / 2, label: '地炉' });
     kit.circle(x, z, S / 2 - .05, 'furn', y - .3, y + 1.4);
     const fire = new THREE.Group();
@@ -1037,20 +1194,42 @@ MMG.LOC = MMG.LOC || {};
   }
   /* 箱阶梯：kit.stairs 之下填满带抽屉的柜体；open = 开放一侧（相对于楼梯方向的法线 n = (-dz, dx)） */
   function hakoKaidan(kit, room, o) {
-    const st = kit.stairs(room, { a: o.a, b: o.b, y0: o.y0, y1: o.y1, w: o.w, rails: [], wood: 'keyaki', riser: 'keyaki', side: 'darkTimber', fullSide: true });
     const ax = o.a[0], az = o.a[1], L = Math.hypot(o.b[0] - ax, o.b[1] - az), dx = (o.b[0] - ax) / L, dz = (o.b[1] - az) / L;
+    // 真正的箱阶梯：没有斜的侧板，侧面就是一级一级升高的箪笥。级数、踏面、踢面与 kit.stairs 的算法相同，
+    // 坡道（room.ramp）也照样登记，所以走上去与以前完全一样
+    const n = Math.max(4, Math.round((o.y1 - o.y0) / .18)), run = L / n, rise = (o.y1 - o.y0) / n, W = o.w;
+    room.ramp = { ax, az, bx: o.b[0], bz: o.b[1], y0: o.y0, y1: o.y1, w: W }; room.stairW = W;
+    const st = { n, run, rise };
     const f = kit.f.sub(ax, o.y0, az, Math.atan2(dx, dz)); // 局部 +z 沿楼梯，+x = -n
-    const sx = -o.open * (o.w / 2), out = -o.open, W = o.w - .06;
-    for (let k = 0; k < st.n; k += 2) {
-      const k2 = Math.min(st.n, k + 2), z0 = k * st.run, z1 = k2 * st.run, hTop = (k + 1) * st.rise - .05;
-      if (hTop < .1) continue;
-      f.box(W, hTop, z1 - z0, 'keyaki', 0, 0, (z0 + z1) / 2);
-      // 抽屉（正面在开放的一侧）
-      const rows = Math.max(1, Math.round(hTop / .34));
-      for (let r = 0; r < rows; r++) {
-        const y0 = r * hTop / rows, hh = hTop / rows;
-        f.box(.014, hh - .04, z1 - z0 - .05, '#3e2717', sx + out * .045, y0 + .02, (z0 + z1) / 2);
-        f.box(.025, .025, .1, 'iron', sx + out * .065, y0 + hh * .55, (z0 + z1) / 2);
+    const sx = -o.open * (o.w / 2), out = -o.open;
+    const wb = PK.wb || ((ff, w, h, d, mat, x, y, z, oo) => ff.box(w, h, d, mat, x, y, z, oo));
+    // 柜体：每一级一段，高到踏板底；踏板是 4.5cm 厚的榉木板，前缘挑出 3cm，敞开的一侧挑出 5cm
+    for (let k = 0; k < n; k++) {
+      const yt = (k + 1) * rise, zc = (k + .5) * run;
+      f.box(W, yt - .045, run, 'keyaki', 0, 0, zc, { sharp: true });
+      wb(f, W + .05, .045, run + .03, 'keyaki', out * .025, yt - .045, zc - .015);
+    }
+    // 敞开一侧的正面：框（竖梃通长，横档夹在中间）+ 抽屉 + 下部的板门。ff 的局部 +z 朝外，x = 沿楼梯的位置
+    const ff = f.sub(sx, 0, 0, out > 0 ? PI / 2 : -PI / 2), xs = s => -out * s;
+    const CH = 2 * rise, FD = .04, SW2 = .034, nc = Math.ceil(n / 2);
+    for (let c = 0; c < nc; c++) {
+      const z0 = 2 * c * run, z1 = Math.min(n, 2 * c + 2) * run, H = (2 * c + 1) * rise - .045, last = c === nc - 1;
+      wb(ff, SW2, H, FD, 'keyaki', xs(z0 + SW2 / 2), 0, FD / 2);                                   // 竖梃（这一列的角柱）
+      if (last) wb(ff, SW2, H, FD, 'keyaki', xs(z1 - SW2 / 2), 0, FD / 2);
+      const za = z0 + SW2, zb = last ? z1 - SW2 : z1, cw = zb - za, xm = xs((za + zb) / 2);
+      wb(ff, cw, rise - .045, FD, 'keyaki', xm, c * CH, FD / 2);                                    // 踏板下的幕板
+      const pair = j => (c >= 4 && j < 2) ? 0 : (c >= 7 && j >= 4 && j < 6) ? 4 : (c >= 10 && j >= 8 && j < 10) ? 8 : -1;
+      for (let j = 0; j < c; j++) {
+        const rb = j ? .03 : .05, p = pair(j);
+        if (p >= 0 && j !== p) continue;                                                            // 板门占两格：上面那格不再单独做
+        wb(ff, cw, rb, FD, 'keyaki', xm, j * CH, FD / 2);                                           // 横档 / 台轮
+        const y0 = j * CH + rb, hh = (p >= 0 ? 2 : 1) * CH - rb;
+        if (p >= 0) {
+          if (PK.panelDoor) PK.panelDoor(ff, cw - .012, hh - .012, 'keyaki', xm, y0 + .006, .006);
+          ff.cyl(.012, .012, .012, 'iron', xm + (c % 2 ? 1 : -1) * (cw / 2 - .05), y0 + hh * .5, .034, { rx: PI / 2, seg: 6 });
+          ff.torus(.016, .0035, 'iron', xm + (c % 2 ? 1 : -1) * (cw / 2 - .05), y0 + hh * .5 - .016, .05, { seg: 8 });
+        } else if (PK.drawer) PK.drawer(ff, cw - .012, hh - .012, 'keyaki', xm, y0 + .006, .006, { metal: 'iron', lock: false });
+        else ff.box(cw - .012, hh - .012, .025, 'keyaki', xm, y0 + .006, .0185);
       }
     }
     // 开放一侧逐级加碰撞：站在地上碰不到高处的踏板，站在楼梯上则可以通过
@@ -1076,13 +1255,96 @@ MMG.LOC = MMG.LOC || {};
     kit.seg(a[0], a[1], b[0], b[1], .08, 'furn', y - .3, y + 1.8);
   }
   /* 结构用的弯曲原木梁（太鼓梁）：a→b 之间向上拱起 arch */
-  function logBeam(kit, a, b, r, arch, mat) {
-    const N = 6; let prev = null;
+  /* 一根连续的扫掠体：截面是两侧削平的椭圆（太鼓落とし），粗细略有起伏，水平方向带一点自然的弯；
+     UV 沿梁身（木纹方向），所以木纹顺着梁走 */
+  function logBeam(kit, a, b, r, arch, mat, o) {
+    o = o || {};
+    const N = o.n || 12, M = 10, fl = o.flat != null ? o.flat : .84;
+    const dx = b[0] - a[0], dz = b[2] - a[2], Lh = Math.hypot(dx, dz) || 1, nx = -dz / Lh, nz = dx / Lh;
+    const ph = (Math.abs(a[0]) * 1.7 + Math.abs(a[2]) * 2.3 + Math.abs(b[0]) * .9) % 6.28;
+    const ctr = [];
     for (let i = 0; i <= N; i++) {
-      const t = i / N, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t + Math.sin(t * PI) * arch, a[2] + (b[2] - a[2]) * t];
-      if (prev) JX.rod(kit, prev, p, r * (1 - .12 * Math.abs(t - .5)), mat || '#2b2018', { seg: 8 });
-      prev = p;
+      const t = i / N, wob = Math.sin(t * PI * 2 + ph) * r * (o.wob != null ? o.wob : .2) * Math.sin(t * PI);
+      ctr.push([a[0] + dx * t + nx * wob, a[1] + (b[1] - a[1]) * t + Math.sin(t * PI) * arch, a[2] + dz * t + nz * wob, r * (1 - .14 * Math.abs(t - .5)) * (1 + .05 * Math.sin(t * 9 + ph))]);
     }
+    const pos = [], uv = [], idx = [];
+    let len = 0;
+    for (let i = 0; i <= N; i++) {
+      const c = ctr[i], p = ctr[Math.max(0, i - 1)], q = ctr[Math.min(N, i + 1)];
+      if (i) len += Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]);
+      const tx = q[0] - p[0], ty = q[1] - p[1], tz = q[2] - p[2], tl = Math.hypot(tx, ty, tz) || 1, th = Math.hypot(tx, tz) || 1;
+      const ux = -tx / th * (ty / tl), uy = th / tl, uz = -tz / th * (ty / tl); // 截面的“上”：与切线垂直
+      for (let j = 0; j <= M; j++) {
+        const an = j / M * PI * 2 + PI / 2, cs = Math.cos(an) * c[3] * fl, sn = Math.sin(an) * c[3]; // 接缝在梁背上，从下面看不到
+        pos.push(c[0] + nx * cs + ux * sn, c[1] + uy * sn, c[2] + nz * cs + uz * sn);
+        uv.push(len, j / M * PI * 2 * r);
+      }
+    }
+    const W = M + 1;
+    for (let i = 0; i < N; i++) for (let j = 0; j < M; j++) { const a0 = i * W + j, a1 = a0 + 1, b0 = a0 + W, b1 = b0 + 1; idx.push(a0, b0, a1, a1, b0, b1); }
+    [[0, 1], [N, -1]].forEach(([i, s]) => { // 端面（年轮面）
+      const c0 = pos.length / 3; pos.push(ctr[i][0], ctr[i][1], ctr[i][2]); uv.push(0, 0);
+      const r0 = pos.length / 3;
+      for (let j = 0; j <= M; j++) { const k = (i * W + j) * 3; pos.push(pos[k], pos[k + 1], pos[k + 2]); uv.push(Math.cos(j / M * PI * 2) * r, Math.sin(j / M * PI * 2) * r); }
+      for (let j = 0; j < M; j++) s > 0 ? idx.push(c0, r0 + j, r0 + j + 1) : idx.push(c0, r0 + j + 1, r0 + j);
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    kit.add(g, mat || 'vSmoke', { local: true });
+    return (t, dy) => { const s = Math.max(0, Math.min(N, t * N)), i = Math.min(N - 1, Math.floor(s)), f2 = s - i, c = ctr[i], q = ctr[i + 1]; return [c[0] + (q[0] - c[0]) * f2, c[1] + (q[1] - c[1]) * f2 + (dy || 0), c[2] + (q[2] - c[2]) * f2]; };
+  }
+  /* 鼻栓 / 楔：穿过柱子的榫头 + 一根斜打进去的栓。f 的局部 +z = 榫头伸出的方向，原点在柱面上 */
+  function hozo(f, w, h, mat) {
+    f.box(w, h, .16, mat || 'vSmoke', 0, -h / 2, .08);
+    f.box(.035, h + .14, .05, 'keyaki', 0, -h / 2 - .07, .09, { rz: .06 });
+  }
+
+  /* ---- 土间里的零碎：提灯箱的棚、竹扫帚与箕、菰樽、蒸笼、吊棚（都靠墙，不占走道） ---- */
+  function chochinBako(f, y) { // 门口高处一排装着提灯的黑漆箱（贴着空白的纸签）
+    f.box(1.7, .035, .3, 'darkTimber', 0, y, .16);
+    [-.7, 0, .7].forEach(x => f.box(.04, .2, .26, 'darkTimber', x, y - .2, .14, { sharp: true }));
+    for (let k = 0; k < 5; k++) {
+      const x = -.66 + k * .33, h = .36 + (k % 2) * .03, ry = (k % 3 - 1) * .04;
+      f.box(.27, h, .25, 'blackLacquer', x, y + .035, .16, { ry });
+      f.box(.288, .05, .268, '#1a1310', x, y + .035 + h - .02, .16, { ry, sharp: true });
+      f.box(.1, .2, .006, 'paperOld', x, y + .1, .287, { ry, sharp: true, cast: false });
+    }
+  }
+  function houki(f) { // 靠在墙上的竹扫帚，旁边立着一只箕
+    f.cone(.16, .55, 'vStraw', 0, 0, .3, { sz: .45, seg: 7, rx: -.15 });
+    f.cyl(.013, .013, 1.3, 'bamboo', 0, .42, .245, { rx: -.15, seg: 5 });
+    f.cyl(.05, .05, .03, 'rope', 0, .4, .245, { rx: -.15, seg: 6 });
+    if (PK.ex) PK.ex(f, [[-.26, 0], [.26, 0], [.3, .42], [.2, .56], [-.2, .56], [-.3, .42]], .03, 'bamboo', .5, 0, .16, { rx: -.2 });
+    f.torus(.27, .014, 'vSusu', .5, .3, .12, { seg: 10, arc: PI, rx: -.2 });
+  }
+  function komodaru(f) { // 两只菰樽：稻草包着的酒樽，三道绳箍
+    f.block(1.3, .62);
+    [-.33, .33].forEach((x, i) => {
+      if (PK.lt) PK.lt(f, [[0, 0], [.26, 0], [.3, .1], [.31, .3], [.3, .5], [.27, .57], [0, .57]], 'vStraw', x, 0, 0, { seg: 14 });
+      else f.cyl(.29, .29, .57, 'vStraw', x, 0, 0, { seg: 12 });
+      [.1, .3, .48].forEach(yy => f.cyl(.312, .312, .028, 'rope', x, yy, 0, { seg: 14 }));
+      f.cyl(.2, .2, .02, 'lightWood', x, .57, 0, { seg: 12 });
+      f.box(.2, .26, .006, 'paperOld', x, .17, .312, { sharp: true, cast: false, ry: i ? -.05 : .05 });
+    });
+  }
+  function seiro(f) { // 小台上叠着三层蒸笼
+    f.block(.55, .55);
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([a, b]) => f.box(.05, .42, .05, 'lightWood', a * .21, 0, b * .21));
+    f.box(.5, .04, .5, 'lightWood', 0, .42, 0);
+    for (let k = 0; k < 3; k++) { f.cyl(.2, .2, .11, 'hinoki', 0, .46 + k * .115, 0, { seg: 14 }); f.cyl(.206, .206, .018, 'bamboo', 0, .5 + k * .115, 0, { seg: 14 }); }
+    f.cyl(.21, .21, .025, 'bamboo', 0, .805, 0, { seg: 14 }); f.cyl(.03, .03, .03, 'bamboo', 0, .83, 0, { seg: 6 });
+  }
+  function tsuridana(f, y) { // 墙上的搁板：笊篱、砂锅、饭桶、两只德利
+    f.box(1.4, .03, .3, 'sugi', 0, y, .16);
+    [-.55, .55].forEach(x => { f.box(.035, .18, .24, 'darkTimber', x, y - .18, .13, { sharp: true }); });
+    for (let k = 0; k < 3; k++) f.cyl(.15 - k * .01, .1, .05, 'bamboo', -.48, y + .03 + k * .03, .17, { seg: 10 });
+    if (PK.lt) {
+      PK.lt(f, [[0, 0], [.08, 0], [.13, .05], [.135, .09], [.12, .1], [0, .1]], '#4a3a30', -.12, y + .03, .17, { seg: 12 });
+      PK.lt(f, [[0, 0], [.125, 0], [.09, .03], [.03, .04], [.03, .06], [0, .06]], '#4a3a30', -.12, y + .13, .17, { seg: 12 });
+    }
+    f.cyl(.11, .1, .16, 'hinoki', .22, y + .03, .17, { seg: 12 }); f.cyl(.114, .114, .02, 'copper', .22, y + .07, .17, { seg: 12 }); f.cyl(.115, .115, .02, 'hinoki', .22, y + .19, .17, { seg: 12 });
+    [.48, .58].forEach((x, i) => { f.cyl(.035, .045, .13, i ? 'blueWhite' : 'porcelain', x, y + .03, .15 + i * .05, { seg: 8 }); f.cyl(.018, .03, .05, i ? 'blueWhite' : 'porcelain', x, y + .16, .15 + i * .05, { seg: 8 }); });
   }
 
   /* ---- 本地的房间食谱 ---- */
@@ -1122,13 +1384,42 @@ MMG.LOC = MMG.LOC || {};
     const hb = F.against(kit, room, .6, { depth: .6, rng: ctx.rng }); if (hb) { P.hibachi(hb); D.tetsubin(hb.sub(0, .38, 0)); }
     if (ctx.era.id !== 'taisho') { const r = F.against(kit, room, .5, { depth: .4, rng: ctx.rng }); if (r) { P.cabinet(r, { w: .5, h: .6, wood: 'keyaki' }); D.radio(r.sub(0, .6, 0), ctx.era); } }
   };
+  /* 刀掛（二本掛）与大小一对：黑漆底座、两片带月牙托口的立板、横档上一枚金纹；
+     刀身略带反り，刃朝上、柄在左；黑蜡色鞘、栗形与下绪、铁鐔、鲛皮上缠菱形柄卷的柄、柄头与鞘尾的金具 */
+  function katanaKake(f) {
+    const K = MMG.PK, L = 'blackLacquer';
+    K.wb(f, .62, .03, .24, L, 0, .012, 0); [-1, 1].forEach(s => K.wb(f, .06, .012, .24, L, s * .26, 0, 0));
+    K.mould(f, .56, .2, .012, .004, 'gold', 0, .0, .121, 1);
+    [-1, 1].forEach(s => K.ex(f, [[-.07, 0], [.07, 0], [.06, .1], [.075, .17], [.07, .2], [.045, .215], [.02, .2], [-.02, .2], [-.04, .23], [-.02, .3], [.03, .32], [.06, .33], [.055, .37], [.02, .385], [-.02, .37], [-.045, .4], [-.06, .43], [-.075, .4], [-.06, .1]], .018, L, s * .24, .042, 0, { ry: Math.PI / 2, bevel: .003 }));
+    K.wb(f, .46, .05, .014, L, 0, .12, 0); f.cyl(.022, .022, .004, 'gold', 0, .145, .008, { rx: Math.PI / 2, seg: 10 });
+    const sword = (y, len, tk, cord) => {
+      const x0 = -len * .52, sori = len * .035, P = t => [x0 + len * t, y - sori * (1 - Math.pow(2 * t - 1, 2)) + sori, 0];
+      const saya = []; for (let k = 0; k <= 8; k++) { const t = tk / len + (1 - tk / len) * k / 8, p = P(t); saya.push([p[0], p[1], 0, k === 8 ? .012 : .0165]); }
+      K.sw(f, saya, L, { seg: 8 });
+      const e = P(1); f.sphere(.0135, 'brassAged', e[0], e[1], 0, { seg: 6, seg2: 5 });                      // 鞘尾（鐺）
+      const kq = P(tk / len + .14); K.wb(f, .03, .012, .012, L, kq[0], kq[1] + .012, .012);              // 栗形
+      K.sw(f, [[kq[0] - .01, kq[1] + .02, .016, .004], [kq[0] - .03, kq[1] - .01, .02, .004], [kq[0] + .02, kq[1] - .03, .019, .004], [kq[0] + .05, kq[1] - .012, .017, .004], [kq[0] + .03, kq[1] + .012, .016, .004]], cord, { seg: 4 }); // 下绪
+      const g = P(tk / len); f.cyl(.036, .036, .006, 'iron', g[0] + .003, g[1], 0, { rz: Math.PI / 2, seg: 12 }); f.cyl(.019, .019, .014, 'copper', g[0] + .013, g[1], 0, { rz: Math.PI / 2, seg: 8 }); // 鐔与切羽
+      const h = []; for (let k = 0; k <= 4; k++) { const p = P(tk / len * k / 4); h.push([p[0], p[1], 0, .0155]); }
+      K.sw(f, h, '#d8d0bc', { seg: 8 });                                                                    // 鲛皮
+      for (let k = 0; k < Math.round(tk / .026); k++) { const p = P((k + .5) * .026 / len); f.cyl(.0168, .0168, .012, cord, p[0] + .006, p[1], 0, { rz: Math.PI / 2 + (k % 2 ? .35 : -.35), seg: 8 }); } // 柄卷
+      const c0 = P(0); f.cyl(.0175, .0165, .016, 'brassAged', c0[0] + .008, c0[1], 0, { rz: Math.PI / 2, seg: 8 }); // 柄头
+    };
+    sword(.385, .98, .27, '#3a2e52'); sword(.245, .6, .17, '#3a2e52');
+  }
   R.vToritsugi = (kit, room, ctx) => { // 玄关之间：衝立、刀架、挂轴
     const c = F.center(kit, room, 0, .4);
     const ts = c.sub(0, 0, 0, 0);
-    ts.box(1.3, .08, .3, 'darkTimber', 0, 0, 0); ts.box(1.2, 1.2, .04, 'darkTimber', 0, .08, 0); ts.box(1.08, 1.08, .045, 'washi', 0, .14, 0); ts.block(1.3, .3);
-    const g = new THREE.PlaneGeometry(.9, .9); g.translate(0, .68, .026); ts.geom(g, MMG.localMat('scroll', MMG.tex('scroll')), 0, 0, 0, { local: true, cast: false });
+    { const K = MMG.PK; // 衝立：两只雕成云形的脚、上下横档与两根立框（榫接）、镶在框里的画心（真实的屏风画，方幅裁切）
+      ts.block(1.3, .3);
+      [-1, 1].forEach(e => K.ex(ts, [[-.16, 0], [.16, 0], [.15, .05], [.1, .07], [.06, .12], [.03, .2], [-.03, .2], [-.06, .12], [-.1, .07], [-.15, .05]], .07, 'darkTimber', e * .56, 0, 0, { ry: Math.PI / 2, bevel: .006 }));
+      [-1, 1].forEach(e => K.wb(ts, .055, 1.2, .045, 'darkTimber', e * .56, .1, 0)); K.wb(ts, 1.065, .06, .04, 'darkTimber', 0, .2, 0); K.wb(ts, 1.065, .06, .04, 'darkTimber', 0, 1.24, 0); K.wb(ts, 1.22, .035, .06, 'darkTimber', 0, 1.3, 0);
+      K.wb(ts, 1.065, .12, .016, 'sugi', 0, .26, 0);                                                                                              // 腰板
+      K.wb(ts, 1.065, .86, .012, 'washi', 0, .38, 0);
+      const tm = MMG.localMat('tsuitate' + (kit.seed || ''), MMG.tex('fusuma', { v: 1 + Math.floor(MMG.rng((kit.seed || '') + '|tsuitate')() * 5), asp: 1.24 }), { roughness: .85 });
+      [1, -1].forEach(e => { const g = new THREE.PlaneGeometry(1.04, .84); if (e < 0) g.rotateY(Math.PI); g.translate(0, .8, e * .0125); ts.geom(g, tm, 0, 0, 0, { local: true, cast: false }); }); }
     const tk = F.against(kit, room, 1.6, { kind: 'tall', depth: .6, prefer: 'long', center: true }); if (tk) P.tokonoma(tk, { w: 1.6 });
-    const kk = F.against(kit, room, .8, { depth: .35, rng: ctx.rng }); if (kk) { kk.box(.7, .05, .3, 'blackLacquer', 0, 0, 0); [.25, .45].forEach(y => kk.box(.05, y, .05, 'blackLacquer', -.3, 0, 0)); kk.cyl(.02, .02, .8, 'blackLacquer', .4, .3, 0, { rz: PI / 2 }); kk.cyl(.018, .018, .7, 'shuLacquer', .35, .48, 0, { rz: PI / 2 }); }
+    const kk = F.against(kit, room, .8, { depth: .35, rng: ctx.rng }); if (kk) katanaKake(kk);
     for (let k = 0; k < 2; k++) { const an = F.against(kit, room, .4, { depth: .35, rng: ctx.rng }); if (an) P.andon(an); }
     F.wallDecor(kit, room, ctx, 1);
     F.light(kit, room, ctx, { paper: true, i: 5 });
@@ -1141,7 +1432,7 @@ MMG.LOC = MMG.LOC || {};
     const s = F.against(kit, room, 1.6, { kind: 'tall', depth: .5, rng: ctx.rng }); if (s) D.storageShelf(s);
     const c = F.center(kit, room);
     for (let k = 0; k < 3; k++) { c.box(.6, .35, .4, k % 2 ? 'blackLacquer' : 'bamboo', -.6 + k * .1, k * .35, .5, { ry: k * .1 }); }
-    D.jar(c.sub(.7, 0, -.4)); D.jar(c.sub(1.0, 0, -.1), .8); P.trunk && P.trunk(c.sub(-.8, 0, -.7, .3));
+D.jar(c.sub(.7, 0, -.4)); D.jar(c.sub(1.25, 0, .05), .8); P.trunk && P.trunk(c.sub(-.8, 0, -.7, .3));
     P.chochin(c, room.h - .1, { white: true, i: 2.5 });
   };
   R.kuraLow = (kit, room, ctx) => { // 米藏：堆起的米俵、农具
@@ -1172,8 +1463,23 @@ MMG.LOC = MMG.LOC || {};
       let nx = -dz, nz = dx; const mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
       if (!MMG.pip(mx + nx * .3, mz + nz * .3, room.poly)) { nx = -nx; nz = -nz; }
       const span = JX.wallSpan(w); if (span[0] > y || span[1] < y + .2) return;
-      kit.f.box(L - .02, .1, .035, 'keyaki', mx + nx * t, y, mz + nz * t, { ry: Math.atan2(-dz, dx), cast: false });
+      const ry = Math.atan2(-dz, dx);
+      kit.f.box(L - .02, .1, .035, 'keyaki', mx + nx * t, y, mz + nz * t, { ry, cast: false });
+      // 蚁壁长押（天花板下一尺的一道细长押）与回缘（天花板四周的压边）：高的和室，上半截墙不再是一整片白
+      const top = room.y + room.h;
+      if (span[1] >= top - .05 && room.h > 3) {
+        kit.f.box(L - .03, .055, .03, 'keyaki', mx + nx * (t - .004), top - .42, mz + nz * (t - .004), { ry, cast: false, sharp: true });
+        kit.f.box(L - .03, .06, .045, 'darkTimber', mx + nx * (t + .002), top - .066, mz + nz * (t + .002), { ry, cast: false, sharp: true });
+      }
     });
+  }
+  /* 遗影：黑漆的细框、泛黄的衬纸、椭圆的旧照片（褪得看不清面目），上端前倾着挂在长押上。f 的局部 +z 朝屋里 */
+  function iei(f) {
+    const rx = .2, cs = Math.cos(rx), sn = Math.sin(rx), T = (a, b) => [a * cs - b * sn, a * sn + b * cs];
+    f.box(.3, .38, .022, 'blackLacquer', 0, 0, 0, { rx });
+    let p = T(.025, .012); f.box(.25, .33, .006, 'paperOld', 0, p[0], p[1], { rx, sharp: true, cast: false });
+    p = T(.19, .0155); f.cyl(.085, .085, .004, '#6a5947', 0, p[0], p[1], { rx: rx + PI / 2, sz: 1.3, seg: 12, cast: false });
+    f.box(.012, .012, .09, 'brassAged', 0, .37 * cs, .37 * sn - .06, { sharp: true }); // 上端的挂钩
   }
   /* 外框矩形 B 减去贴在它一角的楼梯间 S，得到 L 形多边形 */
   function lshape(B, S) {
@@ -1187,6 +1493,110 @@ MMG.LOC = MMG.LOC || {};
       out.push(eq(p[1], c[1]) ? [ix, c[1]] : [c[0], iz], [ix, iz], eq(n[1], c[1]) ? [ix, c[1]] : [c[0], iz]);
     });
     return out;
+  }
+
+  /* ---- 动态物体（不进静态合批）用的小工具：按材质合并成几个网格 ---- */
+  function merged(list) { // [[材质, 几何体], …]
+    const by = new Map(); list.forEach(([mat, g]) => { if (!by.has(mat)) by.set(mat, []); by.get(mat).push(g.index ? g.toNonIndexed() : g); });
+    const grp = new THREE.Group();
+    for (const [mat, gs] of by) { const g = THREEX.mergeGeometries(gs); if (!g) continue; const m = new THREE.Mesh(g, MMG.mat(mat)); m.castShadow = true; m.receiveShadow = true; grp.add(m); }
+    return grp;
+  }
+  const tubeG = (a, b, r, seg) => {
+    const d = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), L = d.length() || .001;
+    const g = new THREE.CylinderGeometry(r, r, L, seg || 5, 1, false);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+    g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); return g;
+  };
+  const boxG = (w, h, d, x, y, z, rx, ry) => { const g = new THREE.BoxGeometry(w, h, d); if (rx) g.rotateX(rx); if (ry) g.rotateY(ry); g.translate(x, y, z); return g; };
+  /* ---- 吊桥：两岸的门形桥头与锚索、手索、桥面索、吊索、桥板；断桥时换成两截垂进谷里的残桥 ----
+     桥在 (x, z)，跨度 14m（z−7 … z+7）；y0 / y1 = 近岸 / 对岸的地面高（对岸更低，桥面顺着落差斜下去） */
+  function tsuribashi(kit, x, z, y0, y1) {
+    const SPAN = 14, N = 44, dy = y1 - y0;
+    const deckY = t => dy * t - Math.sin(t * PI) * .9, handY = t => dy * t + 1.5 - Math.sin(t * PI) * 1.4, zt = t => -SPAN / 2 + SPAN * t;
+    const fixed = [], ok = [], cut = [];
+    [[0, 0], [1, dy]].forEach(([t, gy]) => {
+      const back = t ? 1 : -1, zz = zt(t) + back * .25;
+      [-1, 1].forEach(s => {
+        fixed.push(['bark', tubeG([s * .95, gy - .5, zz], [s * .9, gy + 2.75, zz], .1, 7)]); // 桥头的门柱比人高：横木在 2.55 m（以前 1.9 m，进桥要低头）
+        fixed.push(['bark', tubeG([s * .95, gy - .3, zz + back * 1.0], [s * .92, gy + 1.2, zz + back * .05], .06, 6)]);     // 斜撑
+        fixed.push(['rope', tubeG([s * .86, gy + 1.5, zz], [s * 1.1, gy - .1, zz + back * 2.6], .022, 5)]);               // 锚索
+        fixed.push(['bark', tubeG([s * 1.1, gy - .35, zz + back * 2.7], [s * 1.1, gy + .3, zz + back * 2.55], .07, 6)]);   // 地桩
+        fixed.push(['rope', tubeG([s * .905, gy + 1.4, zz], [s * .9, gy + 1.6, zz], .128, 8)]);                           // 缠在柱上的几圈绳
+      });
+      fixed.push(['bark', tubeG([-1.15, gy + 2.55, zz], [1.15, gy + 2.55, zz], .075, 7)]);
+      fixed.push(['stoneGrey', boxG(2.4, .18, .9, 0, gy - .06, zz + back * .55)]);                                         // 桥头的踏石
+    });
+    for (let i = 0; i < N; i++) { // 桥板：宽窄、歪斜略有不同
+      const t = (i + .5) / N, sl = Math.atan((deckY(t + .01) - deckY(t - .01)) / (SPAN * .02));
+      ok.push(['lightWood', boxG(1.5 + (i % 3) * .04, .045, SPAN / N - .05, (i % 2 ? .015 : -.015), deckY(t), zt(t), -sl, (i % 5 - 2) * .012)]);
+    }
+    const SEG = 14;
+    for (let i = 0; i < SEG; i++) {
+      const ta = i / SEG, tb = (i + 1) / SEG;
+      [-1, 1].forEach(s => {
+        ok.push(['rope', tubeG([s * .68, deckY(ta) - .04, zt(ta)], [s * .68, deckY(tb) - .04, zt(tb)], .028, 5)]);
+        ok.push(['rope', tubeG([s * .86, handY(ta), zt(ta)], [s * .86, handY(tb), zt(tb)], .024, 5)]);
+      });
+    }
+    for (let i = 1; i < N; i += 3) { const t = i / N; [-1, 1].forEach(s => ok.push(['rope', tubeG([s * .72, deckY(t), zt(t)], [s * .86, handY(t), zt(t)], .01, 4)])); }
+    [[0, 1], [1, -1]].forEach(([t0, dir]) => { // 断桥：像软梯一样垂下去的一截 + 耷拉着的手索
+      const gy = t0 ? dy : 0, zz0 = zt(t0);
+      const at = j => { const u = j / 8; return [gy - .05 - j * .12 - u * u * 2.6, zz0 + dir * (.25 + j * .26 * (1 - u * .75))]; };
+      for (let j = 0; j < 9; j++) {
+        const u = j / 8, [yy, zz] = at(j);
+        cut.push(['lightWood', boxG(1.5, .045, .27, (j % 2 ? .02 : -.02), yy, zz, dir * (.35 + u * .95), (j % 3 - 1) * .03)]);
+        if (j) { const [py, pz] = at(j - 1); [-1, 1].forEach(s => cut.push(['rope', tubeG([s * .68, py - .03, pz], [s * .68, yy - .03, zz], .028, 5)])); }
+      }
+      [-1, 1].forEach(s => {
+        cut.push(['rope', tubeG([s * .86, gy + 1.5, zz0], [s * .9, gy + .5, zz0 + dir * .5], .024, 5)]);
+        cut.push(['rope', tubeG([s * .9, gy + .5, zz0 + dir * .5], [s * .88, gy - .9, zz0 + dir * .62], .024, 5)]);
+        cut.push(['rope', tubeG([s * .88, gy - .9, zz0 + dir * .62], [s * .93, gy - 1.25, zz0 + dir * .7], .036, 5)]);
+      });
+    });
+    const place = g => { g.position.set(x, y0, z); kit.dyn(g, 'fx'); return g; };
+    place(merged(fixed));
+    const gOk = place(merged(ok)), gCut = place(merged(cut)); gCut.visible = false;
+    return { ok: gOk, cut: gCut };
+  }
+  /* ---- 山崩：从西侧山坡滑下来的土石，盖住了路；夹着连根带下来的杉树 ---- */
+  function landslide(kit, seed, x, y, z) {
+    const r = MMG.rng(seed + '|slide'), L = [], fallen = [];
+    const blob = (rad, sx, sy, sz, px, py, pz, det) => { const g = new THREE.IcosahedronGeometry(rad, det || 0); g.scale(sx, sy, sz); g.rotateY(r() * 6); g.translate(px, py, pz); return g; };
+    L.push(['dirt', blob(1, 5.2, 1.25, 3.0, -.6, -.1, 0, 2)]);
+    L.push(['dirt', blob(1, 2.6, .9, 2.0, 2.6, -.05, .8, 1)]); L.push(['dirt', blob(1, 3.0, 1.0, 2.2, -3.6, .3, -.6, 1)]);
+    for (let j = 0; j < 5; j++) L.push(['dirt', blob(1, 1.2 + r() * 1.2, .12, .8 + r(), (r() - .5) * 9, 0, 2 + r() * 1.6, 1)]); // 流到坡下的泥舌
+    // 石头：低分段的球按方向扰动成不规则的块，法线平滑（不是一个个棱角分明的多面体）
+    const rock = (s, sy, sz, px, py, pz) => {
+      const g = new THREE.SphereGeometry(s, 8, 6), P3 = g.attributes.position, ph = r() * 9;
+      for (let i = 0; i < P3.count; i++) {
+        const x = P3.getX(i), y = P3.getY(i), z = P3.getZ(i);
+        const k = 1 + .22 * Math.sin(x / s * 3.1 + ph) * Math.cos(z / s * 2.7 + ph * 1.7) + .14 * Math.sin(y / s * 4.3 + ph * .6);
+        P3.setXYZ(i, x * k, Math.max(-s * .45, y * k * sy), z * k * sz);
+      }
+      g.computeVertexNormals(); g.rotateY(r() * 6); g.translate(px, py, pz); return g;
+    };
+    for (let j = 0; j < 26; j++) { const s = .22 + r() * r() * 1.0; L.push([j % 4 ? 'rock' : 'mossStone', rock(s, .6 + r() * .4, .7 + r() * .5, (r() - .5) * 8.5, .3 + r() * .8 + s * .25, (r() - .5) * 4.6)]); }
+    for (let j = 0; j < 3; j++) {
+      const bx = -3.2 + j * 2.6 + r(), bz = (r() - .5) * 2, ang = (r() - .5) * 1.2 + (j - 1) * .5, len = 4.5 + r() * 2;
+      const a = [bx, .9 + r() * .5, bz], b = [bx + Math.sin(ang) * len, .55 + r() * .6, bz + Math.cos(ang) * len];
+      fallen.push([a, b, len]);                                     // 树干与枝叶用真正的杉树模型，整棵放倒（见下）
+      L.push(['dirt', blob(.55, 1, 1, 1, a[0], a[1], a[2], 1)]);   // 根盘
+      for (let k = 0; k < 5; k++) { const q = k / 5 * 6.28; L.push(['bark', tubeG(a, [a[0] + Math.cos(q) * .8, a[1] + Math.sin(q) * .8, a[2] - Math.cos(ang) * .3], .035, 4)]); }
+      for (let k = 0; k < 4; k++) {
+        const t = .45 + k * .13, p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+        if (k % 2) L.push(['bark', tubeG(p, [p[0] + (r() - .5) * 1.4, p[1] + .5 + r() * .5, p[2] + (r() - .5) * 1.4], .03, 4)]);
+      }
+    }
+    const g = merged(L); g.position.set(x, y, z); g.visible = false; kit.dyn(g, 'fx');
+    fallen.forEach(([a, b, len], i) => { // 连根带下来的杉树：带着枝叶整棵倒在土石上
+      const dir = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      const m = new THREE.Matrix4().compose(new THREE.Vector3(a[0], a[1], a[2]), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir), new THREE.Vector3(1, 1, 1));
+      MMG.nature.build('sugi', len + 2.5, { seed: 'slide' + i }, m).forEach(([geo, mat]) => { const me = new THREE.Mesh(geo, mat); me.castShadow = true; me.receiveShadow = true; g.add(me); });
+    });
+    // 山崩出现之后路就走不过去了：碰撞圆先登记好，平时放在够不着的高度，封闭时才生效
+    kit.circle(x, z, 3.1, 'slide', 1e8, 1e9); g.userData.col = kit.circles[kit.circles.length - 1];
+    return g;
   }
 
   MMG.LOC.village = {
@@ -1473,33 +1883,36 @@ MMG.LOC = MMG.LOC || {};
         const jf = kit.f.sub(jx, jy, jz0 + nJizo * .25, 0), hl = nJizo * .25 + .35;
         [-1, 1].forEach(s => { jf.box(.08, 1.55, .08, 'darkTimber', .45, 0, s * hl); jf.box(.08, 1.25, .08, 'darkTimber', -.45, 0, s * hl); });
         jf.box(.12, .08, hl * 2 + .2, 'darkTimber', .45, 1.5, 0); jf.box(.12, .08, hl * 2 + .2, 'darkTimber', -.45, 1.2, 0);
-        jf.box(1.4, .05, hl * 2 + .5, 'kawara', -.05, 1.38, 0, { rz: .32 });
-        jf.box(.1, .09, hl * 2 + .5, '#3b3e44', -.68, 1.12, 0);
+        // 地藏堂的板屋顶：杉板一坡、压着押缘与几块石头（村里人自己搭的），板下是垂木，前面一条鼻隐
+        const rl = hl * 2 + .5, th = .32, sn = Math.sin(th), cs = Math.cos(th);
+        jf.box(1.4, .03, rl, '#4a4038', -.05, 1.38, 0, { rz: th });
+        for (let zz = -rl / 2 + .12, i = 0; zz < rl / 2; zz += .42, i++) {
+          jf.box(1.4, .028, .05, 'darkTimber', -.05 - sn * .028, 1.38 + cs * .028, zz, { rz: th, sharp: true });
+          jf.box(1.3, .05, .05, 'darkTimber', -.05 + sn * .045, 1.38 - cs * .045, zz + .2, { rz: th, sharp: true });
+          if (i % 2) { const xx = -.45 + (i % 3) * .3; jf.sphere(.075, 'mossStone', xx, 1.38 + (xx + .05) * Math.tan(th) + .085, zz + .1, { sy: .6, seg: 6, seg2: 4 }); }
+        }
+        jf.box(.035, .11, rl, 'darkTimber', -.05 - cs * .715, 1.38 - sn * .715 - .06, 0);
         for (let j = 0; j < nJizo; j++) {
           const pf = jf.sub(-.32, .1, -nJizo * .25 + .5 + j * .5);
           if (j % 2 === 0) { pf.cyl(.025, .025, .45, 'bamboo', 0, 0, .15, { seg: 4 }); [0, 1, 2, 3].forEach(k2 => pf.box(.09, .03, .01, k2 % 2 ? 'redCloth' : '#e8c21c', 0, .45, .15, { rx: k2 * PI / 4 })); }
-          else { pf.cyl(.03, .03, .2, 'bamboo', 0, 0, 0, { seg: 6 }); pf.sphere(.05, j % 4 === 1 ? 'white' : '#c8b04a', 0, .23, 0, { seg: 6 }); pf.sphere(.04, 'plant', .03, .2, .02, { seg: 5 }); }
+          else { pf.cyl(.03, .03, .2, 'bamboo', 0, 0, 0, { seg: 6 });MMG.P.shrub(pf.sub(0, .16, 0, j), 'flower', .2); }
         }
         kit.circle(jx, jz0 + nJizo * .25, .45);
       }
       const toriiZ = zS + 13;
       P.torii(kit.f.sub(gateX, kit.groundFn(gateX, toriiZ), toriiZ, 0));
-      for (let s = 0; s < 6; s++) { const z = zS + 18 + s * 1.2; kit.f.box(3, .25, 1.3, 'stoneGrey', gateX, kit.groundFn(gateX, z) - .18, z); }
+      for (let s = 0; s < 6; s++) { // 石阶：每级由两三块长短不一的石条拼成，略有错落；边上长着苔
+        const z = zS + 18 + s * 1.2, gy = kit.groundFn(gateX, z) - .18, cut = -.4 + (s * 37 % 9) * .1;
+        kit.f.box(1.5 + cut - .012, .25, 1.3, 'stoneGrey', gateX - .75 + cut / 2 - .006, gy + (s % 2) * .012, z, { ry: (s % 3 - 1) * .012, bevel: .02 });
+        kit.f.box(1.5 - cut - .012, .25 - .01, 1.28, s % 3 ? 'stoneGrey' : 'mossStone', gateX + .75 + cut / 2 + .006, gy, z + .01, { ry: -(s % 2) * .015, bevel: .02 });
+        [-1, 1].forEach(k => kit.f.box(.22, .2, 1.1, 'mossStone', gateX + k * 1.6, gy - .02, z, { bevel: .03 }));
+      }
       if (tricks.includes('mitate') || flavor === 'folk') hokora(kit, kit.f.sub(ex1 - 2, 0, zS - 2, PI));
-      const bridge = new THREE.Group();
+      // 吊桥（完好的与断掉的两副，封闭时切换）与山崩（平时隐藏）
       const bY = kit.groundFn(gateX, zG - 7) + .1;
-      const planks = [];
-      for (let i = 0; i < 18; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(1.6, .06, .5), MMG.mat('lightWood')); m.position.set(0, -Math.sin(i / 17 * PI) * .9, -7 + i * (14 / 17)); m.castShadow = true; bridge.add(m); planks.push(m); }
-      const ropes = [];
-      [-.8, .8].forEach(x => { const r = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 14.4, 5), MMG.mat('rope')); r.rotation.x = PI / 2; r.position.set(x, .7, 0); bridge.add(r); ropes.push(r); });
-      [-7.2, 7.2].forEach(z => [-.9, .9].forEach(x => { const p = new THREE.Mesh(new THREE.CylinderGeometry(.09, .11, 1.6, 6), MMG.mat('bark')); p.position.set(x, .3, z); bridge.add(p); }));
-      bridge.position.set(gateX, bY, zG); kit.dyn(bridge, 'fx');
-      const slide = new THREE.Group();
-      const srng = MMG.rng(plan.seed + '|slide');
-      for (let j = 0; j < 14; j++) { const m = new THREE.Mesh(new THREE.DodecahedronGeometry(.5 + srng() * .9, 0), MMG.mat(j % 3 ? 'rock' : 'dirt')); m.position.set((srng() - .5) * 6, srng() * .6, (srng() - .5) * 3); m.castShadow = true; slide.add(m); }
-      [-1, 1].forEach(s => { const t = new THREE.Mesh(new THREE.CylinderGeometry(.12, .2, 5, 6), MMG.mat('bark')); t.rotation.z = PI / 2 + s * .3; t.position.set(s * 1.2, .8, s * .5); slide.add(t); });
+      const bridge = tsuribashi(kit, gateX, zG, bY, kit.groundFn(gateX, zG + 7) + .1);
       const szl = zS + 8;
-      slide.position.set(gateX, kit.groundFn(gateX, szl), szl); slide.visible = false; kit.dyn(slide, 'fx');
+      const slide = landslide(kit, plan.seed, gateX, kit.groundFn(gateX, szl), szl);
 
       /* —— 门外的村景：火见橹、小祠、道标、梯田与稻架、水渠、电线杆、生垣 —— */
       hinomi(kit, towerX, towerZ, plan.era);
@@ -1508,15 +1921,22 @@ MMG.LOC = MMG.LOC || {};
         const hf = kit.f.sub(hx, hy - .1, hz, PI / 2);
         hf.box(1.3, .15, 1.3, 'mossStone', 0, 0, 0);
         hokora(kit, hf.sub(0, .15, 0));
-        P.torii(hf.sub(0, kit.groundFn(hx + 1.7, hz) - hy + .1, 1.7, 0, .42));
-        [-1, 1].forEach(s => { const fx = hf.sub(s * .45, .15, .8); fx.box(.2, .12, .25, 'stoneGrey', 0, 0, 0); fx.sphere(.08, 'stoneGrey', 0, .2, 0, { sy: 1.4, seg: 6 }); fx.cone(.05, .14, 'stoneGrey', 0, .3, .03, { seg: 4 }); fx.box(.07, .05, .01, 'redCloth', 0, .22, .07); });
+        P.torii(hf.sub(0, kit.groundFn(hx + 2.2, hz) - hy + .1, 2.2, 0, .72)); // 小祠前的鸟居：笠木高约 2.6 m，人从下面走得过去（以前缩到 0.42 倍，比人还矮）
+[-1, 1].forEach(s => { const fx = hf.sub(s * .45, .15, .8), K = MMG.PK, G = 'stoneGrey'; // 石狐：台座、蹲坐的身躯（前腿直立）、昂起的头与尖吻、竖耳、贴着背竖起的尾、红围兜
+          K.wb(fx, .22, .1, .3, 'mossStone', 0, 0, 0); K.wb(fx, .18, .03, .26, G, 0, .1, 0);
+          K.sw(fx, [[0, .16, -.07, .06], [0, .22, -.03, .058], [0, .31, .02, .046], [0, .38, .05, .036]], G, { seg: 7 });                       // 身躯
+          [-1, 1].forEach(e => { K.sw(fx, [[e * .035, .13, .08, .014], [e * .035, .3, .06, .018]], G, { seg: 5 }); fx.sphere(.018, G, e * .035, .135, .09, { sx: 1, sz: 1.4, sy: .7, seg: 5, seg2: 4 }); fx.sphere(.036, G, e * .05, .16, -.06, { sy: .8, seg: 6, seg2: 4 }); });
+          fx.sphere(.04, G, 0, .42, .07, { sz: 1.15, seg: 7, seg2: 5 }); fx.cone(.022, .07, G, 0, .41, .1, { rx: Math.PI / 2, seg: 6 });                  // 头与吻
+          [-1, 1].forEach(e => fx.cone(.014, .045, G, e * .024, .45, .055, { seg: 4, rz: -e * .15 }));
+          K.sw(fx, [[0, .14, -.12, .02], [0, .28, -.15, .03], [0, .42, -.12, .026], [0, .5, -.08, .012]], G, { seg: 6 });                       // 尾
+          K.ex(fx, [[-.04, 0], [.04, 0], [.03, -.05], [0, -.065], [-.03, -.05]], .006, '#8a2a22', 0, .37, .1, {}); });
         for (let k2 = 0; k2 < 3; k2++) P.rock(hf.sub(-.9 + k2 * .9, 0, -.9, k2), .25, 'mossStone');
       }
       {
         const dx = gateX - 2.9 * GS, dz = zS + 9.4, dy = kit.groundFn(dx, dz);
         const df = kit.f.sub(dx, dy - .1, dz, PI / 2);
         df.box(.5, .12, .5, 'mossStone', 0, 0, 0); df.box(.24, 1.15, .24, 'stoneGrey', 0, .1, 0); df.cone(.19, .14, 'stoneGrey', 0, 1.25, 0, { seg: 4, ry: PI / 4 });
-        const tg = new THREE.PlaneGeometry(.2, .95); tg.translate(0, .65, .121);
+        const tg = new THREE.PlaneGeometry(.2, .95); tg.translate(0, .65, .127);
         df.geom(tg, MMG.localMat('dohyo', stoneTextTex(['右本村', '左峠道']), { roughness: .95 }), 0, 0, 0, { local: true, cast: false });
         kit.circle(dx, dz, .3);
       }
@@ -1535,7 +1955,8 @@ MMG.LOC = MMG.LOC || {};
             kit.f.box(W2 - .1, .1, D2 - .1, '#4b3d2a', cx, hi - .1, cz);
             [[0, -D2 / 2 + .15, W2, .3], [0, D2 / 2 - .15, W2, .3]].forEach(([ox, oz, ww, dd]) => kit.f.box(ww, .12, dd, 'grass', cx + ox, hi - .02, cz + oz));
             [-1, 1].forEach(s => kit.f.box(.3, .12, D2, 'grass', cx + s * (W2 / 2 - .15), hi - .02, cz));
-            for (let zz = za + .55; zz < zb - .4; zz += .4) kit.f.box(W2 - 1, .07, .07, '#a8925a', cx, hi - .01, zz, { cast: false });
+            MMG.P.herb(kit.f.sub(cx, hi, cz), 'stubble', 1, { n: W2 - .9, r: D2 - .8 });                                   // 收割后成行的稻茬
+            [-1, 1].forEach(s => { MMG.P.herb(kit.f.sub(cx, hi + .1, cz + s * (D2 / 2 - .15)), 'aze', 1, { n: W2 - .2 }); MMG.P.herb(kit.f.sub(cx + s * (W2 / 2 - .15), hi + .1, cz, PI / 2), 'aze', 1, { n: D2 - .2 }); }); // 田埂上的草
             plots.push({ cx, cz, hi, W2, D2, xa, xb, za, zb });
           }
         }
@@ -1550,7 +1971,7 @@ MMG.LOC = MMG.LOC || {};
           const ya = gfn(cxw, z), yb = gfn(cxw, z + .9);
           const a = [cxw, ya + .1, z], b = [cxw, yb + .1, z + .9];
           JX.bar(kit, [a[0], a[1] - .14, a[2]], [b[0], b[1] - .14, b[2]], .62, .3, 'mossStone');
-          JX.bar(kit, a, b, .34, .02, 'water', { cast: false });
+          JX.bar(kit, [a[0], a[1] + .012, a[2]], [b[0], b[1] + .012, b[2]], .34, .02, 'water', { cast: false }); // 水面高出石渠顶 12mm（以前齐平）
         }
         plots.filter(p => p.xa === TX0).forEach(p => { const y = gfn(cxw, p.cz) + .1; kit.f.box(.5, .5, .06, 'lightWood', cxw + .1, y - .12, p.cz, { ry: PI / 2 }); kit.f.box(.08, .65, .08, 'darkTimber', cxw + .1, y - .15, p.cz - .3); kit.f.box(.08, .65, .08, 'darkTimber', cxw + .1, y - .15, p.cz + .3); });
       }
@@ -1567,8 +1988,8 @@ MMG.LOC = MMG.LOC || {};
         const xa = gateX + s * 2.9 * GS, xb = Math.max(wx + .5, Math.min(ex1 - .5, gateX + s * 9.5));
         const L = Math.abs(xb - xa); if (L < 1) return;
         const cx = (xa + xb) / 2, gy = kit.groundFn(cx, zS + 1.0);
-        kit.f.box(L, .95, .75, 'plantDark', cx, gy - .05, zS + 1.0);
-        for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) kit.f.sphere(.33, 'plantDark', x, gy + .82, zS + 1.0 + (rng() - .5) * .2, { seg: 6, seg2: 4, sy: .6 });
+MMG.P.hedge(kit.f.sub(cx, gy, zS + 1.0), L, { h: 1.05 });
+for (let x = Math.min(xa, xb) + .3; x < Math.max(xa, xb); x += .55) rng(); // 以前在篱顶上摆的一排球；保留随机数的次数，后面的布置不变
         for (let k2 = 0; k2 < L / 1.5; k2++) kit.f.sphere(.05, '#b8263a', Math.min(xa, xb) + rng() * L, gy + .3 + rng() * .6, zS + 1.38, { seg: 5, seg2: 3, cast: false });
       });
 
@@ -1590,7 +2011,14 @@ MMG.LOC = MMG.LOC || {};
       for (let j = 0; j < 7; j++) { const x = wx0 + .8 + rng() * (ex1 - wx0 - 1.6); if (Math.abs(x - gateX) < 2.6) continue; P.bush(kit.f.sub(x, 0, zS - .9, rng() * 6), .7 + rng() * .4); }
       for (let j = 0; j < 5; j++) P.rock(kit.f.sub(pcx + (rng() - .5) * 8, 0, pcz + prz + 1.2 + rng() * 2, rng() * 6), .3 + rng() * .4, 'mossStone');
       const so = kit.f.sub(pcx + prx + .4, 0, pcz - prz * .4, -.6);
-      so.cyl(.05, .05, .7, 'bamboo', -.3, 0, 0); so.cyl(.05, .05, .7, 'bamboo', .3, 0, 0); so.cyl(.06, .06, .9, 'bamboo', 0, .55, 0, { rz: 1.3 }); so.box(.6, .4, .5, 'mossStone', 0, 0, .4);
+      { const K = MMG.PK; // 添水（鹿威）：两根竹柱夹着一根斜切口的竹筒，后面的竹笕滴水，前面是凿成的石钵和一块响石
+      [-1, 1].forEach(e => { so.cyl(.032, .034, .62, 'bamboo', e * .09, 0, 0, { seg: 8 }); [.2, .42].forEach(y => so.cyl(.036, .036, .012, '#6a6238', e * .09, y, 0, { seg: 8 })); });
+      so.cyl(.008, .008, .26, 'darkTimber', .13, .5, 0, { rz: Math.PI / 2, seg: 5 });
+      const tf = MMG.PK.wb ? so : so; K.sw(tf, [[0, .36, -.42, .034], [0, .5, 0, .036], [0, .62, .36, .036]], 'bamboo', { seg: 8 }); K.sw(tf, [[0, .62, .36, .03], [0, .64, .42, .012]], '#3a3a22', { seg: 8, caps: false });
+      [.2, -.18].forEach(z => so.cyl(.039, .039, .012, '#6a6238', 0, .5 + z * .34, z, { rx: 1.25, seg: 8 }));
+      so.cyl(.03, .03, .75, 'bamboo', 0, .9, -.75, { rx: 1.2, seg: 7 }); so.cyl(.03, .032, .95, 'bamboo', 0, 0, -.72, { seg: 7 });                    // 竹笕与支柱
+      K.lt(so, [[0, 0], [.2, 0], [.27, .08], [.3, .2], [.28, .3], [.24, .3], [.22, .2], [.18, .12], [0, .1]], 'mossStone', 0, 0, .5, { seg: 12 }); so.cyl(.215, .215, .01, 'water', 0, .25, .5, { seg: 12, cast: false });
+      MMG.P.rock(so.sub(.02, 0, -.45), .16, 'stoneGrey'); for (let q = 0; q < 7; q++) so.sphere(.04 + (q % 3) * .012, q % 2 ? 'stoneGrey' : 'mossStone', Math.cos(q * 1.9) * .36, .02, .5 + Math.sin(q * 1.9) * .36, { sy: .6, seg: 6, seg2: 4 }); }
       kit.floor(MMG.rect(0, ZF, W, ZF + 2.6), .01, 'gravel', { slab: false });
       kit.floor(MMG.rect(wx0, ZF, 0, ZF + 1.6), .008, 'doma', { slab: false });
       for (let j = 0; j < 7; j++) P.rock(kit.f.sub(1 + rng() * (W - 2), 0, ZF + .8 + rng() * 1.4, rng() * 6), .18 + rng() * .3, 'mossStone');
@@ -1616,15 +2044,22 @@ MMG.LOC = MMG.LOC || {};
       if (kura) { const kf = kit.f.sub(kx + KW + .9, 0, zk - 1.5, -PI / 2); D.tawara(kf.sub(0, 0, 0)); D.tawara(kf.sub(.55, 0, 0)); D.tawara(kf.sub(.28, .4, 0)); kit.circle(kx + KW + .9, zk - 1.5, .7); }
       { const w0 = tryAt([[X0 - 2.9, zMid - 1.2], [X0 - 3.1, zHB + 2.2], [wx0 + 1.8, zMid], [X0 - 2.9, zHB + 1.4], [W + WL * .5, zHB + 1.6]], 1.0); if (w0) tsurube(kit, w0[0], w0[1], PI / 2); }
       { const c0 = tryAt([[wx + 1.3, zHB - 2.4], [wx + 1.3, zk + 1.2], [xe - 1.3, zHB - 2.4], [xe - 1.3, zk + 1.2]], .9); if (c0) kawaya(kit, kit.f.sub(c0[0], 0, c0[1], c0[0] < 0 ? PI / 2 : -PI / 2)); }
-      { const k0 = tryAt([[W + WL * .5, zHB + 2.2], [xe - 2.2, zHB - 2.8], [wx0 + 3, zHB - 2.8], [W * .5, zHB - 3.2]], .9); if (k0) kakiTree(kit, k0[0], k0[1], rng); }
+      { const k0 = tryAt([[W + WL * .5, zHB + 2.2], [xe - 2.2, zHB - 2.8], [wx0 + 3, zHB - 2.8], [W * .5, zHB - 3.2]], .9);if (k0) { MMG.P.persimmon(kit.f.sub(k0[0], 0, k0[1], rng() * 6), { h: 4.6 + rng() * .8 }); for (let j = 0; j < 4; j++) kit.f.sphere(.06, '#c4601a', k0[0] + (rng() - .5) * 2.4, .04, k0[1] + (rng() - .5) * 2.4, { seg: 6, seg2: 4, sy: .7, cast: false }); } }
       for (let k2 = 0; k2 < 26; k2++) {
         const x = wx + 1 + rng() * (ex1 - wx - 2), z = zN + .6 + rng() * (zHB - zN - 1);
         const rm = kit.roomAt(x, z); if (rm && !rm.outdoor) continue;
-        kit.f.cyl(.4 + rng() * .7, .45 + rng() * .7, .02, rng() < .5 ? '#4d5a32' : '#5d6a3a', x, .003, z, { seg: 9, cast: false, sz: .5 + rng() * .6, ry: rng() * 3 });
+        kit.f.cyl(.4 + rng() * .7, .45 + rng() * .7, .014 + (k2 % 6) * .004, rng() < .5 ? '#4d5a32' : '#5d6a3a', x, .003, z, /* 厚薄各不相同：叠在一起的苔斑顶面不共面 */ { seg: 9, cast: false, sz: .5 + rng() * .6, ry: rng() * 3 });
       }
       persimmons(kit.f.sub(W * .55, HY, ZF + .15, 0), 4);
-      const nameplate = new THREE.Mesh(new THREE.PlaneGeometry(.9, .32), new THREE.MeshStandardMaterial({ map: MMG.signTex('本家', { bg: '#c9b48e' }), roughness: .9 }));
-      nameplate.position.set(gateX + 1.7 * GS, 1.9 * GS, zS + .19 * GS + .02); kit.dyn(nameplate, 'fx');
+      { // 表札：竖着钉在右门柱正面的一块桧木板（以前是一块横的纸牌，比门柱还宽，悬在柱子前面）
+        const c = document.createElement('canvas'); c.width = 96; c.height = 320; const x = c.getContext('2d');
+        x.fillStyle = '#c9ac7c'; x.fillRect(0, 0, 96, 320); for (let i = 0; i < 26; i++) { x.strokeStyle = 'rgba(90,60,30,.18)'; x.beginPath(); const xx = (i * 37) % 96; x.moveTo(xx, 0); x.lineTo(xx + (i % 5) - 2, 320); x.stroke(); }
+        x.fillStyle = '#1d1712'; x.font = 'bold 62px ' + MMG.BRUSH; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('本', 48, 112); x.fillText('家', 48, 208);
+        const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+        const px = gateX + 1.7 * GS, pz = zS + .16 * GS, py = 1.55 * GS;
+        kit.f.box(.17, .54, .022, 'hinoki', px, py - .27, pz + .011 + .006);
+        const np = new THREE.Mesh(new THREE.PlaneGeometry(.15, .5), new THREE.MeshStandardMaterial({ map: tx, roughness: .85 })); np.position.set(px, py, pz + .022 + .006 + .006); kit.dyn(np, 'fx');
+      }
 
       /* —— 屋顶 —— */
       const rf = { rng, sp: .28 };
@@ -1634,10 +2069,12 @@ MMG.LOC = MMG.LOC || {};
       { const p = [1.45, Rz.top - .04, Rz.vc]; JX.oni(kit.f.sub(p[0], p[1], p[2], -PI / 2), 1.0, null, { layer: 'roof' }); } // 栋在母屋的檐下收头
       // 母屋：两层高的入母屋大屋顶，比下屋陡
       const MO = 1.15, MSL = .62, mHalf = (ZF - zHB) / 2 + MO;
-      const Rm = JX.roof(kit, Object.assign({ x0: X0, z0: zHB, x1: 0, z1: ZF, y: T2 - .15, rise: MSL * mHalf, over: MO, irimoya: .45, noshi: 7, oniS: 1.5, soffit: 'sugi' }, rf));
+      const Rm = JX.roof(kit, Object.assign({ x0: X0, z0: zHB, x1: 0, z1: ZF, y: T2 - .15, rise: MSL * mHalf, over: MO, irimoya: .45, noshi: 7, oniS: 1.5, soffit: 'vSusu' }, rf)); // 野地板被土间与地炉的烟熏了几十年
       // 烟出し：土间正上方、骑在大栋上的小屋顶
       {
-        const ex0 = X0 + DW * .5 - 1.2, ex1b = ex0 + 2.4, ey = Rm.top + .7, vz = Rm.vc;
+        // 屋脊只在入母屋的两片山花之间（两端是斜下去的隅栋），烟出し要整个骑在屋脊上：以前放在土间正上方，常常一半伸出屋脊的端头、悬在半空
+        const rA = Rm.U0 + Rm.half - Rm.e + .5, rB = Rm.U1 - Rm.half + Rm.e - .5;
+        const ex0 = Math.max(rA, Math.min(rB - 2.4, X0 + DW * .5 - 1.2)), ex1b = ex0 + 2.4, ey = Rm.top + .7, vz = Rm.vc;
         [[ex0, -1], [ex0, 1], [ex1b, -1], [ex1b, 1]].forEach(([x, s]) => kit.f.box(.12, ey - Rm.top + .3, .12, 'darkTimber', x, Rm.top - .3, vz + s * .55, { layer: 'roof' }));
         [-1, 1].forEach(s => { for (let x = ex0 + .15; x < ex1b - .1; x += .14) kit.f.box(.04, .5, .03, 'darkTimber', x, Rm.top + .12, vz + s * .55, { layer: 'roof', ry: .5 }); });
         kit.f.box(2.5, .1, 1.25, 'darkTimber', (ex0 + ex1b) / 2, Rm.top + .05, vz, { layer: 'roof' });
@@ -1653,7 +2090,15 @@ MMG.LOC = MMG.LOC || {};
         }
       }
       if (kura) {
-        JX.roof(kit, Object.assign({ x0: kx, z0: zk - KD, x1: kx + KW, z1: zk, y: KT + .05, rise: 2.4, over: .5, gable: true, gableMat: 'plasterWhite', noshi: 6, oniS: 1.15, rafters: false, gegyo: false, soffit: 'sugi' }, rf));
+        const Rk = JX.roof(kit, Object.assign({ x0: kx, z0: zk - KD, x1: kx + KW, z1: zk, y: KT + .05, rise: 2.4, over: .5, gable: true, gableMat: 'plasterWhite', noshi: 6, oniS: 1.15, rafters: false, gegyo: false, soffit: 'sugi' }, rf));
+        // 二楼看得见的垂木（野地板之下）与两根母屋桁
+        for (let z = zk - KD + .5; z < zk - .3; z += .46) [-1, 1].forEach(s => {
+          const xa = kx + KW / 2 + s * (KW / 2 - .22), xb = kx + KW / 2 + s * .08;
+          JX.bar(kit, [xa, Rk.h(xa, z) - .215, z], [xb, Rk.h(xb, z) - .215, z], .06, .09, 'darkTimber');
+        });
+        [-1, 1].forEach(s => { const xp = kx + KW / 2 + s * KW * .25; JX.bar(kit, [xp, Rk.h(xp, zk - 1) - .36, zk - KD + .22], [xp, Rk.h(xp, zk - 1) - .36, zk - .22], .14, .18, 'darkTimber'); });
+        // 一楼天花板下的大引（承着二楼楼板的粗搁栅）；楼梯口那一段让开
+        for (let z = zk - KD + .9; z < zk - .5; z += .9) JX.bar(kit, [kx + (z > kzSt - .1 ? kSW + .12 : .27), KY + KH1 - .1, z], [kx + KW - .27, KY + KH1 - .1, z], .12, .18, 'darkTimber');
         const kind = rng.pick(['igeta', 'uroko', 'tomoe', 'ichi']);
         const cm = MMG.localMat('crest' + kind, crestTex(kind), { roughness: .85 });
         [[zk + .07, 0], [zk - KD - .07, PI]].forEach(([z, ry]) => kit.f.geom(new THREE.CircleGeometry(.5, 28), cm, kx + KW / 2, KT + 1.0, z, { ry, local: true, cast: false, layer: 'roof' }));
@@ -1690,10 +2135,20 @@ MMG.LOC = MMG.LOC || {};
             const dcut = w.openings.filter(o => o.kind === 'kura').map(o => [o.at - o.w / 2 - .45, o.at + o.w / 2 + .45]);
             minus([[-.15, L + .15]], dcut).forEach(([s0, s1]) => {
               const m = lx((s0 + s1) / 2), ww = s1 - s0, e0 = s0 < 0 ? .1 : 0, e1 = s1 > L ? .1 : 0;
-              wf.box(ww, 1.25, .08, namako(), m, 0, off);
+              wf.box(ww + e0 + e1, .2, .16, 'stoneGrey', m + (e1 - e0) / 2 * flip, 0, off + .01);                  // 石的台基
+              namako(kit, wf, ww, 1.07, m, .19, off - .01);
               wf.box(ww + e0 + e1, .06, .28, 'kawara', m + (e1 - e0) / 2 * flip, 1.25, off + .08, { rx: .28 });
               wf.box(ww + e0 + e1, .08, .08, '#3b3e44', m + (e1 - e0) / 2 * flip, 1.2, off + .2);
             });
+          }
+          // 折钉：墙上成排的铁钩（修缮时搭脚手架、挂防火的帘子用），土藏特有的点缀
+          if (topw > KT - .2 && L > 2) {
+            const nh = Math.max(2, Math.round(L / 1.5));
+            for (let i = 0; i < nh; i++) {
+              const hx = lx(L * (i + .5) / nh);
+              if (w.openings.some(o => Math.abs(lx(o.at) - hx) < o.w / 2 + .75)) continue;
+              [topw - 1.05, Math.max(y0w, KY2) + .25].forEach(hy => { wf.box(.03, .03, .16, 'iron', hx, hy, fz + .08, { sharp: true }); wf.box(.03, .1, .03, 'iron', hx, hy, fz + .145, { sharp: true }); wf.box(.1, .1, .014, 'vShikkui', hx, hy - .035, fz + .007, { sharp: true }); });
+            }
           }
           if (topw > KT - .2) { wf.box(L + .4, .4, .16, 'plasterWhite', 0, topw - .45, off + .02); wf.box(L + .5, .14, .24, 'plasterWhite', 0, topw - .12, off + .05); } // 钵卷
           else if (topw < KY2) { wf.box(L + .44, .22, .14, 'plasterWhite', 0, topw - .02, off + .02); wf.box(L + .5, .06, .2, 'plasterWhite', 0, topw + .2, off + .03); } // 一、二楼之间的腰带
@@ -1702,11 +2157,14 @@ MMG.LOC = MMG.LOC || {};
             if (o.kind === 'kura') { // 戸前：三段的厚框、两扇敞开的土扉、门庇、石阶
               const H = base + hh;
               [-1, 1].forEach(s => {
-                [.32, .22, .12].forEach((d, k2) => wf.box(.14, H + .2 + k2 * .1, d, 'plasterWhite', x + s * (o.w / 2 + .07 + k2 * .14), 0, fz + d / 2));
+                [.32, .22, .12].forEach((d, k2) => wf.box(.14, H + .2 + k2 * .1, d, 'plasterWhite', x + s * (o.w / 2 + .064 + k2 * .14), 0, fz + d / 2)); // 压住门洞边 6mm，不与门洞的侧面共面
                 const lxx = x + s * (o.w / 2 + .5 + .38);
                 wf.box(.76, H + .08, .22, 'plasterWhite', lxx, .02, fz + .11); wf.box(.62, H - .1, .08, 'plasterWhite', lxx, .11, fz + .26);
                 wf.box(.5, H - .3, .03, '#e2ddd0', lxx, .22, fz + .31);
                 wf.torus(.06, .012, 'iron', lxx - s * .22, H * .5, fz + .33, { seg: 10 });
+                // 肘壶：两道铁的带状合页 + 轴；门扇自由的一边是与门框咬合的阶梯口（掛子）
+                [H * .22, H * .78].forEach(yy => { wf.box(.4, .07, .02, 'iron', lxx - s * .17, yy, fz + .336, { sharp: true }); wf.cyl(.035, .035, .16, 'iron', lxx - s * .4, yy - .045, fz + .2, { seg: 8 }); });
+                [.1, .2].forEach((dd, k2) => wf.box(.07, H - .1 - k2 * .12, .22 - dd + .0, 'plasterWhite', lxx + s * (.415 + k2 * .07), .08 + k2 * .06, fz + (.22 - dd) / 2 + .002));
                 const q = wf.world(lxx + s * .38, 0, fz + .2), r0 = wf.world(lxx - s * .38, 0, fz + .2);
                 kit.seg(q.x, q.z, r0.x, r0.z, .2);
               });
@@ -1871,9 +2329,19 @@ MMG.LOC = MMG.LOC || {};
 
       /* —— 吹拔的小屋组：大黑柱、上框、牛梁、太鼓梁、小屋束、贯、母屋桁、栋木、垂木 —— */
       {
-        const BM = '#2b2018';
-        kit.f.box(.36, 4.42, .36, 'keyaki', Xd, 0, zMid); kit.circle(Xd, zMid, .24);                       // 大黑柱
-        kit.f.box(.28, 4.42, .28, 'keyaki', Xd, 0, (zHB + zMid) / 2); kit.circle(Xd, (zHB + zMid) / 2, .2); // 小黑柱
+        const BM = 'vSmoke';
+        const kz = (zHB + zMid) / 2;
+        kit.f.box(.36, 4.42, .36, 'keyaki', Xd, 0, zMid, { bevel: .022 }); kit.circle(Xd, zMid, .24);       // 大黑柱（大面取り）
+        kit.f.box(.28, 4.42, .28, 'keyaki', Xd, 0, kz, { bevel: .016 }); kit.circle(Xd, kz, .2);            // 小黑柱
+        // 礎石：柱脚下的自然石，只在土间一侧露出来
+        kit.f.cyl(.3, .34, .09, 'stoneGrey', Xd - .06, 0, zMid, { seg: 9 }); kit.f.cyl(.24, .28, .08, 'stoneGrey', Xd - .05, 0, kz, { seg: 8 });
+        // 差鸭居：把大黑柱、小黑柱与北墙连成一榀的大横木（地炉间一侧门楣的高度），柱上露出榫头与鼻栓
+        const sgY = HY + 2.42;
+        JX.bar(kit, [Xd, sgY, zHB + .13], [Xd, sgY, kz - .14], .2, .4, 'keyaki');
+        JX.bar(kit, [Xd, sgY, kz + .14], [Xd, sgY, zMid - .18], .2, .4, 'keyaki');
+        [[zMid, .18], [kz, .14]].forEach(([pz, hw]) => [-1, 1].forEach(s => [-.1, .1].forEach(dy => // 込栓：从柱的侧面打进去，销住榫头
+          kit.f.box(.03, .03, .03, '#5c3b22', Xd + s * (hw + .006), sgY + dy - .015, pz + (pz === kz ? 0 : -.08), { sharp: true }))));
+        JX.bar(kit, [Xd, 4.565, zHB + .13], [Xd, 4.565, zMid - .05], .24, .28, BM);      // 两根黑柱顶上的桁
         kit.f.box(.2, HY, zMid - zHB, 'keyaki', Xd - .1, 0, (zHB + zMid) / 2);                              // 上框
         kit.f.box(1.8, .3, .42, 'keyaki', Xd - .45, 0, zHB + (zMid - zHB) * .3); kit.f.box(1.0, .16, .6, 'stoneGrey', Xd - .55, 0, zHB + (zMid - zHB) * .7); // 踏台、沓脱石
         // 土间通往玄关之间的拉门：门下的上框与一块沓脱石
@@ -1928,7 +2396,7 @@ MMG.LOC = MMG.LOC || {};
           if (run > .4) JX.bar(kit, [X0, Rm.h(X0, z) - .2, z], [X0 + run, Rm.h(X0 + run, z) - .2, z], .07, .09, BM);
         }
         // 室内高墙上的柱与贯
-        ['genkan', 'kitchen', 'irori'].forEach(id => {
+        ['genkan', 'kitchen', 'irori', 'kaidan'].forEach(id => { // 箱阶梯的楼梯间也是通高的：它东墙的墙顶同样要收口
           const r = kit.roomById[id];
           (kit.walls || []).forEach(w => {
             if (w.open || (w.A !== r && w.B !== r)) return;
@@ -1938,11 +2406,21 @@ MMG.LOC = MMG.LOC || {};
             if (!MMG.pip(mx + nx * .3, mz2 + nz * .3, r.poly)) { nx = -nx; nz = -nz; }
             const t = (w.B ? .16 : (w.A.te || .26)) / 2 + .03, ry = Math.atan2(-dz, dx);
             const y0 = Math.max(span[0], r.y);
-            [2.4 + r.y, 4.4].forEach(y => { if (y > y0 + .3) kit.f.box(L - .05, .12, .05, BM, mx + nx * t, y, mz2 + nz * t, { ry, cast: false }); });
+            const nukiY = [2.4 + r.y, 4.4].filter(y => y > y0 + .3);
+            nukiY.forEach(y => kit.f.box(L - .05, .12, .05, BM, mx + nx * t, y, mz2 + nz * t, { ry, cast: false }));
             const n = Math.max(1, Math.round(L / 1.82));
             for (let i = 0; i <= n; i++) {
               const at = i * L / n; if (w.openings.some(o => Math.abs(o.at - at) < o.w / 2 + .12)) continue;
               kit.f.box(.13, span[1] - y0, .05, BM, w.ax + dx * at + nx * t, y0, w.az + dz * at + nz * t, { ry, cast: false });
+              // 贯穿过柱子处的楔子（一上一下各一枚，略略露头）
+              if (i > 0 && i < n) nukiY.forEach((y, k) => kit.f.box(.05, .03, .028, '#4a321f', w.ax + dx * (at + (k ? -.09 : .09)) + nx * (t + .03), y + (k ? .11 : -.02), w.az + dz * (at + (k ? -.09 : .09)) + nz * (t + .03), { ry, cast: false, sharp: true }));
+            }
+            // 墙顶与屋面之间：内侧一根軒桁，其上是垂木之间的面戸板（把外面的小壁挡在后面）
+            const hRoof = Rm.h(mx + nx * .2, mz2 + nz * .2) - .16;
+            if (hRoof - span[1] > .1 && hRoof - span[1] < .9) {
+              const t0 = Math.max(t - .03, .13); // 小壁按外墙的厚度做（半厚 0.124），比薄的隔墙厚：面戸板要盖在它前面
+              kit.f.box(L - .04, .3, .18, BM, mx + nx * (t0 + .09), span[1] - .14, mz2 + nz * (t0 + .09), { ry });
+              kit.f.box(L - .04, hRoof - span[1] - .1, .03, 'vSusu', mx + nx * (t0 + .021), span[1] + .16, mz2 + nz * (t0 + .021), { ry, cast: false, sharp: true });
             }
           });
         });
@@ -1971,12 +2449,35 @@ MMG.LOC = MMG.LOC || {};
       for (let j = 0; j < 2; j++) { const fr = MMG.F.onWall(kit, ohr, .2, { rng }); if (fr) D.ofuda(fr, 2.1); }
       for (let j = 0; j < 3; j++) { const e = kit.roomById[eng.id]; const fr = MMG.F.against(kit, e, .4, { depth: .3, rng }); if (fr) D.oilLamp(fr); }
 
-      plan.spawn = { arrive: [gateX, zS + 9], arriveFace: PI, porch: [porchX, ZF + 3.6], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
+      // 土间的零碎：排在所有原有陈设（含电话）之后，用自己的随机流——原有的东西一件都不挪位置
+      {
+        const vr = MMG.rng(plan.seed + '|vextra'), kt = kit.roomById.kitchen;
+        const cb = MMG.F.onWall(kit, gk, 1.8, { rng: vr }); if (cb) chochinBako(cb, 2.32);
+        const kd = MMG.F.against(kit, gk, 1.3, { depth: .62, rng: vr }); if (kd) komodaru(kd);
+        const hk = MMG.F.against(kit, gk, 1.0, { depth: .4, rng: vr }); if (hk) { houki(hk.sub(-.25, 0, 0)); hk.block(.9, .35, 0, .2); }
+        const sr = MMG.F.against(kit, kt, .6, { depth: .55, rng: vr }); if (sr) seiro(sr);
+        const td = MMG.F.onWall(kit, kt, 1.5, { rng: vr }); if (td) tsuridana(td, 1.75);
+      }
+      // 佛间：长押之上一排先祖的遗影（自己的随机流，不动别处的随机数）
+      if (bud && kit.roomById[bud.id]) {
+        const fr = MMG.F.onWall(kit, kit.roomById[bud.id], 1.9, { rng: MMG.rng(plan.seed + '|vbutsu') });
+        if (fr) for (let j = 0; j < 3; j++) iei(fr.sub(-.62 + j * .62, 2.17, .05));
+      }
+
+      plan.spawn = { arrive: [gateX, zS + 9], gate: [gateX, zS + 2.2], arriveFace: PI, porch: [porchX, ZF + 3.6], gather: oh.id, dinner: oh.id, front: [gateX, zS - 2] };
+      /* 庭院植栽：墙脚的杜鹃、紫阳花与山茶，院里成组的红叶、黑松、柿与竹（让开门口、池、砂利与踏石） */
+      /* 立面：檐下的柴垛、滴水线下的雨落石 */
+      MMG.L.fac.dressWalls(kit, { seed: plan.seed, kinds: { wood: { p: .3, max: 3 }, drip: { p: .7, off: .8 } }, avoid: (x, z) => (z > ZF - .4 && z < ZF + 2.8 && x > wx0 - .5 && x < W + .5) || Math.abs(x - gateX) < 1.6 && z > ZF + 2 });
+      MMG.S.dressGrounds(kit, { style: 'jp', seed: plan.seed, spawn: plan.spawn,
+        avoid: (x, z, r) => x < wx + .7 + r || x > ex1 - .7 - r || z < zN + .7 + r || z > zS - .7 - r || (z > ZF - .4 && z < ZF + 2.8 + r && x > wx0 - .5 && x < W + .5) || Math.abs(x - gateX) < 1.6 + r && z > ZF + 2,
+        scatter: { box: [wx + 1, zN + 1, ex1 - 1, zS - 1.2], n: 12, d0: 2.4, d1: 14, trees: .45 } });
+      MMG.S.dressGrounds(kit, { style: 'jp', seed: plan.seed + '|out', spawn: plan.spawn, found: false, dy: 1.2,
+        avoid: (x, z, r) => (x > wx - 1.5 - r && x < ex1 + 1.5 + r && z > zN - 1.5 - r && z < zS + 1.5 + r) || (Math.abs(x - gateX) < 2.6 + r && z > zS),
+        scatter: { box: [wx - 9, zN - 6, ex1 + 9, zS + 12], n: 14, d0: 3, d1: 30, trees: .5 } });
       plan.closureFx = (world, text) => {
-        if (/山崩|落石|土石/.test(text)) { slide.visible = true; }
+        if (/山崩|落石|土石/.test(text)) { slide.visible = true; const c = slide.userData.col; if (c) { c.y0 = -1e9; c.y1 = 1e9; } }
         else {
-          planks.forEach((m, i) => { if (i > 4 && i < 14) m.visible = false; else if (i <= 4) { m.position.y -= (i) * .5; m.rotation.x = .6; } else { m.position.y -= (17 - i) * .5; m.rotation.x = -.6; } });
-          ropes.forEach(r => { r.visible = false; });
+          bridge.ok.visible = false; bridge.cut.visible = true; // 桥断了：中间一段落进谷里，两岸各剩一截垂着
         }
       };
       // 房间外侧最近的室外点：优先用落地的外墙

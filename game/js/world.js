@@ -3,10 +3,12 @@ window.MMG = window.MMG || {};
 
 (function () {
   const PI = Math.PI;
-  const LIGHT_POOL = 10;
+  const PRE_LAYER = 1; // 深度预通道用的图层
+  const LIGHT_POOL = 4; // 室内不闪的灯已烘焙进光照图（look.js bakeLamps）；只剩炉火、烛火、屋外的灯、聚会的灯需要真的点光源 // 原来 10 盏；每多一盏点光源，每个像素都要多算一次（集成显卡上每盏约 1.5–2 ms）。另有一盏带阴影的主灯和一盏镜头补光
   // 像素风：每个渲染像素占 PIXEL×PIXEL 个 CSS 像素（最近邻放大）。1 = 原来的全分辨率（含高 DPI）。
   // 帧缓冲、GTAO、泛光都随之缩小，填充率约降为 1/PIXEL²。运行时可用 world.setPixel(n) 调整。
-  const PIXEL = 4;
+  // （2026-11：画面改为半写实风格，像素风暂时收起——想恢复时把 PIXEL 改回 3、PALETTE 改回 'endesga32'）
+  const PIXEL = 1;
   // 超采样：场景先按像素格 SS 倍的分辨率渲染，最后由 BoxDown 把每格 SS×SS 个样本取平均（色调映射之后，sRGB 空间）。
   // 不超采样时每格只取一个点：灯泡、细线脚、墙角的缝会随走动忽隐忽现（灯在闪、墙上出现黑点）。1–4；1 = 关闭。
   // 运行时可用 world.setPixel(n, ss) 调整。
@@ -24,9 +26,14 @@ window.MMG = window.MMG || {};
   //   DITHER_COLORS：每个像素可混合的候选色数（≤ 16，且不超过 DITHER_SIZE²；越多颜色越准）
   // 运行时：world.setPalette(name|null, {dither, size, colors})。肖像在生成时取当时的设置。
   // （实测：0.5 与 1 的平均色几乎一样准，0.5 的杂点略少）
-  const PALETTE = 'endesga32', DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
+  const PALETTE = null, DITHER = .5, DITHER_SIZE = 4, DITHER_COLORS = 16;
   const PORTRAIT_PIXEL = 2; // 肖像套用调色板前先缩小的倍数（像素颗粒）
-  const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, 1.75);
+  // 全分辨率时的渲染倍率上限（相对 CSS 像素）。高分屏上按 1.25 倍渲染再放大：手绘质感的画面看不出差别，
+  // 像素数却只有 1.75 倍时的一半（集成显卡上帧率差一倍）。运行时改 MMG.RES_CAP 后调用 world.resize()
+  MMG.RES_CAP = MMG.RES_CAP || 1.25;
+  // RES_SCALE：再按这个比例缩小渲染（0.8 = 像素数的 64%），画面由浏览器放大——手绘质感下几乎看不出，帧时间约少三分之一
+  MMG.RES_SCALE = MMG.RES_SCALE || .8;
+  const pixelRatioFor = n => n > 1 ? 1 / n : Math.min(window.devicePixelRatio, MMG.RES_CAP) * MMG.RES_SCALE;
   // 近裁剪面（米）。24 位深度缓冲的精度几乎只取决于 near：两层面相距 g 时，大约从 √(g·near·2²⁴/2) 米开始“打架”
   // （near 0.04 时 5 mm 的线脚 41 m 外就闪；0.12 时 71 m；0.3 时 112 m）。所以 near 按镜头处境取尽量大的值：
   //   fp：第一人称在室内或贴近墙、树（玩家碰撞半径 0.28 m，近平面四角离眼睛约 near×1.9，不能穿过墙面）
@@ -37,6 +44,8 @@ window.MMG = window.MMG || {};
 
   /* ---------- 调色板 ---------- */
   MMG.PALETTES = {
+    // 见取图 / 小地图专用：Endesga 32 里纸面与墨色的那几种（没有灰蓝）。字边缘的过渡色落到褐色上，像墨迹，不发蓝
+    endesgaPaper: ['181425', '3e2731', '733e39', 'a22633', 'e43b44', 'b86f50', 'c28569', 'e4a672', 'e8b796', 'ead4aa', 'ffffff', 'fee761', 'f6757a', 'feae34', '3e8948', '124e89', '262b44'],
     endesga32: ['be4a2f', 'd77643', 'ead4aa', 'e4a672', 'b86f50', '733e39', '3e2731', 'a22633', 'e43b44', 'f77622', 'feae34', 'fee761', '63c74d', '3e8948', '265c42', '193c3e',
       '124e89', '0099db', '2ce8f5', 'ffffff', 'c0cbdc', '8b9bb4', '5a6988', '3a4466', '262b44', '181425', 'ff0044', '68386c', 'b55088', 'f6757a', 'e8b796', 'c28569']
   };
@@ -157,10 +166,31 @@ window.MMG = window.MMG || {};
     dispose() { this.mat.dispose(); this.quad.geometry.dispose(); }
   }
 
+  /* 阴影滤波（MMG.SHADOW_FILTER = 'soft' 恢复 three 原来的写法；要在建渲染器之前设）：
+     three 的 PCFSoft 每个像素对日光阴影图取 16 次样、对主灯的立方体阴影取 9 次（每次还要做一遍立方体展开的运算），
+     而且着色器在 D3D 上不能跳过分支，屋外、没有主灯的房间里也照付。集成显卡上这两项合起来约占一帧的三成。
+     改成：日光 2×2 双线性（4 次；阴影图 4096²、一格 1.4 cm，边缘仍是平滑过渡），主灯 1 次。 */
+  function fastShadowFilter() {
+    if (MMG.SHADOW_FILTER === 'soft' || fastShadowFilter.done) return; fastShadowFilter.done = true;
+    const C = THREE.ShaderChunk, K = 'shadowmap_pars_fragment'; let src = C[K];
+    const a = src.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )'), b = src.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+    if (a < 0 || b < a) { console.warn('[shadow] three 的阴影着色器写法变了，保持原样'); return; }
+    src = src.slice(0, a) + `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+			vec2 lkTs = vec2( 1.0 ) / shadowMapSize; vec2 lkT = shadowCoord.xy * shadowMapSize - 0.5; vec2 lkI = floor( lkT ); vec2 lkF = lkT - lkI; vec2 lkC = ( lkI + 0.5 ) * lkTs;
+			shadow = mix( mix( texture2DCompare( shadowMap, lkC, shadowCoord.z ), texture2DCompare( shadowMap, lkC + vec2( lkTs.x, 0.0 ), shadowCoord.z ), lkF.x ),
+				mix( texture2DCompare( shadowMap, lkC + vec2( 0.0, lkTs.y ), shadowCoord.z ), texture2DCompare( shadowMap, lkC + lkTs, shadowCoord.z ), lkF.x ), lkF.y );
+		` + src.slice(b);
+    const c = src.indexOf('vec2 offset = vec2( - 1, 1 ) * shadowRadius * texelSize.y;'), d = src.indexOf('#else', c);
+    if (c > 0 && d > c) src = src.slice(0, c) + 'return texture2DCompare( shadowMap, cubeToUV( bd3D, texelSize.y ), dp );\n\t\t' + src.slice(d);
+    C[K] = src;
+  }
+
   class World {
     constructor(el) {
       this.el = el;
-      const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      fastShadowFilter();
+      // antialias 关：画面全部经合成器的离屏缓冲画出来，画布自己的多重采样只是白白多一次整屏解析
+      const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
       this.pixel = MMG.PIXEL != null ? MMG.PIXEL : PIXEL;
       this.ss = SS; this.snap = SNAP;
       el.style.overflow = 'hidden';
@@ -282,29 +312,70 @@ window.MMG = window.MMG || {};
       const scene = this.scene = new THREE.Scene();
       MMG.setTexRng(MMG.rng(C.seed + '|tex'));
       this.kit = new MMG.Kit(scene); this.kit.seed = C.seed;
+      this.kit.needExt = C.plan.needExt || []; // 剧情要求的“开向院子的门”（buildRooms 里补上）
       C.loc.build(this.kit, C.plan);
       this.placeClues();
       this.placeItems();
+      if (MMG.events && MMG.events.prepare) MMG.events.prepare(this); // 聚会的布置（茶车、筝、圆桌……）
       this.kit.finalize();
+      if (MMG.TRICKSET) MMG.TRICKSET.after(this); // 案发后才出现的布置先藏起来
+      if (MMG.l10n) MMG.l10n.rooms(this); // 英文版：建筑全部建好以后才换房间名（建筑师按中文房间名判断）
+      // 先给所有材质打上画面风格的补丁，再套剖面的补丁：以前顺序反了，没经过 MMG.mat 创建的材质只有剖面补丁，
+      // 而两种材质的着色器缓存键相同（同一段包装函数），先编译的那个被另一个共用——有的贴片（榻榻米、挂轴）因此整个没有室内光
+      if (MMG.look) MMG.look.patchScene(scene);
       this.applyCutaway();
       this.setupSky();
       this.setupLights();
       this.setupWeather();
       this.makePeople();
+      if (MMG.look) { MMG.look.buildMask(this.kit); if (MMG.LOOK.on && MMG.LOOK.bake !== false) { const t0 = performance.now(), nb = MMG.look.bakeLamps(this); console.log('[look] baked', nb, 'lamps in', Math.round(performance.now() - t0), 'ms'); } MMG.look.patchScene(scene); this.motes = MMG.look.motes(this); }
       this.labels = new MMG.Labels(this);
       this.minimap = new MMG.Minimap(this);
+      // 参加深度预通道的网格：建筑的静态批次里不透明、单面、写深度的那些（玻璃、镂空贴图、双面的布帘、贴花不参加）；外壳在 PRE_LAYER，各房间的家具在 PRE_LAYER + 1
+      this._preN = 0;
+      ['main', 'ceil', 'roof'].forEach(L => { const g = this.kit.layers[L]; if (g) g.traverse(m => { const t = m.material; if (m.isMesh && t && !Array.isArray(t) && !t.transparent && !(t.alphaTest > 0) && t.depthWrite !== false && t.depthTest !== false && t.side === THREE.FrontSide && !t.polygonOffset && t.visible !== false && !m.customDepthMaterial && !t.userData.depth /* 随风摆动的植物：预通道里不会摆，深度对不上 */) { m.layers.enable(m.parent && m.parent.userData.room ? PRE_LAYER + 1 : PRE_LAYER); this._preN++; } }); });
+      // 灯也算进预通道的图层：预通道那一遍若一盏灯都没有，three 的灯光状态每帧在“有灯 / 没灯”之间来回变，
+      // 所有材质每帧都要重新核对一遍着色器程序（getProgram，约 0.1 ms 一个材质，合计 6–10 ms 的 CPU）。阴影不在预通道里画（见下）。
+      scene.traverse(o => {
+        if (o.isLight) o.layers.enable(PRE_LAYER);
+        // 双面的透明材质（窗玻璃、玻璃器皿、纱）：three 默认把每个物体先画背面再画正面，两次都给材质置 needsUpdate——
+        // 每帧每块玻璃要重新核对两次着色器程序。薄片一遍画完结果一样（MMG.mat 里新建的材质同样处理）
+        const t = o.material; if (t && !Array.isArray(t) && t.transparent && t.side === THREE.DoubleSide) t.forceSinglePass = true;
+      });
       const RP = THREEX.RenderPass, EC = THREEX.EffectComposer, UB = THREEX.UnrealBloomPass, OP = THREEX.OutputPass;
       // 环境光遮蔽（GTAO）：直接用主渲染的深度图（法线由深度重建），不再额外渲染一遍场景；半分辨率 + 泊松降噪
       let aoOn = true; try { aoOn = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
       const GT = THREEX.GTAOPass;
-      if (GT && aoOn) {
-        const pr = this.composeRatio(), W =Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
+      // 合成缓冲始终带深度贴图：GTAO 与体积光（look.js）都直接读主渲染的深度
+      {
+        const pr = this.composeRatio(), W = Math.round(innerWidth * pr), H = Math.round(innerHeight * pr);
         const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(W, H) });
         this.composer = new EC(this.renderer, rt);
-        this.composer.addPass(new RP(scene, this.camera));
+        const rp = new RP(scene, this.camera), rp0 = rp.render.bind(rp);
+        // 深度预通道（MMG.PREPASS = false 关闭）：先只写深度地把建筑的静态部分（墙、地板、屋顶、家具）画一遍，再正式画——
+        // 被挡住的像素在深度测试时就被丢掉，不再跑一遍光照。合批后的网格横跨整栋楼，没法按远近排序，原来同一个像素常常着色三四次；
+        // 集成显卡上省 4–8 ms。开着剖面时不做（剖面着色器会丢弃像素，与预先写好的深度对不上）。
+        const preMat = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }); // 深度稍稍往后推：两遍的顶点运算不保证逐位相同
+        rp.render = (r, wb, rb, d, m) => {
+          this._sceneDepth = rb.depthTexture; // 场景深度留在这一块缓冲里
+          const pre = MMG.PREPASS !== false && this._preN > 0 && !(this.cutU && this.cutU.uCutOn.value);
+          if (!pre) { rp.clear = true; rp0(r, wb, rb, d, m); return; }
+          const cam = this.camera, bg = scene.background, mask = cam.layers.mask, ac = r.autoClear;
+          r.setRenderTarget(rb); r.clear();
+          cam.layers.set(PRE_LAYER); if (MMG.PREPASS === 'all') cam.layers.enable(PRE_LAYER + 1); // 默认只画外壳（墙、地板、天花板、屋顶）：挡住视线的主要是它们，家具再画一遍不划算
+          scene.overrideMaterial = preMat; scene.background = null; r.autoClear = false;
+          const sm = r.shadowMap, sau = sm.autoUpdate, snu = sm.needsUpdate; sm.autoUpdate = false; sm.needsUpdate = false; // 这一遍不画阴影图（镜头图层只有外壳，画出来的阴影会缺家具和树）
+          r.render(scene, cam);
+          sm.autoUpdate = sau; sm.needsUpdate = snu;
+          scene.overrideMaterial = null; cam.layers.mask = mask; scene.background = bg;
+          const mwa = scene.matrixWorldAutoUpdate; scene.matrixWorldAutoUpdate = false; // 预通道那一遍刚更新过整棵场景树的世界矩阵，正式这一遍不必再算
+          rp.clear = false; rp0(r, wb, rb, d, m); rp.clear = true; r.autoClear = ac; scene.matrixWorldAutoUpdate = mwa;
+        };
+        this.composer.addPass(rp);
+        if (GT && aoOn) {
         const ao = this.ao = new GT(scene, this.camera, Math.round(W / 2), Math.round(H / 2));
         ao.setGBuffer(rt.depthTexture);
-        ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.6, thickness: 1.4, scale: 1.15, samples: 12, distanceFallOff: 1, screenSpaceRadius: false });
+        ao.updateGtaoMaterial({ radius: .75, distanceExponent: 1.5, thickness: 1.4, scale: 1.35, samples: 14, distanceFallOff: 1, screenSpaceRadius: false });
         ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 7, rings: 2, samples: 12 });
         // 像素风下：AO 与合成缓冲同分辨率（不再减半），降噪半径按屏幕尺寸缩小——
         // 否则 7 个 AO 像素的模糊会放大成墙上的黑斑、天空里一团团暗影
@@ -313,22 +384,23 @@ window.MMG = window.MMG || {};
           ao.updatePdMaterial({ radius: this.pixel > 1 ? Math.max(2, Math.round(7 * cpr / .875)) : 7 });
           return half;
         };
-        ao.blendIntensity = .9;
+        ao.blendIntensity = 1;
         // 合成器的两块缓冲交替使用：每帧读当前 readBuffer 的深度
         const r0 = ao.render.bind(ao);
         ao.render = (r, wb, rb, d, m) => { const dt = rb.depthTexture; if (dt && ao.gtaoMaterial.uniforms.tDepth.value !== dt) { ao.gtaoMaterial.uniforms.tDepth.value = dt; ao.pdMaterial.uniforms.tDepth.value = dt; } r0(r, wb, rb, d, m); };
         const s0 = ao.setSize.bind(ao); ao.setSize = (w, h) => { const k = aoFit(); s0(Math.max(1, Math.round(w / k)), Math.max(1, Math.round(h / k))); };
         this.composer.addPass(ao);
-      } else {
-        this.composer = new EC(this.renderer);
-        this.composer.addPass(new RP(scene, this.camera));
+        }
+        // 体积光：窗口射进来的光柱（叠加在 AO 之后、泛光之前）
+        if (MMG.look) { this.shafts = new MMG.look.Shafts(this); this.composer.addPass(this.shafts); }
       }
       this.bloom = new UB(new THREE.Vector2(innerWidth, innerHeight), .55, .5, .82);
       // 泛光的 mip 链至少按 0.75 倍屏幕分辨率算：缓冲很小时光晕会被放大成一大团，灯一动就整片闪
       const b0 = this.bloom.setSize.bind(this.bloom);
-      this.bloom.setSize = (w, h) => this.pixel > 1 ? b0(Math.max(w, Math.round(innerWidth * .75)), Math.max(h, Math.round(innerHeight * .75))) : b0(w, h);
+      this.bloom.setSize = (w, h) => this.pixel > 1 ? b0(Math.max(w, Math.round(innerWidth * .75)), Math.max(h, Math.round(innerHeight * .75))) : b0(Math.round(w * .6), Math.round(h * .6)); // 全分辨率时泛光按 0.6 倍算（光晕本来就是糊的）
       this.composer.addPass(this.bloom);
       this.composer.addPass(new OP());
+      if (MMG.look) { this.grade = new MMG.look.Grade(); this.composer.addPass(this.grade); } // 调色：暖高光、冷暗部、暗角
       // 合成器按 composeRatio 渲染（像素风时为像素格的 SS 倍），BoxDown 把它平均到像素格大小的画布上；
       // 不超采样时 BoxDown 关闭，OutputPass 直接输出到画布
       this.down = new BoxDown(); this.composer.addPass(this.down); this.fitDown();
@@ -347,7 +419,10 @@ window.MMG = window.MMG || {};
           const mats = Array.isArray(m.material) ? m.material : [m.material];
           mats.forEach(mat => {
             if (done.has(mat)) return; done.add(mat); // 玻璃也要剖：否则俯瞰时楼上的玻璃门会悬在空中
-            mat.onBeforeCompile = sh => {
+            const prev = mat.onBeforeCompile !== THREE.Material.prototype.onBeforeCompile ? mat.onBeforeCompile : null; // 画面风格的补丁（look.js）先执行
+            mat.customProgramCacheKey = () => prev ? 'cut+look' : 'cut'; // 两种情况生成的着色器不同，缓存键必须分开
+            mat.onBeforeCompile = (sh, rr) => {
+              if (prev) prev.call(mat, sh, rr);
               Object.assign(sh.uniforms, U);
               sh.vertexShader = 'varying vec3 vCutW;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n vCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
               sh.fragmentShader = 'uniform vec3 uCutP; uniform vec2 uCutD; uniform float uCutH; uniform float uCutOn; uniform float uLvTop; varying vec3 vCutW;\n' +
@@ -361,11 +436,31 @@ window.MMG = window.MMG || {};
     /* ================= 天空 ================= */
     setupSky() {
       const g = new THREE.SphereGeometry(500, 32, 16);
-      this.skyU = { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() } };
+      // 天空：渐变 + 日（月）晕 + 缓缓移动的云（朝光的一侧亮、背光的一侧沉；暴风时铺满）
+      this.skyU = { top: { value: new THREE.Color() }, mid: { value: new THREE.Color() }, bot: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uCov: { value: .4 }, uT: { value: 0 }, uDay: { value: 1 } };
       const m = new THREE.ShaderMaterial({
         uniforms: this.skyU, side: THREE.BackSide, depthWrite: false, fog: false,
         vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
-        fragmentShader: 'uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = vP.y; vec3 c = h > 0. ? mix(mid, top, pow(h, .6)) : mix(mid, bot, pow(-h, .5)); gl_FragColor = vec4(c, 1.); }'
+        fragmentShader: `uniform vec3 top, mid, bot, uSunDir, uSunCol; uniform float uCov, uT, uDay; varying vec3 vP;
+          float h21(vec2 p){ p = fract(p * vec2(123.34, 345.45)); p += dot(p, p + 34.345); return fract(p.x * p.y); }
+          float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+            return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
+          float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + vec2(17.3, 9.1); a *= .5; } return s; }
+          void main(){ vec3 d = normalize(vP); float h = d.y;
+            vec3 c = h > 0. ? mix(mid, top, pow(h, .6)) : mix(mid, bot, pow(-h, .5));
+            float s = max(dot(d, uSunDir), 0.);
+            c += uSunCol * (pow(s, 600.) * 3. + pow(s, 40.) * .3 + pow(s, 5.) * .1) * uDay * (1. - uCov * .7);
+            if (h > .005) {
+              vec2 q = d.xz / (h + .14) * 1.25 + uT * vec2(.004, .0015);
+              float n = fbm(q), cov = smoothstep(1.02 - uCov, 1.34 - uCov, n * 1.5);
+              float sh = fbm(q + uSunDir.xz * .16) - n;                       // 朝光方向更厚 → 这一侧背光
+              vec3 lit = mix(mid, vec3(dot(mid, vec3(.333))), .35) * 1.18 + uSunCol * (.16 + pow(s, 5.) * .5) * uDay;
+              vec3 drk = mix(top, bot, .45) * .8;
+              vec3 cl = mix(lit, drk, smoothstep(-.12, .22, sh) * .75 + uCov * .2);
+              c = mix(c, cl, cov * smoothstep(.005, .2, h) * .94);
+            }
+            gl_FragColor = vec4(c, 1.); }`
       });
       this.sky = new THREE.Mesh(g, m); this.scene.add(this.sky);
       // 月亮
@@ -409,6 +504,10 @@ window.MMG = window.MMG || {};
         [P.top, P.mid, P.bot].forEach(c => grey(c, .55 + day * .25)); grey(P.fog, .7); grey(P.hemiS, .8);
         P.fogD *= 1 + storm * (1.4 - day * .4); P.sunI *= 1 - storm * .75; P.hemi *= 1 - storm * .15; P.stars *= 1 - storm;
       }
+      // 室外背阴处的天光：以前日光与天光差得太多，建筑投下的阴影里几乎全黑。天光加强一些，地面反光也亮一点
+      // （室内的材质用 look.js 的室内环境光代替天光，不受影响）。MMG.SKY_FILL 可在控制台调
+      P.hemi *= 1 + (MMG.SKY_FILL != null ? MMG.SKY_FILL : .45) * (.55 + .45 * day);
+      P.hemiG.lerp(P.hemiS, .22).multiplyScalar(1.15);
       const L = this.C.loc;
       if (L.fogBoost) P.fogD *= L.fogBoost;
       this.skyU.top.value.copy(P.top); this.skyU.mid.value.copy(P.mid); this.skyU.bot.value.copy(P.bot);
@@ -419,8 +518,10 @@ window.MMG = window.MMG || {};
       const sunA = (hour - 6) / 12 * PI, isDay = hour > 5.5 && hour < 19;
       const elev = isDay ? Math.max(.18, Math.sin(sunA)) : .75;
       const az = isDay ? sunA : (hour + 6) / 12 * PI;
-      this.sunOff = new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
+      this.sunOff = MMG.look && MMG.LOOK.on ? new THREE.Vector3(Math.cos(az) * 70, (isDay ? elev * 46 : 34) + 9, -52 + Math.sin(az) * 20) // 斜阳：光从窗口照进屋里更深，影子更长
+        : new THREE.Vector3(Math.cos(az) * 70, elev * 80 + 12, -40 + Math.sin(az) * 20);
       this.stars.material.opacity = P.stars; this.moon.visible = !isDay && storm < .6;
+      if (this.skyU.uCov) { this.skyU.uCov.value = .36 + storm * .6; this.skyU.uDay.value = isDay ? 1 : .22; this.skyU.uSunCol.value.copy(P.sun).multiplyScalar(Math.min(1.6, P.sunI)); }
       this.baseExp = P.exp;
       this.daylight = isDay ? day * (1 - storm * .5) : 0;
       // 白天室内灯调暗，屋外的灯熄灭
@@ -454,14 +555,22 @@ window.MMG = window.MMG || {};
       // 室内的环境补光：屋里不只靠灯，墙角也不会一片漆黑（夜里偏暖，白天偏中性）
       this.amb = new THREE.AmbientLight(0xffdcb8, 0); this.scene.add(this.amb);
       this.sun = new THREE.DirectionalLight(0xffffff, 1);
-      this.sun.castShadow = true; this.sun.shadow.mapSize.set(2048, 2048);
+      this.sun.castShadow = true; this.sun.shadow.mapSize.set(4096, 4096);
       const sc = this.sun.shadow.camera; sc.left = -28; sc.right = 28; sc.top = 28; sc.bottom = -28; sc.near = 1; sc.far = 220;
-      this.sun.shadow.bias = -.0006; this.sun.shadow.normalBias = .03;
+      this.sun.shadow.bias = -.0004; this.sun.shadow.normalBias = .022;
+      this.sun.shadow.autoUpdate = !(MMG.look && MMG.LOOK.on);
       this.scene.add(this.sun, this.sun.target);
-      this.fill = new THREE.PointLight(0xffe8d0, .9, 14, 1.2); this.scene.add(this.fill);
+      this.fill = new THREE.PointLight(0xffe8d0, MMG.look && MMG.LOOK.on ? .16 : .9, 9, 1.4); this.scene.add(this.fill);
       this.pool = [];
       for (let i = 0; i < LIGHT_POOL; i++) { const l = new THREE.PointLight(0xffc27a, 0, 8, 1.6); l.userData.cur = 0; this.scene.add(l); this.pool.push(l); }
-      // 两盏带阴影的灯（最近的两处）
+      // 主灯：人所在房间里最亮的那盏灯带阴影（灯光把家具的影子投在墙上、地上）。
+      // 阴影只在换主灯时重画一次（静态场景；人物不参与，见 load 里的 customDistanceMaterial），平时没有开销
+      if (MMG.look && MMG.LOOK.on && MMG.LOOK.keyShadow) {
+        const k = this.key = new THREE.PointLight(0xffc27a, 0, 9, 1.6);
+        k.castShadow = true; k.shadow.mapSize.set(1024, 1024); k.shadow.camera.near = .55; k.shadow.camera.far = 14; // near：灯具自己（灯笼的箍、吊灯的臂）离灯不到半米，不投影——否则地上一大圈黑影
+        k.shadow.bias = -.004; k.shadow.normalBias = .03; k.shadow.autoUpdate = false; k.shadow.needsUpdate = true;
+        this.scene.add(k);
+      }
       this.lampTimer = 0;
     }
     updateLights(dt, focus) {
@@ -479,7 +588,7 @@ window.MMG = window.MMG || {};
         const inRoom = room && !room.outdoor ? room : null, adj = new Set();
         if (inRoom) (inRoom.links || []).forEach(l => { const o = l.a === inRoom.id ? l.b : l.a; if (o && o !== '@ext' && kit.roomById[o]) adj.add(kit.roomById[o]); });
         const held = new Set(pool.map(L => L.userData.lamp).filter(Boolean));
-        const scored = kit.lamps.map(l => {
+        const scored = kit.lamps.filter(l => !l.baked).map(l => {
           let d = (l.x - fx) ** 2 + (l.z - fz) ** 2 + Math.max(0, Math.abs(l.y - fy - 1.4) - 1.8) ** 2 * 8 - (l.prio || 0) * 20 - (held.has(l) ? 6 : 0);
           if (inRoom && l.room === inRoom) d -= 1e5;          // 本房间的灯全部点亮
           else if (inRoom && adj.has(l.room)) d -= 1e4;       // 相邻房间（门开着看得见，也为走进去预备）
@@ -490,12 +599,18 @@ window.MMG = window.MMG || {};
         const top = scored.slice(0, LIGHT_POOL).map(s => s.l);
         this.wantLamps = new Set(top);
         this.lampQueue = top.filter(l => !held.has(l));
+        // 主灯：本房间里最亮的一盏（同亮度取离房间中心近的）；人在屋外时没有主灯
+        if (this.key) {
+          let best = null, bs = -1;
+          if (inRoom) top.forEach(l => { if (l.room !== inRoom || l.ev) return; const sc = l.intensity * (l.range || 8) - Math.hypot(l.x - inRoom.c[0], l.z - inRoom.c[1]) * .2; if (sc > bs) { bs = sc; best = l; } });
+          if (best !== this.keyLamp) { this.keyLamp = best; if (best) { this.key.position.set(best.x, best.y, best.z); this.key.distance = best.range; this.key.shadow.camera.far = Math.max(6, best.range * 1.3); this.key.shadow.camera.updateProjectionMatrix(); this.key.shadow.needsUpdate = true; } }
+        }
       }
       const want = this.wantLamps || new Set(), queue = this.lampQueue || [];
       const ls = this.lampScale != null ? this.lampScale : 1;
       // 镜头切换（过场、传送）后的第一刻：直接换灯，不做淡入淡出
       const snap = this._lampSnap > 0; if (snap) this._lampSnap--;
-      const target = a => want.has(a) ? a.intensity * ls * (a.outdoor ? this.outdoorLamp || 1 : 1) : 0;
+      const target = a => want.has(a) && (!a.ev || this.evLit) ? a.intensity * ls * (a.outdoor ? this.outdoorLamp || 1 : 1) : 0; // ev：聚会用的灯（降灵会的蜡烛、百物语的行灯），只在那时点着
       // 本房间的灯若在排队，抢占一个最不重要的槽位（正在淡出的、或离得最远的非本房间灯）
       for (const a of queue.slice()) {
         if (!(this._lampRoom && a.room === this._lampRoom) && !snap) continue;
@@ -505,6 +620,7 @@ window.MMG = window.MMG || {};
         if (!vic) break;
         vic.userData.cur = 0; // 让位（这盏灯已不在候选名单里，通常在别的房间）
       }
+      let keyOn = false;
       for (let i = 0; i < LIGHT_POOL; i++) {
         const L = pool[i], u = L.userData;
         if ((!u.lamp || (!want.has(u.lamp) && u.cur < .06)) && queue.length) {
@@ -520,8 +636,11 @@ window.MMG = window.MMG || {};
         let out = u.cur;
         // 烛火 / 炉火的摇曳用平滑噪声，不用每帧随机数
         if (a.flicker) out *= .86 + Math.sin(this.t * 7.3 + a.x) * .05 + Math.sin(this.t * 13.1 + a.z * 1.7) * .04 + Math.sin(this.t * 2.1 + a.x * .3) * .03;
-        L.intensity = out * (this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗
+        L.intensity = out * (a.ev ? 1 : this.lampDim != null ? this.lampDim : 1); // 降灵会 / 百物语时屋里的灯调暗（聚会自己的灯除外）
+        L.color.set(a.color); if (this.lampTint && !a.ev) L.color.lerp(this.lampTint, .55); // 百物语：青光
+        if (this.key && a === this.keyLamp) { this.key.color.copy(L.color); this.key.intensity = L.intensity; L.intensity = 0; keyOn = true; } // 这盏灯由带阴影的主灯代替
       }
+      if (this.key && !keyOn) this.key.intensity = 0;
     }
     snapLights() { this._lampSnap = 2; this.lampTimer = 0; }
 
@@ -643,7 +762,7 @@ window.MMG = window.MMG || {};
       this.examine = [];
       const crime = kit.roomById[C.crimeRoom.id];
       // 舞台道具：全部作为可调查的“风景”
-      const X = C.gen.ctx.X;
+      const X = C.plan.X; // 中文（逻辑）
       const F = MMG.F, P = MMG.P, D = MMG.D;
       const rooms = C.plan.special.concat(C.plan.commons);
       const clockOf = () => { for (const k in C.plan.ctxByRoom) { const c = C.plan.ctxByRoom[k]; if (c.clock) return { obj: c.clock, room: k }; } return null; };
@@ -653,9 +772,9 @@ window.MMG = window.MMG || {};
         [/十字弓/, r => { const fr = F.onWall(kit, r, 1.0); if (!fr) return null; P.crossbow(fr, 1.8); return fr.world(0, 0, .6); }],
         [/国际象棋|棋子/, r => { const fr = F.against(kit, r, .8, { depth: .7 }); if (!fr) return null; P.chessTable(fr); fr.box(.08, .04, .08, 'black', .4, .72, .1); return fr.world(0, 0, .7); }],
         [/鹿角/, r => { const fr = F.onWall(kit, r, .6); if (!fr) return null; P.deerHead(fr, 2.3); return fr.world(0, 0, .6); }],
-        [/滑雪板/, r => { const fr = F.against(kit, r, 1.1, { depth: .2 }); if (!fr) return null; P.skis(fr); return fr.world(0, 0, .5); }],
+        [/滑雪板/, r => { if (C.loc.weather.storm !== 'snow') return null; const fr = F.against(kit, r, 1.1, { depth: .25, blockDecor: true }); if (!fr) return null; P.skis(fr, { pairs: 1 }); return fr.world(0, 0, .5); }], // 没有雪的地方不放滑雪板
         [/设计图|图纸/, r => { const fr = F.against(kit, r, 1.2, { depth: .7 }); if (!fr) return null; P.table(fr, { w: 1.2, d: .7 }); D.blueprint(fr.sub(0, .76, 0)); return fr.world(0, 0, .6); }],
-        [/人偶/, r => { const fr = F.against(kit, r, .5, { depth: .5 }); if (!fr) return null; P.doll(fr); P.doll(fr.sub(.6, 0, 0)); return fr.world(.3, 0, .6); }],
+        [/人偶/, r => { const fr = F.against(kit, r, 1.1, { depth: .5 }); if (!fr) return null; P.doll(fr.sub(-.3, 0, 0)); P.doll(fr.sub(.3, 0, 0)); return fr.world(0, 0, .6); }], // 两个人偶都在占下的位置里（以前第二个摆到位置外面，会和别的家具重叠）
         [/一模一样的房门/, r => { const fr = F.onWall(kit, r, .4); if (!fr) return null; fr.box(.3, .12, .02, 'brass', 0, 1.6, .02); return fr.world(0, 0, .5); }],
         [/古镜|镜/, r => { const fr = F.onWall(kit, r, .9); if (!fr) return null; P.mirror(fr, { w: .6, h: .8, y: 1.2 }); return fr.world(0, 0, .6); }],
         [/石灯笼/, () => null],
@@ -671,18 +790,18 @@ window.MMG = window.MMG || {};
         const b = BUILD.find(([re]) => re.test(txt));
         try { if (b) p = b[1](r); } catch (e) { console.warn('item', txt, e); }
         if (!p) p = freeSpot(kit, r, MMG.rng(C.seed + 'x' + i), this.clueObjs);
-        this.examine.push({ x: p.x, z: p.z, text: txt, isX: txt === X, room: p.room || r.id });
+        this.examine.push({ x: p.x, z: p.z, text: (C.plan.itemsXEn && MMG.lang === 'en' && MMG.capFirst(C.plan.itemsXEn[i])) || txt, isX: txt === X, room: p.room || r.id });
       });
       // 时钟诡计：现场的钟停在“表面时间”
       if (this.stageClock && this.stageClock.userData.setTime) {
         const m = C.t1 || 0; this.stageClock.userData.setTime(Math.floor(m / 60) % 12, m % 60);
       }
       // 犯罪现场的门：被撞开
-      if (C.gen.tricks.some(t => ['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage'].includes(t.id))) {
+      if (C.gen.tricks.some(t => ['thread', 'timelag', 'firstfinder', 'keyswap', 'fakesuicide', 'remote', 'architecture', 'passage'].includes(t.id))) { // 心理密室是砸窗进去的，门没有撞
         C.brokenDoor = true;
       }
-      if (C.gen.tricks.some(t => t.id === 'passage')) [crime, kit.roomById[C.secondRoom.id]].forEach(r => { if (!r) return; const p = freeSpot(kit, r, MMG.rng('trap' + r.id), []); kit.f.box(.9, .02, .9, 'darkTimber', p.x, r.y, p.z); kit.f.box(.08, .02, .04, 'iron', p.x + .3, r.y + .02, p.z); });
-      if (C.gen.tricks.some(t => t.id === 'remote')) { const w = MMG.F.onWall(kit, crime, .6, {}); if (w) w.box(.45, .3, .03, 'iron', 0, crime.h - .5, .02); }
+      // 诡计需要的布置（暗门书架、人偶、通风口、雪地上的脚印……）：tricksets.js
+      if (MMG.TRICKSET) MMG.TRICKSET.build(this);
     }
 
     /* ================= 人物 ================= */
@@ -698,6 +817,8 @@ window.MMG = window.MMG || {};
       });
       this.player = C.D.npc; this.player.isPlayer = true;
       this.watson = C.W.npc;
+      // 人物不进主灯的阴影图（那张图只在换灯时画一次，画进去的人影会留在原地）
+      if (MMG.look && MMG.look.noCast) { const nc = MMG.look.noCast(); Object.values(this.chars).forEach(ch => ch.root.traverse(m => { if (!m.isMesh) return; m.customDistanceMaterial = nc; (Array.isArray(m.material) ? m.material : [m.material]).forEach(mt => { if (mt && !(mt.defines && mt.defines.LK_NOVARY != null)) { mt.defines = Object.assign(mt.defines || {}, { LK_NOVARY: '' }); mt.needsUpdate = true; } }); })); }
     }
     portrait(p, size) {
       size = size || 256;
@@ -726,7 +847,21 @@ window.MMG = window.MMG || {};
       // 第一人称：别人从镜头里穿过时暂时隐去（否则衣服、头发会贴着镜头糊成一大块）
       if (this.view === 'fp' && !this.cam.cine) {
         const cp = this.camera.position;
-        Object.values(this.chars).forEach(ch => { if (ch === pl.ch || !ch.person || !ch.person.npc) return; const r = ch.root.position, dy = cp.y - r.y; if (/^dead/.test(ch.pose || '')) { ch.root.visible = true; return; } ch.root.visible = !(dy > -.2 && dy < 2.1 && Math.hypot(cp.x - r.x, cp.z - r.z) < .42); });
+        // 只画看得见的人（MMG.CHAR_CULL = false 关掉）：同一房间、隔两道门以内的房间、12 米以内、同在室外，或一里一外且 18 米以内（隔着门窗）；
+        // 隔着墙在别处的人不画，也不投影。过场与俯瞰视角能同时看到很多房间，不做这个判断
+        const cull = MMG.CHAR_CULL !== false, out = r => !r || r.outdoor, pr = cull ? kit.roomAt(pl.pos.x, pl.pos.z, pl.pos.y) : null, pid = pr ? pr.id : '@out';
+        if (cull && this._visFor !== pid) {
+          this._visFor = pid; const S = this._visSet = new Set();
+          if (pr) { S.add(pid); let fr = [pid]; for (let d = 0; d < 2; d++) { const nx = []; fr.forEach(id => { const rm = kit.roomById[id]; ((rm && rm.links) || []).forEach(l => { const o = l.a === id ? l.b : l.a; if (o !== '@ext' && !S.has(o)) { S.add(o); nx.push(o); } }); }); fr = nx; } }
+        }
+        Object.values(this.chars).forEach(ch => {
+          if (ch === pl.ch || !ch.person || !ch.person.npc) return;
+          const r = ch.root.position, dy = cp.y - r.y, d = Math.hypot(cp.x - r.x, cp.z - r.z);
+          let see = true;
+          if (cull && d >= 12) { const cr = kit.roomAt(r.x, r.z, r.y); see = (cr && this._visSet.has(cr.id)) || (out(pr) && out(cr)) || (out(pr) !== out(cr) && d < 18); }
+          if (/^dead/.test(ch.pose || '')) { ch.root.visible = see; return; }
+          ch.root.visible = see && !(dy > -.2 && dy < 2.1 && d < .42);
+        });
       } else Object.values(this.chars).forEach(ch => { if (ch !== pl.ch) ch.root.visible = true; });
       kit.anim.forEach(f => f(this.t));
       kit.fires.forEach((f, i) => f.children.forEach((m, k) => { m.scale.y = .8 + Math.sin(this.t * 14 + k * 2 + i) * .25 + Math.random() * .1; m.rotation.y = this.t * 2 + k; }));
@@ -768,7 +903,7 @@ window.MMG = window.MMG || {};
       if (this.amb) {
         const inn = this.cam.cine ? cineIn : inside, dl = this.daylight || 0;
         const tgt = (inn ? .36 + dl * .24 : .05) * (this.lampDim != null ? .35 + .65 * this.lampDim : 1);
-        this.amb.intensity += (tgt - this.amb.intensity) * Math.min(1, dt * 2.5);
+        this.amb.intensity += ((MMG.look && MMG.LOOK.on ? 0 : tgt) - this.amb.intensity) * Math.min(1, dt * 2.5); // 新画面：室内环境光由 look.js 按“是否在屋里”逐像素给
         this.amb.color.setRGB(1, .87 + dl * .08, .74 + dl * .16);
       }
       if (this.cutU) {
@@ -784,6 +919,9 @@ window.MMG = window.MMG || {};
         const lvTop = on ? this.cutU.uLvTop.value : 1e5;
         Object.values(this.chars).forEach(ch => { if (ch === pl.ch) return; const hid = ch.root.position.y > lvTop - 1; if (hid) { ch.root.visible = false; ch._lvHid = true; } else if (ch._lvHid) { ch.root.visible = true; ch._lvHid = false; } });
       }
+      // 过场里镜头在屋内、没有剖面时也按镜头所在的房间裁剪（对话、晚餐是最吃力的时候）；镜头在屋外或开着剖面时全部显示
+      const rv = this.updateRoomVis(this.cam.cine ? (camInside && !this.cam.cine.free ? camRoom : null) : room, !!this.cam.cine && (!camInside || !!this.cam.cine.free));
+      if (MMG.look) MMG.look.frame(this, dt, inside);
       this.fill.position.copy(this.camera.position);
       // 过场里按镜头所看之处挑灯（没有指定焦点时用注视点），平时按玩家位置
       const f = this.cam.cine ? this.cam.cine.focus || this.cam.cine.look || this.cam.target : ppos;
@@ -798,21 +936,76 @@ window.MMG = window.MMG || {};
         const a = Math.round(f.dot(rx) / texel) * texel, b = Math.round(f.dot(ry) / texel) * texel, c = f.dot(d);
         const fs = this._sunF || (this._sunF = new THREE.Vector3());
         fs.copy(rx).multiplyScalar(a).addScaledVector(ry, b).addScaledVector(d, c);
-        this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
+        // 日光的阴影图隔一帧重画一次（场景几乎是静止的；人影晚一帧看不出来），灯的位置也只在重画的那一帧挪动——
+        // 阴影图与取样用的矩阵始终配套。镜头切换后的头几帧每帧都画
+        this._shF = (this._shF || 0) + 1;
+        // 在屋里时隔两帧（窗外的树影、屋里人的影子仍然连贯）；夜里月光的影子很淡，隔四帧。看得见的房间变了（开门）立刻重画。
+        const shN = MMG.SHADOW_EVERY || (inside && !this.cam.cine ? ((this.daylight || 0) < .12 ? 5 : 3) : 2);
+        if (!this.sun.shadow.autoUpdate ? (this._shF % shN === 0 || this._lampSnap > 0 || this._shF < 6 || rv) : true) {
+          this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
+          this.sun.shadow.needsUpdate = true;
+        }
       }
       this.sky.position.copy(this.camera.position);
       this.stars.position.copy(this.camera.position);
-      this.moon.position.copy(this.camera.position).add(new THREE.Vector3(120, 160, -300));
+      // 月亮挂在月光来的方向上（以前固定在一处，与影子的方向对不上）
+      { const sd = this._sunD || (this._sunD = new THREE.Vector3()); sd.copy(this.sunOff).normalize();
+        this.moon.position.copy(this.camera.position).addScaledVector(sd, 380);
+        if (this.skyU.uSunDir) { this.skyU.uSunDir.value.copy(sd); this.skyU.uT.value = this.t; } }
       if (this.ferryBob) this.ferryBob(dt);
       this.labels.update();
       this.minimap.draw();
       this.renderer.toneMappingExposure = (this.baseExp || 1) * (this.autoExp || 1);
+      // 可动部件（抽屉、柜门、箱盖……每个都是单独的网格）：离镜头 20 m 以外的不画，隔几帧查一次
+      if (kit.parts && ((this._pcT = (this._pcT || 0) + 1) % 8 === 0 || rv)) { const cp = this.camera.position, S = this._roomVis; for (const P of kit.parts) { const g = P.grp, on = g.position.distanceToSquared(cp) < 400 && (!S || !P.room || S.has(P.room)); if (g.visible !== on && !g.userData.hid) g.visible = on; } }
+      this.adaptExposure(dt, inside, true); // 先取回上一次测光的像素（见 adaptExposure）
       this.renderFrame();
+      this.adaptQuality();
       this.adaptExposure(dt, inside);
+    }
+    /* 只画看得见的房间（kit.js visibleRooms；MMG.ROOM_CULL = false 关闭）：第一人称、非过场时，家具摆设按房间显示——
+       自己所在的房间、经敞开的洞口或开着的门连着的房间、隔着屋外能从窗户互相看见的房间；在屋外时是朝着自己这一侧有门窗的房间。
+       俯瞰视角、开着剖面、镜头在屋外的过场全部显示；镜头在屋里的过场（对话、聚会）按镜头所在的房间算。墙、地板、天花板始终都在。返回这一帧可见集合有没有变。 */
+    updateRoomVis(room, wide) {
+      const kit = this.kit, G = kit.roomGrp; if (!G) return false;
+      const all = MMG.ROOM_CULL === false || wide || (this.view !== 'fp' && !this.cam.cine) || !!(this.cutU && this.cutU.uCutOn.value) || !!this.allRooms;
+      const cp = this.camera.position, S = all ? null : kit.visibleRooms(cp.x, cp.z, room);
+      let key = '*'; if (S) { key = ''; for (const id in G) if (S.has(id)) key += id + ','; }
+      if (key === this._roomVisKey) return false;
+      this._roomVisKey = key; this._roomVis = S;
+      for (const id in G) G[id].visible = !S || S.has(id);
+      // 门扇：两侧的房间都看不见的室内门不画
+      const D = kit.sight().doorOf;
+      for (const d of kit.doors) { if (d._rm === undefined) { const w = d._op && (kit.walls || []).find(w => w.openings && w.openings.includes(d._op)); d._rm = w && w.B && !w.B.outdoor && !w.A.outdoor ? [w.A.id, w.B.id] : null; } if (!d._rm) continue; const on = !S || S.has(d._rm[0]) || S.has(d._rm[1]); for (const l of d.leaves) if (l.pivot.visible !== on) l.pivot.visible = on; }
+      return true;
+    }
+    /* 自动画质：按实际的帧间隔调渲染分辨率（MMG.RES_SCALE 在 RES_STEPS 里上下挪一档），最低一档还慢就依次关掉环境光遮蔽、泛光。
+       只在玩家操控时统计（过场、菜单、切到后台的长间隔不算）；每次调整后等几秒再判断，避免来回抖动。MMG.AUTO_QUALITY = false 关闭。 */
+    adaptQuality() {
+      if (MMG.AUTO_QUALITY === false || this.pixel > 1) return;
+      const now = performance.now(), Q = this._aq || (this._aq = { last: now, sum: 0, n: 0, hold: now + 4000 });
+      const dt = now - Q.last; Q.last = now;
+      if (!this.controlsOn || this.cam.cine || dt > 250 || dt < 2) return;
+      if (now < Q.hold) { Q.sum = 0; Q.n = 0; return; }
+      Q.sum += dt; Q.n++;
+      if (Q.n < 45) return;
+      const avg = Q.sum / Q.n; Q.sum = 0; Q.n = 0;
+      const S = MMG.RES_STEPS || [.5, .6, .7, .8, .9, 1], i = Math.max(0, S.findIndex(v => v >= MMG.RES_SCALE - .001));
+      const set = (j, wait) => { MMG.RES_SCALE = S[j]; this.resize(); Q.hold = now + wait; };
+      if (avg > 36) { // 低于 28 帧
+        if (i > 0) set(i - 1, 3000);
+        else if (this.ao && this.ao.enabled) { this.ao.enabled = false; Q.hold = now + 3000; }
+        else if (this.bloom && this.bloom.enabled && avg > 45) { this.bloom.enabled = false; Q.hold = now + 3000; }
+      } else if (avg < 21) { // 高于 48 帧：有余量就把画质加回去
+        let aoWant = true; try { aoWant = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
+        if (this.bloom && !this.bloom.enabled) { this.bloom.enabled = true; Q.hold = now + 5000; }
+        else if (this.ao && !this.ao.enabled && aoWant) { this.ao.enabled = true; Q.hold = now + 5000; }
+        else if (i < S.length - 1) set(i + 1, 6000);
+      }
     }
     /* 自动曝光（眼睛适应）：每隔一会儿读取画面中央一小块的平均亮度，
        把曝光缓慢推向目标值。限制范围很窄：暗处看得清，但夜晚依旧是夜晚 */
-    adaptExposure(dt, inside) {
+    adaptExposure(dt, inside, poll) {
       if (this.autoExp == null) this.autoExp = 1;
       const gl = this.renderer.getContext();
       const A = this._ae || (this._ae = { t: 0, P: 20, pending: null });
@@ -820,7 +1013,7 @@ window.MMG = window.MMG || {};
       // 以前直接 readPixels 会让 CPU 等整帧画完，每 0.35 秒卡一下（走路时一停一跳）
       if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
         const P = A.P, N = P * P * 4;
-        if (A.pending) {
+        if (A.pending && poll) {
           const st = gl.clientWaitSync(A.pending.sync, 0, 0);
           if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) {
             const buf = A.buf || (A.buf = new Uint8Array(N * 9));
@@ -831,6 +1024,7 @@ window.MMG = window.MMG || {};
             this._aeLum = sum / wsum; this._aeExp = A.pending.exp; A.pending = null;
           } else if (st === gl.WAIT_FAILED) { gl.deleteSync(A.pending.sync); A.pending = null; }
         }
+        if (poll) return; // 取回上一次的结果要在本帧的绘制指令发出之前做：getBufferSubData 会等 GPU 进程把已经发出的指令处理完，放在绘制之后每 0.3 秒顿一下（约 8 ms）
         A.t -= dt;
         if (!A.pending && A.t <= 0) {
           A.t = .3;
@@ -845,6 +1039,7 @@ window.MMG = window.MMG || {};
           } catch (e) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); A.pending = null; }
         }
       }
+      if (poll) return;
       const L = this._aeLum;
       if (L == null || this.cam.cine && this.cam.cine.fixedExp) return;
       const ins = inside || (this.cam.cine && this.cam.cine.focus);
@@ -892,7 +1087,7 @@ window.MMG = window.MMG || {};
         // 第一人称：眼睛高度 + 走路时轻微的上下晃动
         c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 22);
         const pl = this.player, p = pl.ch.root.position;
-        const eye = (pl.ch.height || 1.75) * .935;
+        const eye = (pl.ch.eyeH || (pl.ch.height || 1.75) * .935) - (pl.eyeDrop || 0); // 坐下 / 跪坐时眼睛低一些（fun.js）
         if (pl.moving) c.bob += dt * (pl.ch.pose === 'run' ? 13 : 8.5); else c.bob += (Math.round(c.bob / PI) * PI - c.bob) * Math.min(1, dt * 6);
         const by = Math.abs(Math.sin(c.bob)) * (pl.ch.pose === 'run' ? .05 : .028), bx = Math.cos(c.bob) * .018;
         // 像素风 + 对齐时：晃动不移动眼睛（位移会让近处的像素爬行），改成视线的轻微点头（转向会整格对齐）
@@ -952,35 +1147,49 @@ window.MMG = window.MMG || {};
           if ((k.dur || 6) > 1.5) {
             if (k.from) k.from = this.fitCam(r, k.look, k.from.clone());
             if (k.to) k.to = this.fitCam(r, k.look, k.to.clone());
+            // 镜头从 from 移到 to 的路上不能穿过家具（两端都合格、中间却从书架顶上穿过去的情况）：不行就原地不动
+            if (k.from && k.to && !this.camPathOk(r, k.look, k.from, k.to)) k.to = k.from.clone();
           }
         }
       }
     }
     /* 室内机位：在房间里、离墙与家具至少 0.45m、与被拍对象之间没有墙 */
+    camPathOk(room, look, a, b) {
+      for (const t of [.2, .4, .6, .8]) { const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t; if (!MMG.pip(x, z, room.poly) || this.camClear(room, x, z) < .3) return false; }
+      return true;
+    }
+    camClear(room, x, z) {
+      const kit = this.kit, y0 = room.y + .2, y1 = room.y + 2.8;
+      let d = 1.6;
+      const P = room.poly;
+      for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, z, P[j][0], P[j][1], P[i][0], P[i][1]));
+      for (const s of kit.nearby(x, z)) {
+        if (s.y0 != null && (s.y1 < y0 || s.y0 > y1)) continue;
+        d = Math.min(d, (s.ax !== undefined ? segD(x, z, s.ax, s.az, s.bx, s.bz) : Math.hypot(x - s.x, z - s.z)) - s.r);
+      }
+      // 家具的占地（有些高家具只有占地、没有碰撞线段）
+      for (const f of kit.foot || []) { if (Math.abs(f.y - room.y) > .6) continue; if (MMG.pip(x, z, f.pts)) return 0; }
+      return d;
+    }
     fitCam(room, look, p) {
       const kit = this.kit, y0 = room.y + .2, y1 = room.y + 2.8;
-      const clear = (x, z) => {
-        let d = 1.6;
-        const P = room.poly;
-        for (let i = 0, j = P.length - 1; i < P.length; j = i++) d = Math.min(d, segD(x, z, P[j][0], P[j][1], P[i][0], P[i][1]));
-        for (const s of kit.nearby(x, z)) {
-          if (s.y0 != null && (s.y1 < y0 || s.y0 > y1)) continue;
-          d = Math.min(d, (s.ax !== undefined ? segD(x, z, s.ax, s.az, s.bx, s.bz) : Math.hypot(x - s.x, z - s.z)) - s.r);
-        }
-        return d;
-      };
+      const clear = (x, z) => this.camClear(room, x, z);
       const free = (x, z) => kit.rayBlock(look.x, look.z, x, z, room.y) >= .97;
       if (MMG.pip(p.x, p.z, room.poly) && clear(p.x, p.z) >= .45 && free(p.x, p.z)) return p;
       const d0 = Math.max(2, Math.min(4.5, Math.hypot(p.x - look.x, p.z - look.z))), a0 = Math.atan2(p.x - look.x, p.z - look.z);
-      let best = null, bs = -1e9;
-      for (let i = 0; i < 24; i++) for (const sc of [1, .8, .62, .45]) {
-        const a = a0 + i / 24 * PI * 2, d = d0 * sc, x = look.x + Math.sin(a) * d, z = look.z + Math.cos(a) * d;
-        if (!MMG.pip(x, z, room.poly)) continue;
-        const c = clear(x, z); if (c < .4 || !free(x, z)) continue;
-        const sc2 = Math.min(c, 1.4) + Math.cos(a - a0) * .5 + sc * .6;
-        if (sc2 > bs) { bs = sc2; best = new THREE.Vector3(x, p.y, z); }
+      // 小而满的房间（土藏、书房）找不到合格的机位时，逐步放宽：离家具近一点、看不全也行——总比镜头落在柜子里好
+      for (const [thr, needFree] of [[.4, true], [.22, true], [.22, false], [.06, false]]) {
+        let best = null, bs = -1e9;
+        for (let i = 0; i < 24; i++) for (const sc of [1, .8, .62, .45, .3]) {
+          const a = a0 + i / 24 * PI * 2, d = d0 * sc, x = look.x + Math.sin(a) * d, z = look.z + Math.cos(a) * d;
+          if (!MMG.pip(x, z, room.poly)) continue;
+          const c = clear(x, z); if (c < thr || (needFree && !free(x, z))) continue;
+          const sc2 = Math.min(c, 1.4) + Math.cos(a - a0) * .5 + sc * .6;
+          if (sc2 > bs) { bs = sc2; best = new THREE.Vector3(x, p.y, z); }
+        }
+        if (best) return best;
       }
-      return best || p;
+      return p;
     }
     endCine(lookAt) {
       this.cam.cine = null;
@@ -994,7 +1203,7 @@ window.MMG = window.MMG || {};
       const p = this.player.pos, dx = x - p.x, dz = z - p.z;
       this.player.face = Math.atan2(dx, dz);
       this.cam.yaw = this.cam.tYaw = this.player.face + PI;
-      if (y != null) { const eye = p.y + (this.player.ch.height || 1.75) * .935; this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
+      if (y != null) { const eye = p.y + (this.player.ch.eyeH || (this.player.ch.height || 1.75) * .935) - (this.player.eyeDrop || 0); this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
       else this.cam.fpPitch = -.08;
     }
     /* 在若干位置闪光片刻（直觉、伏笔等特技） */
@@ -1022,20 +1231,37 @@ window.MMG = window.MMG || {};
   }
   MMG.World = World;
 
-  function freeSpot(kit, room, rng, avoid) {
-    const [x0, z0, x1, z1] = room.bb;
-    for (let k = 0; k < 40; k++) {
-      const x = x0 + .7 + rng() * Math.max(.1, x1 - x0 - 1.4), z = z0 + .7 + rng() * Math.max(.1, z1 - z0 - 1.4);
-      if (!MMG.pip(x, z, room.poly)) continue;
-      if ((avoid || []).some(o => o.position && (o.position.x - x) ** 2 + (o.position.z - z) ** 2 < 1)) continue;
-      let ok = true;
-      const ry = room.y || 0, onLv = s => !(ry + 1.6 < s.y0 || ry + .25 > s.y1);
-      for (const s of kit.circles) if (onLv(s) && (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + .3) ** 2) { ok = false; break; }
-      if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (onLv(s) && segDist(x, z, s) < s.r + .45) { ok = false; break; } }
-      if (ok && inside(kit, room, x, z)) {}
-      if (ok) return new THREE.Vector3(x, room.y, z);
+  /* 房间里的一块空地：不在任何家具的占地（kit.foot）里，离碰撞圆、墙与家具的边、家具占地都至少 clear 远。
+     o.clear：要留出的半径（躺着的尸体要 ~1 m，否则身体会伸进锅炉、浴池里）；找不到就逐步放宽。
+     以前只看点到碰撞线段的距离：大件家具（锅炉 1.4 × 1.9 m）的正中间离四条边都够远，被当成了空地 */
+  function freeSpot(kit, room, rng, avoid, o) {
+    const [x0, z0, x1, z1] = room.bb, ry = room.y || 0, onLv = s => !(ry + 1.6 < s.y0 || ry + .25 > s.y1);
+    const feet = (kit.foot || []).filter(F => Math.abs(F.y - ry) < 1.2);
+    const polyDist = (P, x, z) => { let d = 1e9; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const ax = P[j][0], az = P[j][1], dx = P[i][0] - ax, dz = P[i][1] - az, L2 = dx * dx + dz * dz || 1e-6; let t = ((x - ax) * dx + (z - az) * dz) / L2; t = Math.max(0, Math.min(1, t)); d = Math.min(d, Math.hypot(x - ax - dx * t, z - az - dz * t)); } return d; };
+    const want = (o && o.clear) || 0;
+    for (const cl of want ? [want, want * .75, want * .5, 0] : [0]) {
+      const m = Math.max(.7, Math.min(cl, Math.min(x1 - x0, z1 - z0) / 2 - .1));
+      for (let k = 0; k < 40; k++) {
+        const x = x0 + m + rng() * Math.max(.1, x1 - x0 - 2 * m), z = z0 + m + rng() * Math.max(.1, z1 - z0 - 2 * m);
+        if (!MMG.pip(x, z, room.poly)) continue;
+        if ((avoid || []).some(a => a.position && (a.position.x - x) ** 2 + (a.position.z - z) ** 2 < 1)) continue;
+        let ok = true;
+        for (const s of kit.circles) if (onLv(s) && (s.x - x) ** 2 + (s.z - z) ** 2 < (s.r + Math.max(.3, cl)) ** 2) { ok = false; break; }
+        if (ok) for (const s of kit.segs) { if (s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3) continue; if (onLv(s) && segDist(x, z, s) < s.r + Math.max(.45, cl)) { ok = false; break; } }
+        if (ok) for (const F of feet) { if (MMG.pip(x, z, F.pts) || (cl > 0 && polyDist(F.pts, x, z) < cl)) { ok = false; break; } }
+        if (ok) return new THREE.Vector3(x, room.y, z);
+      }
     }
-    return new THREE.Vector3(room.c[0], room.y, room.c[1]);
+    // 随机找不到：按 0.25 m 的网格挑离墙、家具最远、而且不在任何家具占地里的那一点（以前直接用房间中心，锅炉房的中心就是锅炉）
+    let best = null, bd = -1;
+    for (let x = x0 + .3; x < x1 - .3; x += .25) for (let z = z0 + .3; z < z1 - .3; z += .25) {
+      if (!MMG.pip(x, z, room.poly) || feet.some(F => MMG.pip(x, z, F.pts))) continue;
+      let d = 9; for (const s of kit.circles) if (onLv(s)) d = Math.min(d, Math.hypot(s.x - x, s.z - z) - s.r);
+      for (const s of kit.segs) if (onLv(s) && !(s.ax < x - 3 && s.bx < x - 3 || s.ax > x + 3 && s.bx > x + 3)) d = Math.min(d, segDist(x, z, s) - s.r);
+      for (const F of feet) d = Math.min(d, polyDist(F.pts, x, z));
+      if (d > bd) { bd = d; best = [x, z]; }
+    }
+    return best ? new THREE.Vector3(best[0], room.y, best[1]) : new THREE.Vector3(room.c[0], room.y, room.c[1]);
   }
   MMG.freeSpot = freeSpot;
   /* 把一个点收进房间多边形内（离墙至少 m），并限制在地板与天花板之间 */
@@ -1219,8 +1445,15 @@ window.MMG = window.MMG || {};
         const nx = p.x + mx * s, nz = p.z + mz * s;
         const q = new THREE.Vector3(nx, 0, nz);
         kit.collide(q, .28, p.y);
-        if (!kit.walkable || kit.walkable(q.x, q.z)) { p.x = q.x; p.z = q.z; }
-        else if (kit.walkable(q.x, p.z)) p.x = q.x; else if (kit.walkable(p.x, q.z)) p.z = q.z;
+        // 楼梯只能从楼梯口上下：在楼梯上或走上楼梯时，一步里地板高度变化超过 0.6m（从侧面爬上去、从半空跳下去）就走不过去
+        const here = kit.roomAt(p.x, p.z, p.y + .3);
+        const okH = (x, z) => {
+          if (!(here && here.ramp)) { const r2 = kit.roomAt(x, z, p.y + .3); if (!(r2 && r2.ramp)) return true; }
+          return Math.abs(kit.heightAt(x, z, p.y + .3) - p.y) < .6;
+        };
+        const ok = (x, z) => (!kit.walkable || kit.walkable(x, z)) && okH(x, z);
+        if (ok(q.x, q.z)) { p.x = q.x; p.z = q.z; }
+        else if (ok(q.x, p.z)) p.x = q.x; else if (ok(p.x, q.z)) p.z = q.z;
         this.face = lerpAngle(this.face, Math.atan2(mx, mz), Math.min(1, dt * 12));
         this.ch.speed = run ? 4.2 : 1.9;
         this.ch.setPose(run ? 'run' : 'walk');
@@ -1315,7 +1548,10 @@ window.MMG = window.MMG || {};
     const hp = new THREE.Vector3(); ch.P.head.getWorldPosition(hp);
     cam.position.set(hp.x + .32, hp.y + .16, hp.z + 1.85); cam.lookAt(hp.x, hp.y + .02, hp.z);
     renderer.setClearColor(0x000000, 0);
+    // 肖像用自己的灯：暂时关掉“室内遮蔽图”（否则站在原点的模特会按屋里的环境光来算，肖像随钟点忽明忽暗）
+    const lkR = MMG.look && MMG.look.U.uLkMaskR.value, lkZ = lkR ? lkR.z : 0; if (lkR) lkR.z = 0;
     renderer.render(scene, cam);
+    if (lkR) lkR.z = lkZ;
     let url;
     if (MMG.PAL.name) {
       // 调色板：先缩小 PORTRAIT_PIXEL 倍、量化抖动，再最近邻放大回原尺寸
@@ -1326,7 +1562,7 @@ window.MMG = window.MMG || {};
       bx.imageSmoothingEnabled = false; bx.drawImage(sm, 0, 0, W, H); url = big.toDataURL('image/png');
     } else url = renderer.domElement.toDataURL('image/png');
     scene.remove(ch.root);
-    ch.root.traverse(m => { if (m.isMesh) m.geometry.dispose(); });
+    ch.root.traverse(m => { if (m.isMesh) { m.geometry.dispose(); if (m.skeleton) m.skeleton.dispose(); } });
     return url;
   };
 
@@ -1366,6 +1602,23 @@ window.MMG = window.MMG || {};
   MMG.Labels = Labels;
 
   /* ================= 小地图 ================= */
+  /* 见取图（像素风界面）的颜色：原来的颜色 → Endesga 32 里的颜色（纸面风格：米色、褐色、红；不用灰蓝） */
+  const MAP_PAL = {
+    '#dcd2bb': '#e8b796',   // 屋外
+    '#e7c4b8': '#f6757a',   // 现场
+    '#f6edd6': '#ffffff',   // 你所在的房间
+    '#efe0a8': '#fee761',   // 目的地
+    '#cfc4ab': '#e4a672',   // 未探索（像素风下不画斜线，只用这个颜色区分）
+    '#e9dfc6': '#ead4aa',   // 已探索
+    '#efe6d1': '#ffffff',   // 门
+    '#2a2017': '#181425',   // 房间名
+    '#b0281d': '#a22633',   // ✕、伏笔圈、遗体
+    'rgba(176,40,29,.85)': '#a22633', // 路线
+    '#2d6a3e': '#3e8948',   // 找到的线索
+    '#6f8fb5': '#124e89',   // 华生
+    '#5a4632': '#3e2731',   // 人、人名
+    '#d23c2c': '#e43b44'    // 你
+  };
   class Minimap {
     constructor(w) { this.w = w; this.c = document.getElementById('minimap'); this.x = this.c.getContext('2d'); this.frame = 0; }
     draw(big, level) {
@@ -1382,16 +1635,51 @@ window.MMG = window.MMG || {};
       } else { S = 5; cx = pp.x; cz = pp.z; }
       const X = px => W / 2 + (px - cx) * S, Z = pz => H / 2 + (pz - cz) * S;
       if (big) this.last = { cx, cz, S, W, H };
+      // 像素风界面：见取图用调色板（Endesga 32）里的颜色直接画，最后不抖动地取最近色——
+      // 以前用抖动套色，米色的房间和斜线变成满屏的粉绿蓝杂点，字也被抖散，看不清
+      const RT = !!(MMG.retro && MMG.retro.on);
+      const PX = col => (RT && big && MAP_PAL[col]) || col;
+      // 像素字在 2 倍尺寸下画、再缩小一半：字的位置对齐到偶数像素，缩小后笔画正好落在整像素上
+      // 像素风：地图本身按 2 倍像素画、再缩小套色；字不跟着缩放——套色之后，用 12px 像素字按原生大小（1 个字体像素 = 1 个画布像素）贴上去，
+      // 先在小画布上画、按透明度二值化成实心墨色，所以笔画一定落在整像素上，不发糊。halo：人名带一圈米色描边，压在墙线、门上也看得清
+      const later = [];
+      const ptext = (t, px, py, fs, halo) => {
+        if (MMG.pxQuotes) t = MMG.pxQuotes(t);
+        if (!RT) { x.fillText(t, px, py); return; }
+        later.push({ t, px, py, ink: x.fillStyle, halo });
+      };
+      const drawLater = () => {
+        const fam = MMG.retro.font12, n = 12;
+        const tc = MMG._mapTxt || (MMG._mapTxt = document.createElement('canvas')), tx = tc.getContext('2d', { willReadFrequently: true });
+        const stamp = (t, ink) => {
+          tx.font = `${n}px "${fam}"`; const tw = Math.ceil(tx.measureText(t).width) + 4, th = n + 4;
+          if (tc.width < tw || tc.height < th) { tc.width = Math.max(tc.width, tw); tc.height = Math.max(tc.height, th); }
+          tx.clearRect(0, 0, tc.width, tc.height); tx.font = `${n}px "${fam}"`; tx.textBaseline = 'top'; tx.textAlign = 'left'; tx.fillStyle = '#000'; tx.fillText(t, 2, 2);
+          const ir = parseInt(ink.slice(1, 3), 16), ig = parseInt(ink.slice(3, 5), 16), ib = parseInt(ink.slice(5, 7), 16);
+          const img = tx.getImageData(0, 0, tw, th), d = img.data;
+          for (let i = 0; i < d.length; i += 4) { const on = d[i + 3] >= 100; d[i] = ir; d[i + 1] = ig; d[i + 2] = ib; d[i + 3] = on ? 255 : 0; }
+          tx.putImageData(img, 0, 0);
+          return [tw, th];
+        };
+        x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingEnabled = false; x.globalCompositeOperation = 'source-over';
+        later.forEach(l => {
+          let [tw, th] = l.halo ? stamp(l.t, '#ead4aa') : [0, 0];
+          const at = (w0, h0) => [Math.round(l.px - w0 / 2), Math.round(l.py - h0 / 2)];
+          if (l.halo) { const [ax, ay] = at(tw, th); [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([dx, dy]) => x.drawImage(tc, 0, 0, tw, th, ax + dx, ay + dy, tw, th)); }
+          [tw, th] = stamp(l.t, l.ink); const [ax, ay] = at(tw, th);
+          x.drawImage(tc, 0, 0, tw, th, ax, ay, tw, th);
+        });
+        x.restore();
+      };
       const visited = MMG.game && MMG.game.visited;
       x.clearRect(0, 0, W, H);
       x.save();
-      if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = 'rgba(10,8,6,.78)'; x.fillRect(0, 0, W, H); }
+      if (!big) { x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 1, 0, 7); x.clip(); x.fillStyle = PX('rgba(10,8,6,.78)'); x.fillRect(0, 0, W, H); }
       const C = w.C;
       // 只画当前楼层（楼梯间在每一层都画出来）
       const pr = w.playerRoom, lv = level != null ? level : (pr && !pr.outdoor ? (pr.ramp ? nearestLevel(kit, w.player.pos.y) : pr.level || 0) : 0);
       this.level = lv;
       const onLv = r => (r.level || 0) === lv || (r.ramp && lv > 0) || (r.outdoor && lv === 0);
-      const lvY = (kit.rooms.find(r => !r.outdoor && !r.ramp && (r.level || 0) === lv) || { y: 0 }).y;
       kit.rooms.forEach(r => {
         if (!onLv(r)) return;
         if (r.outdoor && !r.floor) return;
@@ -1399,11 +1687,11 @@ window.MMG = window.MMG || {};
         const isCrime = C.discovered && (r.id === C.crimeRoom.id || (C.secondDone && r.id === C.secondRoom.id));
         const unk = visited && !r.outdoor && !visited.has(r.id);
         const dest = MMG.game && MMG.game.wp && MMG.game.wp.room === r;
-        if (big) { x.fillStyle = r.outdoor ? '#dcd2bb' : isCrime ? '#e7c4b8' : r === w.playerRoom ? '#f6edd6' : dest ? '#efe0a8' : unk ? '#cfc4ab' : '#e9dfc6'; x.fill(); if (unk) { x.save(); x.clip(); x.strokeStyle = 'rgba(42,32,23,.16)'; x.lineWidth = 1; for (let k = -H; k < W; k += 9) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); } x.restore(); } x.strokeStyle = '#2a2017'; x.lineWidth = 2.5; x.stroke(); }
-        else { x.fillStyle = r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'; x.fill(); x.strokeStyle = 'rgba(201,164,99,.55)'; x.lineWidth = 1; x.stroke(); }
+        if (big) { x.fillStyle = PX(r.outdoor ? '#dcd2bb' : isCrime ? '#e7c4b8' : r === w.playerRoom ? '#f6edd6' : dest ? '#efe0a8' : unk ? '#cfc4ab' : '#e9dfc6'); x.fill(); if (unk && !RT) { x.save(); x.clip(); x.strokeStyle = PX('rgba(42,32,23,.16)'); x.lineWidth = 1; for (let k = -H; k < W; k += 9) { x.beginPath(); x.moveTo(k, 0); x.lineTo(k + H, H); x.stroke(); } x.restore(); } x.strokeStyle = PX('#2a2017'); x.lineWidth = 2.5; x.stroke(); }
+        else { x.fillStyle = PX(r.outdoor ? 'rgba(120,110,90,.18)' : isCrime ? 'rgba(170,50,40,.35)' : r === w.playerRoom ? 'rgba(201,164,99,.32)' : 'rgba(201,164,99,.14)'); x.fill(); x.strokeStyle = PX('rgba(201,164,99,.55)'); x.lineWidth = 1; x.stroke(); }
       });
       // 门
-      kit.portals.forEach(l => { if (l.kind === 'open') return; const ra = kit.roomById[l.a]; if (ra && !onLv(ra)) return; x.fillStyle = big ? '#efe6d1' : 'rgba(10,8,6,.9)'; x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
+      kit.portals.forEach(l => { if (l.kind === 'open') return; const ra = kit.roomById[l.a]; if (ra && !onLv(ra)) return; x.fillStyle = PX(big ? '#efe6d1' : 'rgba(10,8,6,.9)'); x.beginPath(); x.arc(X(l.x), Z(l.z), big ? S * .45 : 2.2, 0, 7); x.fill(); });
       // 房间名
       if (big) {
         x.textAlign = 'center'; x.textBaseline = 'middle';
@@ -1412,44 +1700,47 @@ window.MMG = window.MMG || {};
           if (r.outdoor && !r.floor) return;
           const [w0, d0] = [r.bb[2] - r.bb[0], r.bb[3] - r.bb[1]];
           const RT = MMG.retro && MMG.retro.on;
-          // 像素风：用像素字的整两倍（画完后整张缩小一半套调色板，字正好落回原生像素）
-          const fs = RT ? (S * Math.min(w0, d0) * .22 >= 22 ? 24 : 20) : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
-          x.font = RT ? `${fs}px "${fs === 24 ? MMG.retro.font12 : MMG.retro.font10}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = '#2a2017';
+          // 像素风：房间名一律用 12px 像素字、原生大小（套色之后再贴，见 drawLater）
+          const fs = RT ? 12 : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
+          x.font = RT ? `12px "${MMG.retro.font12}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = PX('#2a2017');
           const name = r.name || '';
-          const lines = name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
-          lines.forEach((ln, i) => x.fillText(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * fs * 1.1));
-          if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = '#b0281d'; x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
+          const lines = MMG.lang === 'en' ? MMG.mapWrap(name, Math.max(6, Math.floor(S * w0 / (fs * .55)))) // 英文按词换行（每个字母约半个字宽）
+            : name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
+          lines.forEach((ln, i) => ptext(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * (RT ? 14 : fs * 1.2), fs));
+          if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = PX('#b0281d'); x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
         });
       }
       // 目的地路线
       if (this.w.wpPath && this.w.wpPath.length > 1) {
-        x.save(); x.strokeStyle = big ? 'rgba(176,40,29,.85)' : 'rgba(240,200,120,.9)'; x.lineWidth = big ? 3 : 2; x.setLineDash([6, 5]);
+        x.save(); x.strokeStyle = PX(big ? 'rgba(176,40,29,.85)' : 'rgba(240,200,120,.9)'); x.lineWidth = big ? 3 : 2; x.setLineDash([6, 5]);
         x.beginPath(); this.w.wpPath.forEach(([px, pz], i) => (i ? x.lineTo : x.moveTo).call(x, X(px), Z(pz))); x.stroke(); x.restore();
       }
       // 线索提示（推理作家的“伏笔”、高中生的“直觉”）
       (C.clues || []).forEach(cl => {
         if (!cl.pos || (cl.spot ? !C.discovered : !cl.obj || !cl.obj.visible)) return;
-        if (cl.found) { x.fillStyle = big ? '#2d6a3e' : 'rgba(120,200,140,.9)'; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 4 : 2, 0, 7); x.fill(); }
-        else if (cl.hinted) { x.strokeStyle = '#b0281d'; x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
+        if (cl.found) { x.fillStyle = PX(big ? '#2d6a3e' : 'rgba(120,200,140,.9)'); x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 4 : 2, 0, 7); x.fill(); }
+        else if (cl.hinted) { x.strokeStyle = PX('#b0281d'); x.lineWidth = 2; x.beginPath(); x.arc(X(cl.pos.x), Z(cl.pos.z), big ? 9 : 5, 0, 7); x.stroke(); }
       });
       // 人
+      // 人按楼层画：只画站在这一层（所在房间的楼层；楼梯上取最近的一层；屋外算一楼）的人
+      const lvOf = q => { const r = kit.roomAt(q.x, q.z, q.y + .3); if (!r || r.outdoor) return 0; return r.ramp ? nearestLevel(kit, q.y) : (r.level || 0); };
       Object.values(w.chars).forEach(ch => {
-        if (Math.abs(ch.root.position.y - lvY) > 2.4 && !(lv === 0 && ch.root.position.y < 1.5)) return;
+        if (lvOf(ch.root.position) !== lv) return;
         const p = ch.person; if (p.kind === 'detective' || !ch.root.visible) return;
-        x.fillStyle = !p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8';
+        x.fillStyle = PX(!p.alive ? '#b0281d' : p.kind === 'watson' ? '#6f8fb5' : big ? '#5a4632' : '#e9dfc8');
         x.beginPath(); x.arc(X(ch.root.position.x), Z(ch.root.position.z), big ? 5 : 3, 0, 7); x.fill();
-        if (big && p.met) { x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.fillStyle = '#5a4632'; x.fillText(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 10); }
+        if (big && p.met) { x.font = MMG.retro && MMG.retro.on ? `12px "${MMG.retro.font12}"` : '11px serif'; x.fillStyle = PX('#5a4632'); ptext(p.name, X(ch.root.position.x), Z(ch.root.position.z) - 12, 12, true); }
       });
       // 玩家
       x.save(); x.translate(X(pp.x), Z(pp.z)); x.rotate(-w.player.face + PI);
-      x.fillStyle = '#d23c2c'; x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(0, 2); x.lineTo(-5, 5); x.closePath(); x.fill();
+      x.fillStyle = PX('#d23c2c'); x.beginPath(); x.moveTo(0, -7); x.lineTo(5, 5); x.lineTo(0, 2); x.lineTo(-5, 5); x.closePath(); x.fill();
       x.restore();
       x.restore();
       if (!big) { // 视角扇形
-        x.strokeStyle = 'rgba(201,164,99,.5)'; x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
-        x.fillStyle = 'rgba(242,234,216,.8)'; x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
+        x.strokeStyle = PX('rgba(201,164,99,.5)'); x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
+        x.fillStyle = PX('rgba(242,234,216,.8)'); x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText(MMG.T('eng.north'), W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
       }
-      if (MMG.retro && MMG.retro.on) MMG.pixelateCanvas(c, 2); // 像素风界面：小地图与见取图也只用调色板颜色
+      if (RT) { MMG.pixelateCanvas(c, 2, { name: big ? 'endesgaPaper' : MMG.PAL.name, dither: 0, colors: 1, size: 2 }); drawLater(); } // 像素风界面：小地图与见取图只用调色板颜色（取最近色、不抖动）；字最后贴
     }
   }
   MMG.Minimap = Minimap;

@@ -470,7 +470,7 @@ window.MMG = window.MMG || {};
   /* ③ 在当前页面里生成舞台并检查（无头浏览器调用）。返回可 JSON 化的结果 */
   Z.run = async function (opt) {
     opt = Object.assign({ loc: 'island', det: 'genius', seed: null, gpu: true, cpu: true }, opt);
-    MMG.ZTRACE = true; MMG.texDefer = false;
+    MMG.ZTRACE = true; MMG.texDefer = false; MMG.ROOM_CULL = false; MMG.VC_NAMED = false; // 有名字的纯色材质不并（结果里按材质名指认）； 检查时所有房间的家具都要在（不按房间隐藏）
     const C = MMG.makeCase(opt.loc, opt.det, opt.seed);
     const el = document.getElementById('stage') || document.body;
     const w = Z._world || (Z._world = new MMG.World(el));

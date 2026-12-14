@@ -7,7 +7,7 @@
 #title .screen { display: none; position: relative; min-height: 100%; }
 #title .screen.on { display: block; animation: scrIn .5s ease-out; }
 @keyframes scrIn { from { opacity: 0; transform: translateY(8px); } }
-#scrSetup .title-inner, #scrArchive .title-inner, #scrHowto .title-inner, #scrSettings .title-inner { background: linear-gradient(180deg, rgba(8, 6, 5, .78), rgba(8, 6, 5, .9)); min-height: 100vh; backdrop-filter: blur(2px); }
+#scrSetup .title-inner, #scrArchive .title-inner, #scrSaves .title-inner, #scrHowto .title-inner, #scrSettings .title-inner { background: linear-gradient(180deg, rgba(8, 6, 5, .78), rgba(8, 6, 5, .9)); min-height: 100vh; backdrop-filter: blur(2px); }
 .title-inner.narrow { max-width: 820px; }
 .front { position: relative; z-index: 1; min-height: 100vh; display: flex; flex-direction: column; justify-content: center; padding: 6vh 7vw; max-width: 640px; box-sizing: border-box; }
 .front .eyebrow { margin-bottom: 6px; }
@@ -132,3 +132,31 @@ body.locked #stage canvas { cursor: none; }
 .chip.on { border: 1px solid var(--gold); color: var(--paper); }
 .chip small { color: var(--mute); margin-left: 4px; font-size: 11px; }
 .set-note { color: var(--red-hi); margin-left: 12px; font-size: 13px; }
+/* 继续调查：存档列表 */
+.scr-note { color: var(--mute); font-size: 14px; margin: 10px 0 0; }
+.save-act { display: flex; gap: 8px; align-items: center; }
+#scrSaves .btn-plain { color: var(--paper); border-color: rgba(201, 164, 99, .4); }
+.btn-plain.confirm { color: var(--red-hi); }
+
+/* ---- 事件档案 → 成就（achieve.js） ---- */
+.ach-dot { font-style: normal; display: inline-block; margin-left: 6px; padding: 0 5px; background: var(--red-hi); color: #fff; font-size: 11px; line-height: 16px; }
+.ach-ic { width: 64px; height: 64px; image-rendering: pixelated; flex: none; }
+.ach-ic.sm { width: 32px; height: 32px; }
+.ach-tiers { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 10px; }
+.ach-tc { display: inline-flex; align-items: center; gap: 6px; color: var(--paper-2); font-size: 13px; }
+.ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.ach-card { position: relative; display: flex; gap: 12px; align-items: center; padding: 8px 10px; border: 1px dashed rgba(201, 164, 99, .3); color: rgba(157, 143, 119, .7); }
+.ach-card.on { border: 1px solid var(--gold); color: var(--paper); }
+.ach-card.new::after { content: attr(data-new); position: absolute; top: 4px; right: 6px; color: var(--red-hi); font-size: 11px; border: 1px solid var(--red-hi); padding: 0 4px; }
+.ach-txt { min-width: 0; }
+.ach-txt b { display: block; font-size: 14px; }
+.ach-txt p { margin: 2px 0; font-size: 12px; line-height: 1.5; }
+.ach-txt small { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--mute); }
+.ach-prog .cbar { width: 80px; }
+#achPop { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 9999; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+.ach-pop { display: flex; align-items: center; gap: 12px; padding: 8px 16px 8px 10px; background: #1c1712; border: 1px solid var(--gold, #c9a463); color: #f0e4cc; animation: achIn .3s ease-out; transition: opacity .35s, transform .35s; }
+.ach-pop.out { opacity: 0; transform: translateY(-8px); }
+.ach-pop small { display: block; font-size: 11px; color: #c9a463; letter-spacing: .1em; }
+.ach-pop b { font-size: 15px; }
+@keyframes achIn { from { opacity: 0; transform: translateY(-10px); } }
+.ach-card.new .ach-txt b { padding-right: 40px; }

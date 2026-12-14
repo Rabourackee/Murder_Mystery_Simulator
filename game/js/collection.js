@@ -14,24 +14,26 @@ window.MMG = window.MMG || {};
   /* ---------- 各类别的全部要素（每次现算：生成器与舞台脚本都已载入） ---------- */
   function tricks() {
     const cats = MMG.GAME_CATS || [], bad = MMG.BAD_CORE || new Set();
-    return MM.TRICKS.filter(t => cats.includes(t.cat) && !bad.has(t.id) && t.culprit !== 'detective' && t.culprit !== 'watson');
+    const no = MMG.NO_TRICK || new Set();
+    return MM.TRICKS.filter(t => cats.includes(t.cat) && !bad.has(t.id) && !no.has(t.id) && t.culprit !== 'detective' && t.culprit !== 'watson');
   }
   // 凶器名去掉开头的量词（“一把”“一尊”……），卡片上短一些
-  const shortW = n => String(n).replace(/^一(把|尊|根|支|只|条|种)/, '');
+  const shortW = n => String(n).replace(/^一(把|尊|根|支|只|条|种)/, '').replace(/^(a|an|the|some) /i, '');
+  // 记录里的 id 一律是中文原文（身份、凶器名），显示时按下标/id 换成当前语言
   function lists() {
-    const G = (MM.STR && MM.STR.zh && MM.STR.zh.gen) || {};
-    const tr = tricks();
-    const catName = id => { const c = MM.TRICK_CATS.find(x => x.id === id); return c ? c.name : id; };
-    const roles = [...MM.ROLES.map(r => r.r), ...(G.childAlts || []).map(a => a.role), G.officialRole, G.victimRole].filter(Boolean);
-    const weapons = [...new Set([...MM.WEAPONS.map(w => w.n), ...tr.filter(t => t.weapon).map(t => t.weapon)])];
+    const G = (MM.STR && MM.STR.zh && MM.STR.zh.gen) || {}, ML = MMG.ML(), GL = ((MM.STR[MMG.lang] || MM.STR.zh).gen) || G;
+    const tr = tricks(), trL = id => ML.TRICKS.find(x => x.id === id) || {};
+    const catName = id => { const c = ML.TRICK_CATS.find(x => x.id === id); return c ? c.name : id; };
+    const roles = [...MM.ROLES.map((r, i) => [r.r, ML.ROLES[i].r]), ...(G.childAlts || []).map((a, i) => [a.role, ((GL.childAlts || [])[i] || a).role]), [G.victimRole, GL.victimRole]].filter(r => r[0]); // 调查官员不会是凶手（见 story.js NO_TRICK）
+    const wseen = new Set(), weapons = [...MM.WEAPONS.map((w, i) => [w.n, ML.WEAPONS[i].n]), ...tr.filter(t => t.weapon).map(t => [t.weapon, trL(t.id).weapon || t.weapon])].filter(w => !wseen.has(w[0]) && wseen.add(w[0]));
     return {
-      loc: (MMG.LOC_ORDER || Object.keys(MMG.LOC)).map(id => ({ id, name: MMG.LOC[id].name })),
-      det: (MMG.DET_ORDER || MM.DETECTIVES.map(d => d.id)).map(id => { const d = MM.DETECTIVES.find(x => x.id === id); return { id, name: d ? d.title : id }; }),
-      trick: tr.map(t => ({ id: t.id, name: t.name, group: catName(t.cat), desc: t.desc })),
-      culprit: [...roles.map(r => ({ id: r, name: r === G.victimRole ? T('collect.victimSelf') : r })), { id: '*all', name: T('collect.allCulprits') }],
-      motive: MM.MOTIVES.map(m => ({ id: m.id, name: m.name })),
-      weapon: weapons.map(n => ({ id: n, name: shortW(n) })),
-      era: Object.values(MMG.ERAS).map(e => ({ id: e.id, name: e.name })),
+      loc: (MMG.LOC_ORDER || Object.keys(MMG.LOC)).map(id => ({ id, name: MMG.locName(MMG.LOC[id]) })),
+      det: (MMG.DET_ORDER || MM.DETECTIVES.map(d => d.id)).map(id => ({ id, name: MMG.detName(id) })),
+      trick: tr.map(t => ({ id: t.id, name: trL(t.id).name || t.name, group: catName(t.cat), desc: trL(t.id).desc || t.desc })),
+      culprit: [...roles.map(r => ({ id: r[0], name: r[0] === G.victimRole ? T('collect.victimSelf') : MMG.capFirst(r[1]) })), { id: '*all', name: T('collect.allCulprits') }],
+      motive: ML.MOTIVES.map(m => ({ id: m.id, name: m.name })),
+      weapon: weapons.map(w => ({ id: w[0], name: MMG.capFirst(shortW(w[1])) })),
+      era: Object.values(MMG.ERAS).map(e => ({ id: e.id, name: MMG.eraText(e, 'name') })),
       schedule: ['night', 'day', 'multi'].map(id => ({ id, name: T('collect.schedule.' + id) })),
       twist: ['serial', 'witness', 'frame'].map(id => ({ id, name: T('collect.twist.' + id) })),
       end: ['S', 'A', 'B', 'C', 'D', 'abandon'].map(id => ({ id, name: T('collect.end.' + id) }))
@@ -40,7 +42,7 @@ window.MMG = window.MMG || {};
 
   /* ---------- 一个案件的组合 ---------- */
   function comboOf(C) {
-    const g = C.gen, tw = C.twists || {};
+    const g = C.genZh || C.gen, tw = C.twists || {}; // 英文版也用中文原文作 id
     return {
       loc: C.loc.id, det: g.detective.id, trick: [g.core.id, ...(g.subs || []).map(s => s.id)],
       culprit: g.culpritRule === 'all' ? '*all' : (g.culprits[0] && g.culprits[0].role),
@@ -65,7 +67,7 @@ window.MMG = window.MMG || {};
     d = { v: 1, cats: {}, cases: 0 };
     const list = MMG.archive.list(); let filled = false;
     list.slice().reverse().forEach(rec => {
-      if (!rec.combo && rec.locId && rec.detId && rec.seed && MMG.LOC[rec.locId]) { try { rec.combo = comboOf(MMG.makeCase(rec.locId, rec.detId, rec.seed)); filled = true; } catch (e) { console.warn('[collect] 无法重建', rec.seed, e); } }
+      if (!rec.combo && rec.locId && rec.detId && rec.seed && MMG.LOC[rec.locId]) { try { rec.combo = comboOf(MMG.makeCase(rec.locId, rec.detId, rec.seed)); filled = true; } catch (e) { console.warn('[collect] rebuild failed', rec.seed, e); } }
       if (rec.combo) addTo(d, rec.combo, endOf(rec), rec.ok);
     });
     if (filled) try { localStorage.setItem(AKEY, JSON.stringify(list)); } catch (e) { }

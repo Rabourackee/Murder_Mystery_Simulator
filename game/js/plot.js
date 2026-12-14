@@ -16,6 +16,7 @@ window.MMG = window.MMG || {};
   const DAY_T = ['上午十点', '上午十一点半', '中午十二点', '下午一点', '下午两点半', '下午四点', '傍晚五点半'];
   const DAY_M = [600, 690, 720, 780, 870, 960, 1050];
   const DAY_WORDS = [[/第二天清晨，(.{1,8}?)没有出现在早餐桌上/g, '午后，$1迟迟没有出现在茶会上'], [/深夜/g, '午后'], [/半夜/g, '午后'], [/那天夜里/g, '那天下午'], [/当天夜里/g, '当天下午'], [/昨晚/g, '下午'], [/今晚/g, '今天'], [/夜里/g, '白天'], [/睡不着/g, '坐不住'], [/早早就睡了/g, '在房间里午睡'], [/半梦半醒/g, '昏昏欲睡']];
+  const MOON_TRICKS = new Set(['architecture', 'clock']);
   function retimer(map) {
     return s => {
       if (s == null) return s; s = String(s);
@@ -40,24 +41,28 @@ window.MMG = window.MMG || {};
   }
 
   /* ---------- 说法（出示线索时的解释） ---------- */
-  const REASONS = [
-    [/行李|箱/, ['我把带来的土产分给大家了，箱子自然就轻了。{X}也收到了一份。', '换下来的衣服我托{X}拿去洗了，行李当然轻了。']],
-    [/回房间|休息|离开|不在/, ['那段时间我确实回房了——我头疼得厉害。{X}给我送过一杯热茶，你可以问{X}。', '我只是出去透透气。{X}在走廊上碰见过我。']],
-    [/晒痕|戒指|无名指/, ['我和丈夫分开很多年了，戒指早就摘了。{X}知道这件事。', '戒指？我上个月把它当掉了。{X}可以作证。']],
-    [/手指|指尖|手背|手上|袖|手腕|绷带|伤/, ['这是下午在厨房帮忙时弄的。{X}当时就在旁边。', '劈柴的时候划的。{X}还笑我笨手笨脚。']],
-    [/鞋|泥|雪|红土/, ['傍晚我去外面散过步，{X}也一起去的。', '我去柴房拿过木柴。{X}让我去的。']],
-    [/问了一句|说过|问道|特意/, ['我只是随口一问罢了。当时{X}也在场，可以问{X}我是什么语气。']],
-    [/笔迹|信|纸条|手稿|账簿|日记/, ['那是{X}托我保管的东西。我一个字都没看过。', '我帮{X}誊写过一些稿子，仅此而已。']],
-    [/药|安眠/, ['我一直有失眠的毛病，{X}知道的。']]
-  ];
-  const REASON_DEFAULT = ['这件事……我可以解释。{X}能证明我说的都是真的。', '你误会了。去问{X}吧，他们会告诉你那是怎么回事。'];
-  function reasonFor(text, rng) { for (const [re, arr] of REASONS) if (re.test(text)) return rng.pick(arr); return rng.pick(REASON_DEFAULT); }
-  const VERIFY_OK = ['{by}这么说的？……嗯，没错，确实有这回事。', '对，我记得很清楚。{by}说的是真的。', '是的，我可以作证。那时候我们还说了几句话。'];
-  const VERIFY_LIE = ['{by}这么说？……不对。我从没有过这回事。', '奇怪……我完全不记得。{by}为什么要这么说？', '没有。那段时间我根本没见过{by}。'];
+  /* 说法的类别按线索的中文文字判断（逻辑）；句子在 MMG.STR.<lang>.plot.reasons 里，按下标对应 */
+  const REASON_RE = [/行李|箱/, /回房间|休息|离开|不在/, /晒痕|戒指|无名指/, /手指|指尖|手背|手上|袖|手腕|绷带|伤/, /鞋|泥|雪|红土/, /问了一句|说过|问道|特意/, /笔迹|信|纸条|手稿|账簿|日记/, /药|安眠/];
+  const PT = lang => (MMG.STR[lang] || MMG.STR.zh).plot || MMG.STR.zh.plot;
+  function reasonFor(text, rng) {
+    const P = PT('zh');
+    const c = REASON_RE.findIndex(re => re.test(text));
+    const arr = c >= 0 ? P.reasons[c] : P.reasonDefault;
+    return { c, i: rng.int(arr.length) };
+  }
+  const reasonText = (lang, R) => { const P = PT(lang); return (R.c >= 0 ? P.reasons[R.c] : P.reasonDefault)[R.i]; };
 
   /* ---------- 外貌 → 目击描述 ---------- */
-  const styleOf = look => /kimono|furisode|haori|hakama|yukata|kindaichi|kappogi|monk/.test(look.outfit) ? '和服' : /dress|maid|sailor/.test(look.outfit) ? '洋装' : /trench|inverness|cassock|labcoat|cape|thief/.test(look.outfit) ? '长外套' : '西装';
-  const genderOf = p => p.gender === 'f' ? '女人' : '男人';
+  const styleOf = look => /kimono|furisode|haori|hakama|yukata|kindaichi|kappogi|monk/.test(look.outfit) ? 'wafuku' : /dress|maid|sailor/.test(look.outfit) ? 'dress' : /trench|inverness|detective|cassock|labcoat|cape|thief/.test(look.outfit) ? 'coat' : 'suit';
+  const genderOf = p => p.gender === 'f' ? 'f' : 'm';
+  /* 某种语言下的人名 / 房间名（l10n.js 换语言之前与之后都能用） */
+  const nameIn = (lang, p) => !p ? '' : lang === 'en' ? ((p.en && p.en.name) || p.name) : (p.nameZh || p.name);
+  const roomIn = (C, lang, id) => {
+    const r = [].concat(C.plan.special, C.plan.commons, C.plan.guests).find(x => x.id === id);
+    if (!r) return '';
+    return lang === 'en' ? ((r.en && r.en.prose) || r.name) : (r.nameZh || r.name);
+  };
+  const ctxIn = (C, lang) => lang === 'en' ? (C.ctxEn || (C.genEn && C.genEn.ctx) || C.gen.ctx) : (C.ctxZh || C.gen.ctx);
 
   MMG.plot = {
     plan(C) {
@@ -75,7 +80,9 @@ window.MMG = window.MMG || {};
       };
 
       /* ===== 1. 日程 ===== */
-      const sched = C.serial ? (rng() < .75 ? 'multi' : 'night') : (rng() < .5 ? 'night' : 'day');
+      let sched = C.serial ? (rng() < .75 ? 'multi' : 'night') : (rng() < .5 ? 'night' : 'day');
+      // 决定性的观察是“从窗口看见了月亮”的诡计（转动的建筑、座钟），案子只能发生在夜里
+      if (sched === 'day' && g.tricks.some(t => MOON_TRICKS.has(t.id))) sched = 'night';
       C.schedule = sched;
       if (sched === 'day') {
         const ti = NIGHT_T.indexOf(ctx.T2), tj = NIGHT_T.indexOf(ctx.T1);
@@ -85,8 +92,9 @@ window.MMG = window.MMG || {};
         C.retime = retimer(map);
         rewriteCase(C, C.retime);
         ctx.T1 = DAY_T[b]; ctx.T2 = DAY_T[a];
+        C.dayIdx = { a, b }; // l10n.js：英文的时刻按同样的下标改写
         C.t2 = DAY + DAY_M[a]; C.t1 = DAY + DAY_M[b];
-        C.morning = false;
+        C.morning = false; C.tFind = C.t1;
         C.investStart = C.t1 + 20;
         C.deadline = C.investStart + 7 * 60;
         C.day2 = { breakfast: DAY + 7 * 60 + 40, roam: DAY + 8 * 60 + 10, retire: C.t2 - 45 };
@@ -105,54 +113,54 @@ window.MMG = window.MMG || {};
         if (sp[0] === 'testimony') { const w = rng.pick(others(s, C.suspects.filter(o => o !== C.victim2)).length ? others(s, C.suspects.filter(o => o !== C.victim2)) : [C.W]); place = { type: 'testimony', pid: w.pid }; }
         else if (sp[0] === 'victimRoom') place = { type: 'room', room: C.V.roomId === C.crimeRoom.id ? (C.plan.byKind.study ? C.plan.byKind.study.id : C.crimeRoom.id) : C.V.roomId, shape: sp[1], spot: 'surface' };
         else place = { type: 'room', room: s.roomId, shape: sp[1], spot: sp[1] === 'shoes' || sp[1] === 'ash' ? 'floor' : 'surface' };
-        const c = addClue(s.secret.h, 'herring', 'secret', s.pid, place);
+        const c = addClue(s.secret.h, 'herring', 'secret', s.pid, place, s.en && s.en.secret ? { textEn: s.en.secret.h } : null);
         s.secretClue = c.no;
       });
 
       /* ===== 3. 影子线索 + 说法 ===== */
       if (culprit) {
-        const named = C.clues.filter(c => c.kind === 'true' && c.src !== 'motive' && c.text.indexOf(culprit.name) >= 0);
+        const named = C.clues.filter(c => c.kind === 'true' && c.text.indexOf(culprit.name) >= 0); // 动机线索若点了凶手的名，同样要有一条指名无辜者的影子
         const pool = rng.shuffle(innocents.slice());
         named.forEach((c, i) => {
           const wit = pool.length ? rng.pick(others(culprit, C.suspects.filter(o => o.alive !== false && o !== C.victim2))) : C.W;
-          c.claim = { by: culprit.pid, witness: (wit || C.W).pid, ok: false, text: fill(reasonFor(c.text, rng), { X: (wit || C.W).name }) };
+          c.claim = { by: culprit.pid, witness: (wit || C.W).pid, ok: false, R: reasonFor(c.text, rng) };
           const inn = pool[i % Math.max(1, pool.length)];
           if (!inn || i > 2) return;
           const text = c.text.split(culprit.name).join(inn.name);
+          const textEn = c.textEn != null ? c.textEn.split(nameIn('en', culprit)).join(nameIn('en', inn)) : null;
           let place = Object.assign({}, c.place);
           if (place.pid === culprit.pid) place.pid = inn.pid;
           if (place.type === 'room' && place.room === culprit.roomId) place.room = inn.roomId;
           if (place.type === 'testimony') { const w = rng.pick(others(inn, C.suspects.filter(o => o !== C.victim2))) || C.W; place = { type: 'testimony', pid: w.pid }; }
           const w2 = rng.pick(others(inn, C.suspects.filter(o => o !== C.victim2 && o !== culprit))) || C.W;
-          addClue(text, 'herring', 'shadow', inn.pid, place, { claim: { by: inn.pid, witness: w2.pid, ok: true, text: fill(reasonFor(text, rng), { X: w2.name }) } });
+          addClue(text, 'herring', 'shadow', inn.pid, place, { textEn, shadowOf: c.no, claim: { by: inn.pid, witness: w2.pid, ok: true, R: reasonFor(text, rng) } });
         });
       }
 
       /* ===== 4. 不在场证明重排 ===== */
       if (culprit) {
-        const NIGHT_SOLO = ['那时我在自己房间里看书。没有人能证明——我一个人住一间。', '我早早就睡了。半夜好像听到了什么声音，但没有起来。', '我在洗澡，大概有一个小时吧。热水不太够。', '我在写信。写给谁？……这和案子没关系吧。', '我睡不着，一个人在{common}坐了一会儿。没有碰到任何人。', '我在房间里整理行李。窗外的风声吵得人心烦。'];
-        const DAY_SOLO = ['那时我在自己房间里午睡。没有人能证明。', '我一个人在{common}看报纸。中途好像有人经过，但我没抬头。', '我在屋外散步。雪（雨）太大，没走多远就回来了。', '我在房间里写信，写了一整个下午。', '我在厨房找东西吃。那时候厨房里没有别人。'];
-        const PAIR = sched === 'day' ? ['我那时和{other}在{common}喝茶，一步都没有离开过。不信你问{other}。', '我和{other}在{common}下棋，一直下到{T1}之后。'] : ['我那时和{other}在{common}，一步都没有离开过。不信你问{other}。', '我在{common}和{other}下棋，一直到{T1}之后才各自回房。', '我和{other}在{common}喝酒聊天，聊到很晚。'];
-        const CONF = ['那时候？我和{holder}在{common}，这点我可以作证。', '我一直和{holder}在{common}。我们一起的。'];
-        const CONF_GAP = ['……我和{holder}一直在{common}。不过中途我{gap}，大概有十来分钟。', '我和{holder}在{common}。嗯……我中间{gap}，回来的时候{holder}还在。'];
-        const GAPS = sched === 'day' ? ['去厨房端了一趟点心', '回房间取过披肩', '打了个盹', '出去看了看天色'] : ['去拿了一趟酒', '打了个盹', '回房间取过披肩', '去了一趟洗手间'];
-        const commons = C.plan.commons.map(r => r.name);
-        const v = (o) => Object.assign({}, ctx, o);
-        const solo = sched === 'day' ? DAY_SOLO : NIGHT_SOLO;
+        const P0 = PT('zh');
+        const PAIR = sched === 'day' ? 'pairDay' : 'pairNight', GAPS = sched === 'day' ? 'gapsDay' : 'gapsNight';
+        const commons = C.plan.commons;
+        const solo = sched === 'day' ? 'soloDay' : 'soloNight';
         const all = C.suspects.filter(p => p !== C.victim2 || true);
         const partnerC = rng.pick(innocents.filter(p => p.kind === 'suspect')) || null;
         const used = new Set();
         const pairUp = (a, b, gap) => {
           const cm = rng.pick(commons);
-          a.alibi = fill(rng.pick(PAIR), v({ other: b.name, common: cm })); a.alibiWith = b.pid;
-          b.alibi = fill(rng.pick(gap ? CONF_GAP : CONF), v({ holder: a.name, common: cm, gap: rng.pick(GAPS) })); b.alibiWith = a.pid; b.alibiGap = !!gap;
+          const gi = rng.int(P0[GAPS].length);
+          a.alibR = { set: PAIR, i: rng.int(P0[PAIR].length), other: b.pid, common: cm.id }; a.alibiWith = b.pid;
+          const cs = gap ? 'confGap' : 'conf';
+          b.alibR = { set: cs, i: rng.int(P0[cs].length), holder: a.pid, common: cm.id, gap: gi, gset: GAPS }; b.alibiWith = a.pid; b.alibiGap = !!gap;
+          // 结构化的不在场证明（narrative.js 用它生成证言）：place 是房间 id，gap 由 render 按语言填
+          a.alib = { kind: 'pair', place: cm.id, other: b.pid };
+          b.alib = { kind: gap ? 'confGap' : 'conf', place: cm.id, other: a.pid, gap: null, gapR: gap ? { set: GAPS, i: gi } : null };
           used.add(a); used.add(b);
         };
         if (partnerC) pairUp(culprit, partnerC, true);
         const rest = rng.shuffle(innocents.filter(p => !used.has(p)));
         if (rest.length >= 2) pairUp(rest[0], rest[1], rng() < .6);
-        all.forEach(p => { if (!used.has(p)) { p.alibi = fill(rng.pick(solo), v({ common: rng.pick(commons) })); p.alibiWith = null; } });
-        if (C.retime) all.forEach(p => { p.alibi = C.retime(p.alibi); });
+        all.forEach(p => { if (!used.has(p)) { const cm = rng.pick(commons); p.alibR = { set: solo, i: rng.int(P0[solo].length), common: cm.id }; p.alibiWith = null; p.alib = { kind: 'solo', place: rng.chance(.7) ? p.roomId : cm.id }; } });
       }
 
       /* ===== 5. 口封じ：证人 ===== */
@@ -164,8 +172,7 @@ window.MMG = window.MMG || {};
           const match = p => styleOf(p.look) === style && genderOf(p) === gen;
           const nMatch = C.suspects.filter(match).length;
           // 描述只对凶手一个人成立时，故意说得含糊一点，保证至少两人符合
-          const desc = nMatch >= 2 ? `一个穿${style}的${gen}` : C.suspects.filter(p => styleOf(p.look) === style).length >= 2 ? `一个穿${style}的人` : `一个${gen}`;
-          const roomName = C.crimeRoom.name;
+          const descKind = nMatch >= 2 ? 'both' : C.suspects.filter(p => styleOf(p.look) === style).length >= 2 ? 'style' : 'gen';
           // 死亡留言：优先选一个“凶手与另一人共有”的字
           const chars = [...culprit.name];
           const shared = chars.filter(ch => C.suspects.some(o => o !== culprit && o.name.indexOf(ch) >= 0));
@@ -173,13 +180,8 @@ window.MMG = window.MMG || {};
           // 没有共用的字时：留言没写完，看起来像两个人名字里的字之一
           const decoy = shared.length ? null : rng.pick(innocents.filter(o => o !== wt && o.kind === 'suspect'));
           const k2 = decoy ? [...decoy.name][Math.floor(rng() * decoy.name.length)] : null;
-          const dmPair = rng() < .5 ? [k, k2] : [k2, k];
-          C.twists.witness = {
-            pid: wt.pid, state: 'idle',
-            clueText: `${ctx.T2}前后，${wt.name}在走廊尽头看见${desc}从${roomName}的方向匆匆走过——灯光昏暗，看不清脸`,
-            dmText: k2 ? `${wt.name}的手指下，用血写着一个没写完的字。只看得出开头的几笔——像是「${dmPair[0]}」，又像是「${dmPair[1]}」` : `${wt.name}的手指下，用血写着一个歪歪扭扭的字：「${k}」……后面的笔画被抹掉了`,
-            char: k
-          };
+          const flip = rng() < .5;
+          C.twists.witness = { pid: wt.pid, state: 'idle', R: { style, gen, descKind, room: C.crimeRoom.id, k, k2, flip, decoy: decoy ? decoy.pid : null, cul: culprit.pid } };
         }
       }
 
@@ -190,13 +192,14 @@ window.MMG = window.MMG || {};
         const F = cand.length ? rng.pick(cand) : null;
         if (F) {
           const X = rng.pick(C.suspects.filter(o => o !== F && o !== culprit && o !== C.victim2 && (!w || o.pid !== w.pid))) || C.W;
-          const cm = rng.pick(C.plan.commons).name;
-          const c = addClue(`${F.name}的行李深处，藏着一块沾有血迹的手帕`, 'herring', 'frame', F.pid, { type: 'room', room: F.roomId, shape: 'glove', spot: 'case', hidden: 1 },
-            { claim: { by: F.pid, witness: X.pid, ok: true, text: `那……那不是我的！不，手帕是我的，可它前天就不见了。我记得落在了${cm}——${X.name}应该看见过。`, verify: `手帕？……对，前天我在${cm}看到过一块，就搭在椅背上。后来就不见了——谁都有机会把它拿走。` } });
+          const cm = rng.pick(C.plan.commons).id;
+          const c = addClue('', 'herring', 'frame', F.pid, { type: 'room', room: F.roomId, shape: 'glove', spot: 'case', hidden: 1 },
+            { claim: { by: F.pid, witness: X.pid, ok: true, frameR: { f: F.pid, x: X.pid, cm } } });
           C.twists.frame = { pid: F.pid, clueNo: c.no, state: 'idle', by: X.pid };
         }
       }
 
+      MMG.plot.render(C, 'zh');
       /* ===== 7. 台词随日程改写 ===== */
       if (C.retime && !MMG.lines._wrapped) {
         Object.keys(MMG.lines).forEach(k => { const f = MMG.lines[k]; MMG.lines[k] = (CC, ...a) => { const s = f(CC, ...a); return CC && CC.retime ? CC.retime(s) : s; }; });
@@ -204,27 +207,76 @@ window.MMG = window.MMG || {};
       }
       C.decisive = C.clues.find(c => c.kind === 'decisive');
     },
-    VERIFY_OK, VERIFY_LIE, styleOf
+    /* 按语言写出 plan 里记下的句子：zh 写进原字段；en 写进 *En / p.en（l10n.js 换上） */
+    render(C, lang) {
+      const P = PT(lang), en = lang === 'en', ctx = ctxIn(C, lang);
+      const rt = s => (en ? (C.retimeEn ? C.retimeEn(s) : s) : (C.retime ? C.retime(s) : s));
+      const N = pid => nameIn(lang, C.byPid[pid]);
+      C.clues.forEach(c => {
+        if (c.claim && c.claim.R) { const t = fill(reasonText(lang, c.claim.R), { X: N(c.claim.witness) }); if (en) c.claim.textEn = t; else c.claim.text = t; }
+        if (c.claim && c.claim.frameR) {
+          const f = c.claim.frameR, cm = roomIn(C, lang, f.cm);
+          const t = fill(P.frameClue, { f: N(f.f) }), cl = fill(P.frameClaim, { cm, x: N(f.x) }), vf = fill(P.frameVerify, { cm });
+          if (en) { c.textEn = t; c.claim.textEn = cl; c.claim.verifyEn = vf; } else { c.text = t; c.claim.text = cl; c.claim.verify = vf; }
+        }
+      });
+      C.people.forEach(p => {
+        const R = p.alibR; if (!R) return;
+        const v = Object.assign({}, ctx, { common: roomIn(C, lang, R.common), other: N(R.other), holder: N(R.holder), gap: R.gset ? P[R.gset][R.gap] : '' });
+        const t = rt(fill(P[R.set][R.i], v));
+        if (en) { p.en = p.en || {}; p.en.alibi = t; } else p.alibi = t;
+        if (p.alib && p.alib.gapR) { const g = P[p.alib.gapR.set][p.alib.gapR.i]; if (en) p.alib.gapEn = g; else p.alib.gap = g; }
+      });
+      const w = C.twists && C.twists.witness;
+      if (w && w.R) {
+        const R = w.R, wn = N(w.pid);
+        const desc = fill(P.desc[R.descKind], { style: P.style[R.style], gen: P.gender[R.gen] });
+        const clueText = fill(P.witnessClue, { t: ctx.T2, w: wn, desc, room: roomIn(C, lang, R.room) });
+        let dmText, ch;
+        if (!en) {
+          ch = R.k;
+          const pr = R.flip ? [R.k, R.k2] : [R.k2, R.k];
+          dmText = R.k2 ? fill(P.dm2, { w: wn, a: pr[0], b: pr[1] }) : fill(P.dm1, { w: wn, k: R.k });
+        } else {
+          // 英文：用名字的首字母。优先选凶手与另一人共有的首字母；没有就写成没写完、像两个人首字母之一
+          const ini = p => nameIn('en', p).split(/\s+/).map(x => x[0]).filter(Boolean);
+          const cul = C.byPid[R.cul], mine = ini(cul);
+          const shared = mine.filter(L => C.suspects.some(o => o !== cul && ini(o).includes(L)));
+          const r2 = MMG.rng(C.seed + '|dmEn');
+          ch = shared.length ? shared[r2.int(shared.length)] : mine[mine.length - 1];
+          const dec = shared.length ? null : (C.byPid[R.decoy] || C.suspects.find(o => o !== cul && o.pid !== w.pid));
+          const k2 = dec ? ini(dec)[r2.int(ini(dec).length)] : null;
+          const pr = R.flip ? [ch, k2] : [k2, ch];
+          dmText = k2 && k2 !== ch ? fill(P.dm2, { w: wn, a: pr[0], b: pr[1] }) : fill(P.dm1, { w: wn, k: ch });
+        }
+        if (en) w.en = { clueText: rt(clueText), dmText, char: ch };
+        else { w.clueText = clueText; w.dmText = dmText; w.char = ch; }
+      }
+    },
+    styleOf,
+    get VERIFY_OK() { return PT(MMG.lang).verifyOk; },
+    get VERIFY_LIE() { return PT(MMG.lang).verifyLie; }
   };
 
   /* ---------- 出示证物：所有人遵循同一套反应规则（凶手不会因为“特别戒备”而暴露） ---------- */
-  const PLAIN = ['我没见过这个。', '这和我没有关系。', '嗯……我不太清楚。', '你在怀疑我吗？'];
   MMG.reactToEvidence = function (C, p, clue) {
     const c = MMG.ctxOf(C);
     if (clue.claim && clue.claim.by === p.pid) {
       clue.claimed = true;
       const W = C.byPid[clue.claim.witness];
-      if (!W || !W.alive) return { text: clue.claim.text + '……啊，可是' + (W ? W.name : '') + '已经……', claim: true };
+      if (!W || !W.alive) return { text: clue.claim.text + fill(PT(MMG.lang).deadWit, { w: W ? W.name : '' }), claim: true };
       return { text: clue.claim.text, claim: true };
     }
     if (p.secretClue === clue.no && p.secret) { // 凶手也有与命案无关的秘密，同样会坦白
       clue.explained = true; p.confessed = true;
-      return { text: fill('……好吧，我承认。我{s}。可是这和{V}的死没有关系！那天{when}我真的什么都没做。', Object.assign(c, { s: p.secret.s, when: C.schedule === 'day' ? '下午' : '晚上' })), confess: true };
+      const P = PT(MMG.lang);
+      return { text: fill(P.confess, Object.assign(c, { s: p.secret.s, when: C.schedule === 'day' ? P.when.day : P.when.night })), confess: true };
     }
-    if (p.isCulprit && clue.kind === 'decisive') { p.shaken = true; return { text: '……你到底想说什么？这种东西能证明什么？', shaken: true }; }
+    if (p.isCulprit && clue.kind === 'decisive') { p.shaken = true; return { text: PT(MMG.lang).shaken, shaken: true }; }
     const r = MMG.rng(C.seed + '|re|' + p.pid + '|' + clue.no)();
-    if (clue.who && clue.who !== p.pid && C.byPid[clue.who] && r < .55) return { text: fill('这个？我不知道。不过……{O}好像有什么事瞒着大家。', Object.assign(c, { O: C.byPid[clue.who].name })) };
-    if (r < .3) return { text: '我不清楚。这种事你应该去问别人。', guarded: true };
-    return { text: PLAIN[Math.floor(r * 97) % PLAIN.length] };
+    const P = PT(MMG.lang);
+    if (clue.who && clue.who !== p.pid && C.byPid[clue.who] && r < .55) return { text: fill(P.otherHides, Object.assign(c, { O: C.byPid[clue.who].name })) };
+    if (r < .3) return { text: P.guarded, guarded: true };
+    return { text: P.plain[Math.floor(r * 97) % P.plain.length] };
   };
 })();

@@ -11,16 +11,58 @@ window.MMG = window.MMG || {};
   const GAME_CATS = ['locked', 'alibi', 'identity', 'weapon', 'psych', 'scene'];
   const GAME_FLAVORS = ['multi', 'latequeen', 'folk', 'clan', 'grotesque', 'daily', 'romance', 'comedy', 'meta', 'hardboiled'];
   const BAD_CORE = new Set(['detective']);
+  // 游戏里永远不用的诡计：调查官员即凶手（舞台是封闭的，警察赶不过来）
+  const NO_TRICK = new Set(['official']);
+  MMG.NO_TRICK = NO_TRICK;
   Object.assign(MMG, { GAME_CATS, GAME_FLAVORS, BAD_CORE }); // 事件档案的“成就”要用来列出全部可能的诡计与风味
+
+  /* 与舞台是否相称：有些诡计、风味、动机只属于某几个舞台（例如民俗怪谈只在深山的日式旧家，建筑机关只在奇异的「馆」）。
+   * 不在表里的，五个舞台都可以。 */
+  const FIT = {
+    trick: {
+      architecture: ['yakata'], passage: ['yakata', 'island', 'village'],
+      mitate: ['village', 'onsen'], nonhuman: ['village', 'island'], swapvictim: ['village', 'onsen'], timetable: ['village', 'onsen'],
+      lamb: ['snow', 'island', 'yakata'], snowprint: ['snow', 'onsen', 'village', 'island']
+    },
+    flavor: { folk: ['village'], clan: ['island', 'yakata', 'village'] },
+    motive: { curse: ['village', 'onsen'] }
+  };
+  const fits = (kind, id, loc) => !FIT[kind][id] || FIT[kind][id].includes(loc);
+  MMG.FIT = FIT; MMG.fits = fits;
+  /* 序章里只留下和这起案子有关的风味设定（民俗传说只在“传说的成全”时提；家谱的风味有线索，保留） */
+  const PREMISE_KEEP = { clan: () => true, folk: g => g.motive.id === 'curse' };
 
   /* 诡计组合是否说得通：
    *  - 全员共犯（culprit = all）时，其它诡计的文字里不能再出现“{C}”“{S1}”这种单个凶手 / 共犯（否则会写出“在场的每一个人被某某误伤”）
    *  - 需要“{S1}”与“{C}”是两个人的诡计（共犯、守门人……），S1 不能就是凶手 */
   const trickText = id => { const t = (MM.TRICKS || []).find(x => x.id === id); return t ? [].concat(t.setup || [], t.steps || [], t.clues || [], t.tell || []).join('\n') : ''; };
+  /* 舞台上做不出来的诡计：雪地足迹要求现场在一楼、有一扇对着院子的门（屋外的地面上才留得下脚印）。
+   * 这些房间在各个舞台都在地面层，并且能开一扇通往屋外的门 */
+  const YARD_ROOMS = { snow: ['study', 'stoveRoom'], island: ['study', 'conservatory'], village: ['kura', 'wellhut'], onsen: ['boiler'] };
+  /* 没有能上锁的门的房间（从楼梯口直接上去的阁楼、塔顶，一面敞开的塔楼大厅，井边的棚子）：
+   * “门从里面锁着 / 闩着”“门口一直有人守着”的诡计不能放在这里 */
+  // 温泉的露天浴池是露天的（只有几扇拉门通向屋里，头顶是天），说不上“门窗都锁着”
+  const NO_LOCK = { snow: ['attic'], island: ['tower'], yakata: ['towerHall'], village: ['wellhut'], onsen: ['rotenburo'] };
+  const LOCK_TRICKS = new Set(['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage', 'vanish']);
+  function unstageable(g, locId) {
+    const loc = MMG.LOC[locId], set = MM.SETTINGS.find(s => s.id === locId);
+    const kindOf = name => { const i = set.rooms.indexOf(name); return i >= 0 ? loc.kinds[i] : null; };
+    const kind = kindOf(g.ctx.R), noLock = NO_LOCK[locId] || [];
+    if (g.tricks.some(t => LOCK_TRICKS.has(t.id)) && noLock.includes(kind)) return true;
+    if (g.tricks.some(t => t.id === 'deadalive') && noLock.includes(kindOf(g.ctx.R2))) return true; // {R2} 门内侧要装门闩
+    if (!g.tricks.some(t => t.id === 'snowprint')) return false;
+    return !(YARD_ROOMS[locId] || []).includes(kind) || /二楼|楼上|阁楼|塔|顶层/.test(g.ctx.R);
+  }
+  MMG.YARD_ROOMS = YARD_ROOMS;
+  const BLOOD_TRICKS = { accident: ['blunt'], timelag: ['blade', 'blunt', 'gun'] };
   function incoherent(g) {
 
     if (g.culpritRule === 'all' && g.tricks.some(t => t.id !== 'allcrime' && /\{(C|S1|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
+    // 被害者自己就是凶手（死而复生）时，其他诡计里不能再有一个动手的 {C}
+    if (g.culpritRule === 'victim' && g.tricks.some(t => t.id !== 'deadalive' && /\{(C|Che|Chim|Chis)\}/.test(trickText(t.id)))) return true;
     if (g.ctx && g.ctx.S1 && g.ctx.S1 === g.ctx.C && g.tricks.some(t => { const s = trickText(t.id); return s.includes('{S1}') && s.includes('{C}'); })) return true;
+    // 诡计的文字离不开血（意外的血泊与花瓶碎片、时间差密室的血迹）时，凶器不能是绳子或毒
+    if (MMG.dlg && g.tricks.some(t => BLOOD_TRICKS[t.id] && !BLOOD_TRICKS[t.id].includes(MMG.dlg.weaponKind({ gen: g })))) return true;
     return false;
   }
 
@@ -50,7 +92,9 @@ window.MMG = window.MMG || {};
     const cul = new Set((g.culprits || []).map(p => p.name));
     const pool = C.suspects.filter(p => !cul.has(p.name) && p !== C.V && p !== C.victim2 && p.name !== ctx.S1);
     const r = MMG.rng(C.seed + '|incX');
-    const X = pool.length ? pool[r.int(pool.length)].name : (C.suspects.find(p => !cul.has(p.name) && p !== C.V) || C.W).name;
+    const Xp = pool.length ? pool[r.int(pool.length)] : (C.suspects.find(p => !cul.has(p.name) && p !== C.V) || C.W);
+    const X = Xp.name;
+    C.incX = Xp.pid; // 英文版按同一个人改写
     const vars = Object.assign({}, ctx, { X });
     g.tricks.forEach(t => {
       const rep = INCIDENT[t.id], tt = (MM.TRICKS || []).find(x => x.id === t.id);
@@ -68,22 +112,29 @@ window.MMG = window.MMG || {};
   MMG.makeCase = function (locId, detId, seedIn) {
     const loc = MMG.LOC[locId];
     let seed = seedIn || MM.newSeed();
-    let gen, tries = 0;
+    let gen, tries = 0, opts = null;
     const rngF = MMG.rng(seed + '|game');
-    const flavor = rngF.chance(.55) ? rngF.pick(GAME_FLAVORS) : null;
+    const flavor = rngF.chance(.55) ? rngF.pick(GAME_FLAVORS.filter(f => fits('flavor', f, locId))) : null;
     do {
       const s = tries ? seed + '~' + tries : seed;
-      gen = MM.generate({ seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false });
+      opts = { seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false };
+      gen = MM.generate(opts);
       tries++;
-    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen)) && tries < 30);
+    } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen) ||
+      gen.tricks.some(t => !fits('trick', t.id, locId) || NO_TRICK.has(t.id)) || !fits('motive', gen.motive.id, locId) || unstageable(gen, locId)) && tries < 60);
     const rng = MMG.rng(seed + '|world');
     const era = MMG.ERAS[rng.pick(['taisho', 'showa', 'showa', 'postwar'])];
-    const C = { seed, gen, loc, era, rng, flavor };
+    const C = { seed, gen, loc, era, rng, flavor, genOpts: opts };
+    // 英文版：逻辑仍然按中文文本走（线索落位、改写都解析中文），英文只用于显示；各处另存一份 *En，l10n.js 在最后换上
+    if (MMG.lang === 'en') C.genEn = MM.generate(Object.assign({}, opts, { lang: 'en' }));
     castPeople(C);
     planRooms(C);
     planClues(C);
     planTimeline(C);
     // 剧情加工：嫌疑均衡、转折、口封じ、栽赃、昼夜与多日的日程
+    // 日式的舞台客房里没有壁炉，烧信的是火钵（MM.SECRETS[7] 的提示）
+    if (C.loc.style === 'jp') C.clues.forEach(c => { if (c.src === 'secret') { c.text = c.text.replace(/的壁炉里/g, '的火钵里'); if (c.textEn) c.textEn = MMG.enHibachi(c.textEn); } });
+    if (C.loc.style === 'jp') C.people.forEach(p => { if (p.en && p.en.secret) p.en.secret.h = MMG.enHibachi(p.en.secret.h); });
     if (MMG.plot) MMG.plot.plan(C);
     return C;
   };
@@ -141,6 +192,17 @@ window.MMG = window.MMG || {};
       p.look.accessory = acc;
     });
     C.people = people; C.byPid = {}; people.forEach(p => { C.byPid[p.pid] = p; });
+    if (C.genEn) {
+      const e = C.genEn, by = {};
+      [e.victim, ...e.suspects, e.official, e.W, e.D].filter(Boolean).forEach(x => { by[x.key] = x; });
+      people.forEach(p => {
+        const x = by[p.pid]; if (!x) return;
+        p.en = { name: x.name, role: x.role, rel: x.rel || '', secret: x.secret ? { s: x.secret.s, h: x.secret.h } : null, nick: x.nick };
+      });
+      V.en.role = e.victim.rel || V.en.role; V.en.rel = e.victim.rel;
+      W.en.role = e.watsonType.r; W.en.rel = e.watsonType.d;
+      D.en.role = e.detective.title;
+    }
     C.V = V; C.W = W; C.D = D;
     C.suspects = people.filter(p => p.kind === 'suspect' || p.kind === 'official');
     C.culpritPids = people.filter(p => p.isCulprit).map(p => p.pid);
@@ -185,6 +247,11 @@ window.MMG = window.MMG || {};
     if (L.outfit === 'kimonoM') L.colors = { kimono: rng.pick(['#2f3a3a', '#3a3030', '#2a2e3a', '#4a4236']) };
     if (L.outfit === 'dress') L.colors = { dress: rng.pick(['#3a4a6a', '#4a3a5a', '#2e4a4a', '#5a4a3a']) };
     if (L.outfit === 'suit' || L.outfit === 'suitGrey') L.colors = { tie: rng.pick(['#6b1f24', '#1f2a44', '#2a3b2a', '#5a4a1a']) };
+    // 两个固定搭配的人物（char-cast.js：藏青细条纹西装的绅士、紫紺麻叶纹和服的女性）：每案至多各出现一次。
+    // 用单独的随机流，不动原来的分配
+    const r2 = MMG.rng((C.seed || '') + '|v2cast|' + p.pid);
+    if (!f && /^(suit|suitGrey)$/.test(L.outfit) && L.age !== 'old' && !C._gent && r2() < .4) { C._gent = true; Object.assign(L, { outfit: 'gentleman', hair: 'sidepart', glasses: L.glasses || 'gold', beard: 'mustache', build: 'slim' }); delete L.colors; }
+    if (f && L.outfit === 'kimonoF' && L.age !== 'old' && !C._kimLady && r2() < .5) { C._kimLady = true; Object.assign(L, { outfit: 'kimonoLady', hair: 'updo', build: 'slim' }); delete L.colors; }
     return L;
   }
   function watsonLook(C, w, wt, rng) {
@@ -203,7 +270,8 @@ window.MMG = window.MMG || {};
   MMG.detectiveLook = function (id, g) {
     const f = g === 'f';
     const L = {
-      genius: { outfit: 'inverness', hat: 'deerstalker', hair: f ? 'long' : 'side', stern: true },
+      // 名侦探：男女各按一张设计图专门建模（char-detective.js）
+      genius: f ? { outfit: 'detectiveF', hat: 'deerstalker2', hair: 'longhair', age: 'young', build: 'slim' } : { outfit: 'detective', hat: 'deerstalker2', hair: 'tousled', age: 'young', build: 'slim' },
       armchair: { outfit: 'sweater', hair: 'grey', age: 'old', glasses: 'gold' },
       marple: { outfit: 'kimonoF', colors: { kimono: '#4a4a5a', obi: '#2a2a2e' }, hair: 'grey', age: 'old', glasses: 'gold' },
       priest: { outfit: 'cassock', hair: 'short', glasses: 'black' },
@@ -224,8 +292,9 @@ window.MMG = window.MMG || {};
   const BEDROOM_KINDS = new Set(['guestEnd', 'ryokanRoom', 'hanare']);
   function planRooms(C) {
     const g = C.gen, loc = C.loc, set = MM.SETTINGS.find(s => s.id === loc.id);
-    const special = set.rooms.map((name, i) => ({ id: 'sp' + i, name, kind: loc.kinds[i], idx: i }));
-    const commons = set.common.map((name, i) => ({ id: 'cm' + i, name, kind: loc.commonKinds[i], idx: i }));
+    const setEn = C.genEn ? MM.lib('en').SETTINGS.find(s => s.id === loc.id) : null;
+    const special = set.rooms.map((name, i) => ({ id: 'sp' + i, name, kind: loc.kinds[i], idx: i, en: setEn ? MMG.roomEn(setEn.rooms[i]) : null }));
+    const commons = set.common.map((name, i) => ({ id: 'cm' + i, name, kind: loc.commonKinds[i], idx: i, en: setEn ? MMG.roomEn(setEn.common[i]) : null }));
     const all = special.concat(commons);
     const find = name => all.find(r => r.name === name);
     const crime = find(g.ctx.R) || special[0];
@@ -235,7 +304,7 @@ window.MMG = window.MMG || {};
     const guests = [];
     // 被害者的房间
     if (BEDROOM_KINDS.has(crime.kind)) { C.V.roomId = crime.id; crime.owner = 'V'; }
-    else { guests.push({ id: 'gr_V', kind: loc.id === 'village' ? 'tatami' : loc.id === 'onsen' ? 'ryokanRoom' : 'master', owner: 'V', name: T('roomOf', { n: C.V.name }) }); C.V.roomId = 'gr_V'; }
+    else { guests.push({ id: 'gr_V', kind: loc.id === 'village' ? 'tatami' : loc.id === 'onsen' ? 'ryokanRoom' : 'master', owner: 'V', name: T('roomOf', { n: C.V.name }), en: MMG.guestRoomEn(C.V) }); C.V.roomId = 'gr_V'; }
     // 若犯罪现场之外还有“可住”的特殊房间（例如另一间「雪」之间），分给第一位客人
     const spareBeds = special.filter(r => BEDROOM_KINDS.has(r.kind) && !r.owner);
     C.people.forEach(p => {
@@ -244,21 +313,21 @@ window.MMG = window.MMG || {};
       const spare = spareBeds.shift();
       if (spare) { spare.owner = p.pid; p.roomId = spare.id; return; }
       const kind = p.servant ? (loc.style === 'jp' ? 'tatami' : 'servant') : guestKind;
-      guests.push({ id: 'gr_' + p.pid, kind, owner: p.pid, name: T('roomOf', { n: p.name }) });
+      guests.push({ id: 'gr_' + p.pid, kind, owner: p.pid, name: T('roomOf', { n: p.name }), en: MMG.guestRoomEn(p) });
       p.roomId = 'gr_' + p.pid;
     });
-    guests.push({ id: 'gr_D', kind: guestKind, owner: 'D', name: T('roomDet') });
+    guests.push({ id: 'gr_D', kind: guestKind, owner: 'D', name: T('roomDet'), en: MMG.guestRoomEn(null) });
     C.D.roomId = 'gr_D';
     // 旅馆客房以汉字命名
     if (loc.id === 'onsen') {
       const names = ['「花」之间', '「风」之间', '「星」之间', '「鸟」之间', '「松」之间', '「竹」之间', '「梅」之间', '「山」之间', '「川」之间', '「萩」之间'];
-      guests.forEach((gr, i) => { gr.label = names[i % names.length]; gr.name = gr.label + '（' + gr.name + '）'; });
+      guests.forEach((gr, i) => { gr.label = names[i % names.length]; gr.name = gr.label + '（' + gr.name + '）'; if (gr.en) gr.en = MMG.ryokanRoomEn(i, gr.en); });
     }
     C.plan = {
       seed: C.seed, rng: MMG.rng(C.seed + '|arch'), era: C.era, special, commons, guests,
       byKind: {}, crimeId: crime.id, secondId: second.id, people: C.people, tricks: g.tricks.map(t => t.id), ground: g.ctx.GROUND,
       placeIdx: set.places.indexOf(g.ctx.PF) >= 0 ? set.places.indexOf(g.ctx.PF) : MM.SETTINGS.find(s => s.id === loc.id).places.findIndex(p => g.ctx.PF.indexOf(p) === 0 || p.indexOf(g.ctx.P) >= 0),
-      itemsX: set.items, X: g.ctx.X
+      itemsX: set.items, itemsXEn: C.genEn ? MM.lib('en').SETTINGS.find(s => s.id === loc.id).items : null, X: g.ctx.X
     };
     special.forEach(r => { C.plan.byKind[r.kind] = C.plan.byKind[r.kind] || r; });
     C.plan.ctxByRoom = {};
@@ -268,7 +337,7 @@ window.MMG = window.MMG || {};
      *  - 名字里写明在楼上的房间（二楼…、阁楼、塔）
      *  - 需要高度的诡计：秘密通道、建筑机关、从屋外远程杀人、没有足迹的现场、移动尸体、人间蒸发、针线密室、延时机关 → 现场放在楼上
      *  - 西式宅邸的客房按惯例在二楼；和式建筑以平屋为主 */
-    const UP_TRICKS = new Set(['architecture', 'passage', 'remote', 'snowprint', 'movebody', 'vanish', 'thread', 'timer']);
+    const UP_TRICKS = new Set(['architecture', 'passage', 'remote', 'movebody', 'vanish', 'thread', 'timer']); // 雪地足迹的现场必须在一楼（门开向院子）
     const upper = new Set();
     all.forEach(r => { if (/二楼|楼上|阁楼|塔|钟楼|顶层|屋顶/.test(r.name)) upper.add(r.id); });
     if (g.tricks.some(t => UP_TRICKS.has(t.id)) && !/dining|kitchen|lounge|hall|cellar|bath|lobby|banquet|genkan|rotenburo|boiler|yard|garden|well|pier|conservatory/.test(crime.kind || '')) upper.add(crime.id);
@@ -276,6 +345,8 @@ window.MMG = window.MMG || {};
     C.plan.upper = upper;
     C.plan.wantsUpper = r => upper.has(r.id || r);
     C.plan.passageBetweenFloors = g.tricks.some(t => t.id === 'passage');
+    // 雪地足迹：现场要有一扇通往院子的门（建筑没有的话，MMG.buildRooms 会在它的外墙上开一扇）
+    C.plan.needExt = g.tricks.some(t => t.id === 'snowprint') ? [crime.id] : [];
   }
 
   /* ================= 线索落位 ================= */
@@ -314,6 +385,7 @@ window.MMG = window.MMG || {};
     C.clues = g.clues.map(cl => {
       const text = cl.text;
       const c = { no: cl.no, text, kind: cl.kind, src: cl.src, who: cl.who, found: false, mark: false, explained: false };
+      if (C.genEn) { const e = C.genEn.clues.find(x => x.no === cl.no); c.textEn = e ? e.text : text; }
       let place = null;
       const sh = shapeOf(text);
       /* 1. 秘密（红鲱鱼） */
@@ -384,16 +456,24 @@ window.MMG = window.MMG || {};
     C.t1 = TIME_MIN[ti] != null ? TIME_MIN[ti] : 26 * 60;
     C.t2 = TIME_MIN[tj] != null ? TIME_MIN[tj] : 25 * 60;
     const incident = (g.chapters.find(c => c.key === 'incident') || { paras: [] }).paras;
-    C.morning = incident.some(p => /第二天|清晨|早餐|早上/.test(p));
-    C.investStart = C.morning ? 31 * 60 : Math.max(C.t1, C.t2) + 15;
+    // 发现尸体的时刻：晚上十点半以前（大家还没睡）当场发现；过了午夜，人都睡了——第二天早上有人去叫{V}时才发现（06:30–07:40）。
+    // 只有“预告杀人”这种大家守着钟点等的，才在半夜发现
+    const late = C.t1 >= 24 * 60 && !g.tricks.some(t => t.id === 'announce');
+    C.morning = late || incident.some(p => /第二天|清晨|早餐|早上/.test(p));
+    C.tFind = C.morning ? 30 * 60 + 30 + MMG.rng(C.seed + '|find').int(8) * 10 : C.t1;
+    C.investStart = C.morning ? C.tFind + 25 : Math.max(C.t1, C.t2) + 15;
     C.deadline = C.investStart + 7 * 60;
     // 午后抵达（13:40–14:50），天黑之前有足够的时间认识每一个人、在宅子里走一走
     C.arriveTime = 13 * 60 + 40 + MMG.rng(C.seed + '|arrive').int(8) * 10;
     C.dinnerTime = 19 * 60;
-    const pro = g.chapters[0].paras.slice();
+    // 与案情无关的风味前提不写进序章
+    const drop = new Set((g.flavors || []).filter(fl => fl.premise && !(PREMISE_KEEP[fl.id] && PREMISE_KEEP[fl.id](g))).map(fl => MM.fill(fl.premise, ctx)));
+    const keep = g.chapters[0].paras.map((p, i) => i).filter(i => !drop.has(g.chapters[0].paras[i]));
+    const pro = keep.map(i => g.chapters[0].paras[i]);
     const set = MM.SETTINGS.find(s => s.id === C.loc.id);
     const ci = pro.findIndex(p => set.closure.some(c => p.indexOf(c) >= 0) || /^当晚/.test(p));
     C.closurePara = ci >= 0 ? pro.splice(ci, 1)[0] : '';
+    C.proIdx = keep.filter((x, k) => k !== ci); C.closeIdx = ci >= 0 ? keep[ci] : -1; // 英文版按同样的下标取段落
     C.prologue = pro;
     C.incident = incident;
     C.method = ((g.chapters.find(c => c.key === 'investigation') || { paras: [] }).paras[0]) || '';

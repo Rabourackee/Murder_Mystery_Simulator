@@ -1,2 +1,6 @@
 # zcheck reports and heatmaps (npm run zcheck)
 tools/zcheck-out/
+
+# 打包（npm run package）
+dist/
+tools/.pkg-cache/

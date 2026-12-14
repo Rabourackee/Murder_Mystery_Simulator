@@ -36,6 +36,7 @@
       <button id="btnNotebook" class="hbtn"><span data-t="notebook"></span><kbd>Tab</kbd></button>
       <button id="btnMap" class="hbtn"><span data-t="map"></span><kbd>M</kbd></button>
       <button id="btnInsight" class="hbtn"><span id="insightName"></span> <b id="insightUses"></b><kbd>Q</kbd></button>
+      <button id="btnWait" class="hbtn hidden"><span id="waitName"></span><kbd>T</kbd></button>
       <button id="btnAccuse" class="hbtn accuse hidden"><span data-t="accuseBtn"></span></button>
       <div class="hud-esc"><kbd>Esc</kbd><span data-t="pause.hint"></span></div>
     </div>
@@ -62,6 +63,7 @@
 <div id="cine" class="hidden">
   <div class="bar top"></div><div class="bar bottom"></div>
   <div class="cine-card" id="cineCard">
+    <img id="cineFace" class="cine-face hidden" alt="">
     <div class="cine-ch" id="cineCh"></div>
     <div class="cine-sub" id="cineSub"></div>
     <div class="cine-text" id="cineText"></div>
@@ -111,6 +113,15 @@
     </div>
   </section>
 
+  <!-- 继续调查：多个存档时选一个 -->
+  <section class="screen" id="scrSaves">
+    <div class="title-inner narrow">
+      <header class="scr-head"><button class="back" data-go="scrFront" data-t="home.back"></button><h2 data-t="home.continue"></h2></header>
+      <p class="scr-note" data-t="home.savesSub"></p>
+      <div id="savesList"></div>
+    </div>
+  </section>
+
   <!-- 事件档案 -->
   <section class="screen" id="scrArchive">
     <div class="title-inner narrow">
@@ -157,11 +168,18 @@
 
 <!-- 游戏 -->
 <script src="game/js/i18n.js"></script>
+<script src="game/js/i18n-en.js"></script>
+<script src="game/js/i18n-eng.js"></script>
+<script src="game/js/l10n.js"></script>
 <script src="game/js/audio.js"></script>
+<script src="game/js/look.js"></script>
+<script src="game/js/wallpapers.js"></script>
 <script src="game/js/textures.js"></script>
 <script src="game/js/kit.js"></script>
 <script src="game/js/props.js"></script>
 <script src="game/js/characters.js"></script>
+<script src="game/js/char-detective.js"></script>
+<script src="game/js/char-cast.js"></script>
 <script src="game/js/locations/common.js"></script>
 <script src="game/js/nature.js"></script>
   <script src="game/js/paintings.js"></script>
@@ -173,6 +191,7 @@
 <script src="game/js/story.js"></script>
 <script src="game/js/plot.js"></script>
 <script src="game/js/search.js"></script>
+<script src="game/js/text/en-search.js"></script>
 <script src="game/js/world.js"></script>
 <script src="game/js/zcheck.js"></script>
 <script src="game/js/ui.js"></script>
@@ -181,14 +200,47 @@
 <script src="game/js/loc-images.js"></script>
 <script src="game/js/art.js"></script>
 <script src="game/js/collection.js"></script>
+<script src="game/js/achieve.js"></script>
 <script src="game/js/home.js"></script>
 <script src="game/js/main.js"></script>
 <script src="game/js/text/zh-cast.js"></script>
+<script src="game/js/text/en-cast.js"></script>
 <script src="game/js/text/zh-world.js"></script>
+<script src="game/js/text/en-world.js"></script>
 <script src="game/js/text/zh-plot.js"></script>
+<script src="game/js/text/en-plot.js"></script>
 <script src="game/js/dialogue.js"></script>
 <script src="game/js/text/zh-event.js"></script>
+<script src="game/js/text/en-event.js"></script>
 <script src="game/js/events.js"></script>
+<script src="game/js/text/zh-n-core.js"></script>
+<script src="game/js/text/en-n-core.js"></script>
+<script src="game/js/text/zh-n-trick-a.js"></script>
+<script src="game/js/text/en-n-trick-a.js"></script>
+<script src="game/js/text/zh-n-trick-b.js"></script>
+<script src="game/js/text/en-n-trick-b.js"></script>
+<script src="game/js/text/zh-n-trick-c.js"></script>
+<script src="game/js/text/en-n-trick-c.js"></script>
+<script src="game/js/text/zh-n-secret.js"></script>
+<script src="game/js/text/en-n-secret.js"></script>
+<script src="game/js/text/zh-n-motive.js"></script>
+<script src="game/js/text/en-n-motive.js"></script>
+<script src="game/js/text/en-n-motive-b.js"></script>
+<script src="game/js/text/zh-n-role.js"></script>
+<script src="game/js/text/en-n-role.js"></script>
+<script src="game/js/text/zh-n-talk.js"></script>
+<script src="game/js/text/en-n-talk.js"></script>
+<script src="game/js/text/zh-n-scene.js"></script>
+<script src="game/js/text/en-n-scene.js"></script>
+<script src="game/js/text/zh-n-table.js"></script>
+<script src="game/js/text/en-n-table.js"></script>
+<script src="game/js/text/zh-n-table-ev.js"></script>
+<script src="game/js/text/en-n-table-ev.js"></script>
+<script src="game/js/text/zh-n-place.js"></script>
+<script src="game/js/text/en-n-place.js"></script>
+<script src="game/js/narrative.js"></script>
+<script src="game/js/fun.js"></script>
+<script src="game/js/tricksets.js"></script>
 
 <!-- three.js 以 ES 模块从 CDN 载入；游戏本身是普通脚本，因此从 file:// 打开也能运行 -->
 <script type="importmap">

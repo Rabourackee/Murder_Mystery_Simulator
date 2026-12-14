@@ -75,13 +75,108 @@ window.MMG = window.MMG || {};
     rooms.forEach(r => {
       let s = 0;
       const i = order.indexOf(r.kind); if (i >= 0) s += 10 - i * 1.5; else return;
-      if (kind === 'music' && ctxOf(r).piano) s += 6;
+      if (kind === 'music' && ctxOf(r).piano) s += 40; // 洋式音乐会只在有钢琴的房间（没有的话 E.prepare 会补一台）
       if ((kind === 'tea' || kind === 'salon') && ctxOf(r).loungeSeats) s += 2;
       if (r.id === C.crimeRoom.id) s -= 1.5; // 尽量不在案发现场（但不是绝对）
       s += Math.min(3, ((r.bb[2] - r.bb[0]) * (r.bb[3] - r.bb[1])) / 25);
       if (s > bs) { bs = s; best = r; }
     });
     return best || kit.roomById[sp.gather] || kit.roomById[sp.dinner];
+  };
+
+
+  /* ================= 布置（建造时、kit.finalize 之前）：聚会的文字说到的东西都真的摆出来 =================
+   * 音乐会（洋式）一定有钢琴（选中的房间没有就补一台，哪儿都放不下就改成闲谈）；邦乐雅集摆一面筝；
+   * 下午茶推来茶车，茶会摆风炉与茶道具；座敷闲话正中放火钵；鉴赏会有展台和那件藏品；
+   * 降灵会是圆桌、字母盘、倒扣的杯子与一支蜡烛（只在降灵会时点着），百物语正中一盏行灯（青光，只在那时点着）。
+   * 结果放在 C.event.set，站位（E.stage）和文字（E.feats）都按它来 */
+  const ITEM_KEYS = { west: ['portrait', 'doll', 'watch', 'book', 'cat'], jp: ['sword', 'scroll', 'bowl', 'mirror', 'doc'] };
+  E.prepare = function (world) {
+    const C = world.C, ev = C.event, kit = world.kit, F = MMG.F, P = MMG.P, Dd = MMG.D;
+    if (!ev || ev.kind === 'dinner' || !F) return;
+    const G = { C, world };
+    const ctxOf = r => C.plan.ctxByRoom[r.id] || (C.plan.ctxByRoom[r.id] = C.plan.furnishCtx(r));
+    const rng = MMG.rng(C.seed + '|evset');
+    let room = E.room(G, ev.kind); if (!room) return;
+    const st = E.style(C, room);
+    // 宴会厅里排着的膳和坐垫没有占地（人可以走过去），布置的东西要另外避开它们
+    const trays = (ctxOf(room).seats || []).flatMap(s => [s.tray, s.mat].filter(Boolean));
+    const onTrays = (fr, w, d) => trays.some(t => { const c = fr.world(0, 0, 0), a = fr.angle(), dx = t.x - c.x, dz = t.z - c.z, lx = dx * Math.cos(a) - dz * Math.sin(a), lz = dx * Math.sin(a) + dz * Math.cos(a); return Math.abs(lx) < w / 2 + .3 && Math.abs(lz) < d / 2 + .22; }); // 膳与坐垫约 0.5m 见方
+    // 找一块空地：房间中心附近一圈一圈往外试；ry 让本地 +z 朝向房间中心（听众一侧）
+    const spot = (w, d, c0) => {
+      const c = c0 || room.c;
+      for (const r of [0, .5, 1, 1.5, 2]) for (let k = 0; k < (r ? 8 : 1); k++) {
+        const a = k / 8 * PI * 2, x = c[0] + Math.sin(a) * r, z = c[1] + Math.cos(a) * r;
+        const ry = r ? Math.atan2(room.c[0] - x, room.c[1] - z) : ((room.bb[2] - room.bb[0]) >= (room.bb[3] - room.bb[1]) ? 0 : PI / 2);
+        const fr = kit.f.sub(x, room.y, z, ry); fr.room = room;
+        if (F.free(kit, room, fr, w, d) && !onTrays(fr, w, d)) return fr;
+      }
+      return null;
+    };
+    if (ev.kind === 'music' && st === 'west' && !ctxOf(room).piano) {
+      const order = [room].concat((WANT.west.music || []).flatMap(k => kit.rooms.filter(r => r.kind === k && r !== room && !r.outdoor && r.id !== C.V.roomId)));
+      let got = null;
+      for (const r of order) { const p = F.piano(kit, r, ctxOf(r), {}); if (p) { ctxOf(r).piano = p; got = r; break; } }
+      if (got) room = got; else { ev.kind = 'salon'; room = E.room(G, 'salon') || room; }
+    }
+    ev.roomId = room.id; ev.room = room;
+    const set = ev.set = {};
+    const lampEv = (p, o) => kit.lamp(p.x, p.y, p.z, Object.assign({ intensity: 2.4, range: 5.5, flicker: true, ev: true, color: 0xffa04a }, o));
+    if (ev.kind === 'music' && st === 'jp') {
+      const end = trays.length > 0; // 宴会厅：筝放在两排膳之间，演奏者在琴头
+      let fr = end ? spot(2.9, .7) : spot(2.0, 1.0);
+      if (!fr && !end) { const a = F.against(kit, room, 2.0, { depth: 1.1 }); if (a) fr = a.sub(0, 0, .2); }
+      if (fr) set.koto = Dd.koto(end ? fr.sub(-.27, 0, 0) : fr, { end }); else { ev.kind = 'salon'; }
+    }
+    if (ev.kind === 'tea') {
+      if (st === 'west') {
+        const lc = ctxOf(room).loungeCenter;
+        let fr = null;
+        if (lc) for (const r of [1.7, 2.0, 2.3]) { for (let k = 0; k < 10 && !fr; k++) { const a = k / 10 * PI * 2, x = lc[0] + Math.sin(a) * r, z = lc[1] + Math.cos(a) * r, f = kit.f.sub(x, room.y, z, Math.atan2(lc[0] - x, lc[1] - z)); f.room = room; if (F.free(kit, room, f, .8, .5)) fr = f; } if (fr) break; }
+        fr = fr || spot(.8, .5);
+        if (fr) { Dd.teaCart(fr); set.cart = fr.world(0, 0, 0); }
+      } else { const fr = spot(1.0, .6); if (fr) { const r = Dd.furo(fr); set.c = [r.c.x, r.c.z]; set.furo = true; } }
+    }
+    if (ev.kind === 'salon' && st === 'jp') { const fr = spot(.6, .6); if (fr) { P.hibachi(fr); set.c = [fr.world(0, 0, 0).x, fr.world(0, 0, 0).z]; set.hibachi = true; } }
+    if (ev.kind === 'gallery') {
+      ev.item = rng.int(5);
+      const key = ITEM_KEYS[st][ev.item], fr = spot(key === 'portrait' || key === 'doll' ? .9 : .8, .9);
+      if (fr) { const p = Dd.showpiece(fr, key); set.c = [p.x, p.z]; set.item = key; }
+    }
+    if (ev.kind === 'seance') {
+      if (st === 'west') {
+        const fr = spot(1.1, 1.1);
+        if (fr) {
+          const r = Dd.seanceTable(fr); set.c = [r.c.x, r.c.z]; set.table = true;
+          lampEv(r.flame, { y: r.flame.y + .06 });
+          const m = new THREE.Mesh(new THREE.SphereGeometry(.009, 6, 4), MMG.mat('fire')); m.scale.y = 1.9; m.position.copy(r.flame); m.visible = false; kit.dyn(m, 'fx'); set.flameMesh = m;
+        }
+      } else {
+        const fr = spot(.5, .5);
+        if (fr) { P.andon(fr); const p = fr.world(0, .45, 0); set.c = [p.x, p.z]; set.andon = true; lampEv(p, { color: 0x8fb4ff, intensity: 2.6, range: 6, flicker: true }); }
+      }
+    }
+  };
+  /* 这一场聚会里“看得见的东西”：文字里带 [标签] 的句子，只有标签都成立时才会选到 */
+  E.feats = function (G, room, kind) {
+    const C = G.C, kit = G.world.kit, ctx = C.plan.ctxByRoom[room.id] || {}, set = (C.event && C.event.set) || {};
+    const inR = (x, z, y) => MMG.pip(x, z, room.poly) && Math.abs((y || room.y) - room.y) < 3;
+    const f = new Set([E.style(C, room)]);
+    if ((kit.fires || []).some(m => inR(m.position.x, m.position.z, m.position.y))) f.add('fire');
+    if (ctx.loungeSeats && ctx.loungeSeats.length) f.add('seats');
+    if (ctx.piano) f.add('piano');
+    if (room.floor === 'tatami') f.add('tatami');
+    ['cart', 'furo', 'hibachi', 'table', 'andon', 'koto', 'item'].forEach(k => { if (set[k]) f.add(k); });
+    if (kind === 'tea') f.add('cup');
+    // 站着的聚会：鉴赏会、洋式降灵会、没有沙发的音乐会
+    if (kind === 'gallery' || (kind === 'seance' && !f.has('jp')) || (kind === 'music' && !f.has('jp') && !f.has('seats'))) f.add('stand');
+    return f;
+  };
+  // 按标签筛句子：'[fire,seats]……' 只在两者都成立时可选；筛完为空就退回不带标签的句子
+  E.filt = (arr, feats) => {
+    if (!Array.isArray(arr)) return arr;
+    const ok = arr.filter(t => { const m = /^\[([^\]]+)\]/.exec(t); return !m || m[1].split(',').every(k => k[0] === '!' ? !feats.has(k.slice(1)) : feats.has(k)); }).map(t => t.replace(/^\[[^\]]+\]/, ''));
+    return ok.length ? ok : arr.filter(t => !/^\[/.test(t));
   };
 
   /* ================= 站位 ================= */
@@ -114,7 +209,7 @@ window.MMG = window.MMG || {};
     const vr = (C.V.role || '') + (C.V.rel || '');
     if (/音|琴|歌|乐/.test(vr)) return C.V;
     const sus = C.suspects.filter(p => p.alive && p !== C.V);
-    const pr = sus.filter(p => /音|琴|歌|乐|艺|画|小姐|千金|夫人|妻/.test((p.role || '') + (p.rel || '')));
+    const pr = sus.filter(p => /音|琴|歌|乐|艺|画|小姐|千金|夫人|妻/.test((p.roleZh || p.role || '') + (p.relZh || p.rel || '')));
     const r = MMG.rng(C.seed + '|player');
     return (pr.length ? pr : sus)[r.int(Math.max(1, (pr.length ? pr : sus).length))] || C.V;
   }
@@ -126,7 +221,21 @@ window.MMG = window.MMG || {};
     if (kind === 'dinner') { const head = G.seatAll(room.id, all); info.look = head ? head.p : null; return info; }
     if (st === 'jp') {
       // 日式：跪坐成圈；音乐会时演奏者在上座，听众跪坐成半圆
-      if (kind === 'music') {
+      const set = (C.event && C.event.set) || {}, hasZen = !!(ctx.seats && ctx.seats.length && ctx.seats[0].tray);
+      if (kind === 'music' && set.koto) {
+        // 演奏者跪坐在筝后面；听众跪坐成半圆，面对着筝
+        const pl = info.player = performer(C), k = set.koto;
+        const rest = all.filter(p => p !== pl);
+        pl.npc.place(k.p.x, k.p.z, k.face, room.y); pl.npc.ch.setPose('kneel'); pl.npc.sitY = 0; pl.npc.lookAt = null; pl.npc.follow = null;
+        if (hasZen) G.seatAll(room.id, rest); // 宴会厅：各自跪坐在自己的膳前，筝摆在两排之间
+        else ring(G, room, rest, { c: [k.c.x, k.c.z], r: 1.9, arc: PI * .9, a0: k.face, pose: 'kneel', look: [k.c.x, k.c.z] });
+        info.look = new THREE.Vector3(k.c.x, room.y, k.c.z);
+      } else if (set.c) {
+        // 围着茶道具 / 火钵 / 行灯 / 展台跪坐（鉴赏时站着）
+        if (hasZen && kind !== 'gallery') G.seatAll(room.id, all);
+        else ring(G, room, all, { c: set.c, r: Math.min(1.9, Math.max(1.25, .26 * all.length)), pose: kind === 'gallery' ? 'idle' : 'kneel', look: set.c });
+        info.look = new THREE.Vector3(set.c[0], room.y, set.c[1]);
+      } else if (kind === 'music') {
         const pl = info.player = performer(C);
         const rest = all.filter(p => p !== pl);
         const c = room.c, dir = room.bb[2] - room.bb[0] >= room.bb[3] - room.bb[1] ? [1, 0] : [0, 1];
@@ -135,7 +244,8 @@ window.MMG = window.MMG || {};
         ring(G, room, rest, { c: front, r: 2, arc: PI * .9, a0: Math.atan2(-dir[0], -dir[1]), pose: 'kneel', look: front });
         info.look = new THREE.Vector3(front[0], room.y, front[1]);
       } else {
-        ring(G, room, all, { r: Math.min(2.2, Math.max(1.3, .3 * all.length)), pose: kind === 'gallery' ? 'idle' : 'kneel' });
+        if (hasZen && kind !== 'gallery') G.seatAll(room.id, all);
+        else ring(G, room, all, { r: Math.min(2.2, Math.max(1.3, .3 * all.length)), pose: kind === 'gallery' ? 'idle' : 'kneel' });
         info.look = new THREE.Vector3(room.c[0], room.y, room.c[1]);
       }
       return info;
@@ -147,14 +257,24 @@ window.MMG = window.MMG || {};
       if (ctx.piano) {
         const pp = ctx.piano;
         sitOn(pl, { p: pp.p, face: pp.face }, room);
-        // 听众站在琴凳后方 2.6m 一带，面向钢琴
-        ring(G, room, rest, { c: [pp.p.x, pp.p.z], r: 2.6, arc: PI * .8, a0: Math.atan2(pp.p.x - pp.piano.x, pp.p.z - pp.piano.z), look: [pp.piano.x, pp.piano.z] });
+        // 听众：有沙发和扶手椅就先坐下，其余的人站在琴凳后方 2.6m 一带，面向钢琴
+        const seats = (ctx.loungeSeats || []).slice(), sat = rest.slice(0, seats.length);
+        sat.forEach((p, i) => sitOn(p, seats[i], room));
+        ring(G, room, rest.slice(sat.length), { c: [pp.p.x, pp.p.z], r: 2.6, arc: PI * .8, a0: Math.atan2(pp.p.x - pp.piano.x, pp.p.z - pp.piano.z), look: [pp.piano.x, pp.piano.z] });
         info.look = pp.piano.clone(); info.look.y = room.y;
       } else {
         ring(G, room, [pl], { r: .01 });
         ring(G, room, rest, { r: 2.4, arc: PI * 1.2, a0: 0, look: room.c });
         info.look = new THREE.Vector3(room.c[0], room.y, room.c[1]);
       }
+      return info;
+    }
+    const set = (C.event && C.event.set) || {};
+    if ((kind === 'seance' || kind === 'gallery') && set.c) {
+      // 降灵会：围着圆桌站成一圈；鉴赏会：主人站在展台旁边，众人围着看
+      if (kind === 'gallery') { ring(G, room, all.slice(1), { c: set.c, r: 1.5, look: set.c }); ring(G, room, [C.V], { c: [set.c[0] + .75, set.c[1]], r: .01, look: set.c }); }
+      else ring(G, room, all, { c: set.c, r: 1.0, look: set.c });
+      info.look = new THREE.Vector3(set.c[0], room.y, set.c[1]);
       return info;
     }
     if ((kind === 'tea' || kind === 'salon') && ctx.loungeSeats && ctx.loungeSeats.length) {
@@ -178,13 +298,14 @@ window.MMG = window.MMG || {};
   E.vars = function (G, kind, room, extra) {
     const C = G.C, st = E.style(C, room), r = MMG.rng(C.seed + '|evv');
     const ins = D.get('event.music.inst.' + st) || [''], pcs = D.get('event.music.piece.' + st + '.' + C.era.id) || [''], its = D.get('event.gallery.item.' + st) || [''];
-    return D.vars(C, C.V, Object.assign({ room: room.name, inst: ins[r.int(ins.length)], piece: pcs[r.int(pcs.length)], item: its[r.int(its.length)] }, extra || {}));
+    const ii = C.event && C.event.item != null ? C.event.item : r.int(its.length);
+    return D.vars(C, C.V, Object.assign({ room: MMG.roomProse(room), inst: ins[0], piece: pcs[r.int(pcs.length)], item: MMG.lang === 'en' ? String(its[ii % its.length]).replace(/^(a|an) /i, 'the ') : its[ii % its.length] }, extra || {})); // 英文：藏品第二次提到时要用 the，统一用定冠词
   };
   E.title = (C, kind, room) => kind === 'dinner' ? T('cine.dinnerTitle') : (D.get('event.' + kind + '.title.' + E.style(C, room)) || '');
   E.callText = (G, ev) => {
     const C = G.C, room = ev.room || E.room(G, ev.kind);
-    if (ev.kind === 'dinner') return T('obj.dinner', { room: room.name });
-    return D.fill(D.get('event.' + ev.kind + '.call.' + E.style(C, room)) || '', D.vars(C, C.V, { room: room.name }));
+    if (ev.kind === 'dinner') return T('obj.dinner', { room: MMG.roomProse(room) });
+    return D.fill(D.get('event.' + ev.kind + '.call.' + E.style(C, room)) || '', D.vars(C, C.V, { room: MMG.roomProse(room) }));
   };
 
   E.cards = function (G, kind, room, info, clock) {
@@ -194,18 +315,21 @@ window.MMG = window.MMG || {};
     const sus = C.suspects.filter(p => p.alive && p !== pl);
     const s = i => sus[i % Math.max(1, sus.length)] || C.W;
     const P = 'event.' + kind;
-    const pick = (path, who, salt) => D.pick(C, path, { who, salt, vars: who && who !== V ? Object.assign({}, vv, D.vars(C, who, { room: room.name, player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) : vv });
+    const ft = E.feats(G, room, kind);
+    // 文字按场景里真有的东西筛选（[标签]）；ease / close 有分洋式、日式的就用对应的那一组
+    const lines = path => { let a = D.get(path); if (a && !Array.isArray(a) && a[st]) { path += '.' + st; a = a[st]; } return { path, a: E.filt(a, ft) }; };
+    const pick = (path, who, salt) => { const L = lines(path); return D.pick(C, L.a || L.path, { who, salt, key: L.path, vars: who && who !== V ? Object.assign({}, vv, D.vars(C, who, { room: MMG.roomProse(room), player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) : vv }); };
     // 专属台词在前，通用台词补在后面（同一性情的人多时不至于重复）
-    const remark = p => { const t = p.temper || 'stoic', own = D.get(P + '.remark.' + t) || [], any = D.get('event.any.' + t) || []; return D.pick(C, own.concat(any), { who: p, key: P + '.remark.' + t, vars: Object.assign({}, vv, D.vars(C, p, { room: room.name, player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) }); };
+    const remark = p => { const t = p.temper || 'stoic', own = D.get(P + '.remark.' + t) || [], any = D.get('event.any.' + t) || []; return D.pick(C, E.filt(own.concat(any), ft), { who: p, key: P + '.remark.' + t, vars: Object.assign({}, vv, D.vars(C, p, { room: MMG.roomProse(room), player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) }); };
     const hook = () => D.pick(C, 'motive.' + C.motiveKey + '.hook', { who: V, salt: 'hook', vars: D.vars(C, V) });
     const cards = [{ ch: clock, sub: E.title(C, kind, room), text: room.name, center: true }];
     cards.push(D.narCard(pick(P + '.open.' + st, null)));
     cards.push(D.narCard(pick(P + '.center.' + st, null)));
     cards.push(D.sayCard(V, pick(P + '.vline', V)));
     if (sus[0]) cards.push(D.sayCard(s(0), remark(s(0))));
-    cards.push(D.sayCard(V, hook()));
+    cards.push(Object.assign(D.sayCard(V, hook()), { hook: 1 }));
     if (sus[1]) cards.push(D.sayCard(s(1), remark(s(1))));
-    const omen = D.get('loc.' + C.loc.id + '.omen'); if (omen) cards.push(D.narCard(D.pick(C, 'loc.' + C.loc.id + '.omen', { vars: vv })));
+    const omen = D.get('loc.' + C.loc.id + '.omen'); if (omen) cards.push(D.omenCard(D.pick(C, 'loc.' + C.loc.id + '.omen', { vars: vv })));
     if (sus[2]) cards.push(D.sayCard(s(2), remark(s(2))));
     // 一场小冲突：{A} 发难、{V} 回击、{B} 打圆场（打圆场的话按聚会种类换掉，不提饭菜）
     const clashes = D.get('dinner.clash') || [];
@@ -213,10 +337,11 @@ window.MMG = window.MMG || {};
       const r = MMG.rng(C.seed + '|clash');
       const A = s(r.int(sus.length)), B = sus.filter(p => p !== A)[r.int(sus.length - 1)] || C.W;
       const cl = clashes[r.int(clashes.length)];
+      if (C.N) C.N.clash = [A.pid, B.pid];
       cl.forEach(([who, t], i) => {
         const p = who === '{A}' ? A : who === '{B}' ? B : V;
         const line = i === 2 ? pick(P + '.ease', B) : D.fill(t, D.vars(C, p));
-        cards.push(D.sayCard(p, line));
+        cards.push(Object.assign(D.sayCard(p, line), { clash: 1 }));
       });
     }
     sus.slice(3).forEach(p => cards.push(D.sayCard(p, remark(p))));
@@ -226,7 +351,7 @@ window.MMG = window.MMG || {};
   // 简短的晚餐（聚会不是晚宴时）
   E.shortDinnerCards = function (G, din, clock) {
     const C = G.C, V = C.V, st = E.style(C, din);
-    const vv = D.vars(C, V, { room: din.name });
+    const vv = D.vars(C, V, { room: MMG.roomProse(din) });
     const cards = [{ ch: clock, sub: T('cine.dinnerTitle'), text: din.name, center: true }];
     const menu = D.get('dinner.menu.' + st + '.' + C.era.id); if (menu) cards.push(D.narCard(D.fill(menu, vv)));
     cards.push(D.narCard(D.pick(C, 'event.shortDinner.' + st, { vars: vv })));
@@ -243,11 +368,11 @@ window.MMG = window.MMG || {};
     const pre = !ev.after && ev.kind !== 'dinner' && !ev.done;
     if (pre) {
       if (!ev.room) ev.room = E.room(this, ev.kind);
-      if (this.minutes >= ev.time - 10 && !this.eventCalled) { this.eventCalled = true; this.updateHud(); UI().toast(esc(E.callText(this, ev))); }
+      if (this.minutes >= ev.time - 10 && !this.eventCalled) { this.eventCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(esc(E.callText(this, ev))); }
       if ((this.eventCalled && room && room.id === ev.room.id && this.minutes >= ev.time - 10) || this.minutes >= ev.time + 25) this.socialEvent();
       return;
     }
-    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); UI().toast(T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name })); }
+    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(T('obj.dinner', { room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) })); }
     if ((this.dinnerCalled && room && room.id === C.plan.spawn.dinner) || this.minutes >= C.dinnerTime + 40) this.dinner();
   };
   // 下一个整点事件的时刻（助手的“等一会儿”用）
@@ -263,9 +388,9 @@ window.MMG = window.MMG || {};
     const pre = ev && !ev.after && ev.kind !== 'dinner' && !ev.done;
     if (pre) {
       if (!ev.room) ev.room = E.room(this, ev.kind);
-      return this.eventCalled ? T('obj.eventNow', { what: E.callText(this, ev) }) : T('obj.meetEvent', { n: met, m: C.suspects.length, time: MMG.fmtClock(ev.time), what: E.title(C, ev.kind, ev.room), room: ev.room.name });
+      return this.eventCalled ? T('obj.eventNow', { what: E.callText(this, ev) }) : T('obj.meetEvent', { n: met, m: C.suspects.length, time: MMG.fmtClock(ev.time), what: E.title(C, ev.kind, ev.room), room: MMG.roomProse(ev.room) });
     }
-    return this.dinnerCalled ? T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name }) : T('obj.meet', { n: met, m: C.suspects.length, time: MMG.fmtClock(C.dinnerTime), room: kit.roomById[C.plan.spawn.dinner].name });
+    return this.dinnerCalled ? T('obj.dinner', { room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) }) : T('obj.meet', { n: met, m: C.suspects.length, time: MMG.fmtClock(C.dinnerTime), room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) });
   };
 
   // 一场聚会的过场
@@ -279,12 +404,20 @@ window.MMG = window.MMG || {};
     w.cineCam({ from: off(a0, 4.2, 2.5), to: off(a0 + .9, 3.6, 2.1), look: new THREE.Vector3(lk.x, room.y + 1.05, lk.z), dur: 18 });
     this.music(kind === 'seance' ? 'tension' : kind === 'gallery' ? 'arrival' : 'dinner');
     this.log(E.title(C, kind, room), room.name);
-    const cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes));
+    // 整场戏由 narrative.js 的 R.tableCards 用完整的对话拼成（N.table）；下面是没有那套文本时的旧拼法，只借用它的标题卡
+    let cards;
+    try { cards = kind === 'dinner' ? MMG.dlg.dinnerCards(this, room, MMG.fmtClock(this.minutes)) : E.cards(this, kind, room, info, MMG.fmtClock(this.minutes)); }
+    catch (e) { cards = [{ ch: MMG.fmtClock(this.minutes), sub: E.title(C, kind, room), text: room.name, center: true }]; }
+    if (MMG.narr) cards = MMG.narr.eventCards(this, cards, kind, room, info); // 晚餐上：被害者的“重要的事”换成完整的一场戏
     cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
-    // 降灵会 / 百物语：屋里的灯暗下来
-    if (kind === 'seance') w.lampDim = .25;
+    // 降灵会：灯几乎全熄，只有桌上的蜡烛；百物语：灯暗下来，行灯透出青光；音乐会：灯调暗一些
+    const set = (C.event && C.event.set) || {}, st = E.style(C, room);
+    if (kind === 'seance') { w.lampDim = st === 'jp' ? .3 : .1; if (st === 'jp') w.lampTint = new THREE.Color(0x7f9fff); }
+    if (kind === 'music') w.lampDim = .6;
+    if (kind === 'seance') { w.evLit = true; if (set.flameMesh) set.flameMesh.visible = true; }
+    w.snapLights();
     await UI().cine(cards);
-    w.lampDim = 1;
+    w.lampDim = 1; w.lampTint = null; w.evLit = false; if (set.flameMesh) set.flameMesh.visible = false;
   };
   // 午后的聚会：结束后回到自由行动
   G0.socialEvent = async function () {
@@ -327,14 +460,15 @@ window.MMG = window.MMG || {};
       const c = din.c, hp = head ? head.p : new THREE.Vector3(c[0], 0, c[1]);
       w.cineCam({ from: new THREE.Vector3(c[0] + 4, din.y + 2.6, c[1] + 3.5), to: new THREE.Vector3(c[0] - 3, din.y + 2.2, c[1] + 2.6), look: new THREE.Vector3(hp.x, din.y + 1.1, hp.z), dur: 10 });
       this.log(T('cine.dinnerTitle'), din.name);
-      const cards = E.shortDinnerCards(this, din, MMG.fmtClock(this.minutes));
+      let cards = E.shortDinnerCards(this, din, MMG.fmtClock(this.minutes));
+      if (MMG.narr) cards = MMG.narr.eventCards(this, cards, 'short', din, {});
       cards.forEach(cd => { if (cd.log) this.logp(cd.log); });
       await UI().cine(cards);
       if (ev.after && !ev.done) {
         ev.done = true;
         const room = ev.room || (ev.room = E.room(this, ev.kind));
         this.minutes = Math.max(this.minutes, ev.time);
-        await UI().cine([{ text: D.fill(D.get('event.after.' + E.style(C, room)) || '', { room: room.name }) }]);
+        await UI().cine([{ text: D.fill(D.get('event.after.' + E.style(C, room)) || '', { room: MMG.roomProse(room) }) }]);
         await this.runEvent(ev.kind, room);
       }
     }

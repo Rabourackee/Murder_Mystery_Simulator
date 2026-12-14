@@ -46,6 +46,104 @@ window.MMG = window.MMG || {};
   }
   MMG.worldUV = worldUV;
 
+  /* 倒角长方体：真实的木料、石料没有刀锋一样的棱。每个面向内收 b，棱上补一条斜面、角上补一个三角；
+     顶点仍是 24 个、仍用各自面的法线，斜面上法线自然过渡——棱在光下有一道柔和的高光。
+     太薄（< 14 mm）或太小（< 6 cm）的不倒角；o.sharp 强制不倒角。面的顺序与 BoxGeometry 相同（纹理方向的 UV 仍按面处理）。 */
+  let BEVEL_IDX = null;
+  function bevelIndex() {
+    if (BEVEL_IDX) return BEVEL_IDX;
+    const g = new THREE.BoxGeometry(2, 2, 2), P = g.attributes.position, N = g.attributes.normal, idx = Array.from(g.index.array);
+    const v = i => [P.getX(i), P.getY(i), P.getZ(i)], ax = i => Math.abs(N.getX(i)) > .5 ? 0 : Math.abs(N.getY(i)) > .5 ? 1 : 2;
+    // 每个角（符号 sx,sy,sz）上三个面各有一个顶点
+    const at = {}; for (let i = 0; i < 24; i++) { const p = v(i), k = p.map(c => c > 0 ? 1 : 0).join(''); (at[k] = at[k] || {})[ax(i)] = i; }
+    const out = (a, b, c) => { // 让三角形朝外
+      const A = v(a), B = v(b), C = v(c), n = [(B[1] - A[1]) * (C[2] - A[2]) - (B[2] - A[2]) * (C[1] - A[1]), (B[2] - A[2]) * (C[0] - A[0]) - (B[0] - A[0]) * (C[2] - A[2]), (B[0] - A[0]) * (C[1] - A[1]) - (B[1] - A[1]) * (C[0] - A[0])];
+      const m = [A[0] + B[0] + C[0], A[1] + B[1] + C[1], A[2] + B[2] + C[2]];
+      if (n[0] * m[0] + n[1] * m[1] + n[2] * m[2] >= 0) idx.push(a, b, c); else idx.push(a, c, b);
+    };
+    // 顶点位置都在角上，三角形退化无法判断朝向：先按“向内收”后的位置判断
+    for (let i = 0; i < 24; i++) { const a = ax(i), p = v(i); for (let k = 0; k < 3; k++) if (k !== a) p[k] *= .8; P.setXYZ(i, p[0], p[1], p[2]); }
+    const keys = Object.keys(at);
+    keys.forEach(k => out(at[k][0], at[k][1], at[k][2]));
+    for (let a = 0; a < 3; a++) keys.forEach(k => { // 沿 a 轴的棱：两端的角 k（a 位为 0）与 k2（a 位为 1），棱两侧是另外两个轴的面
+      if (k[a] !== '0') return; const k2 = k.slice(0, a) + '1' + k.slice(a + 1), b = (a + 1) % 3, c = (a + 2) % 3;
+      out(at[k][b], at[k2][b], at[k2][c]); out(at[k][b], at[k2][c], at[k][c]);
+    });
+    g.dispose();
+    return (BEVEL_IDX = idx);
+  }
+  MMG.BEVEL = true;
+  MMG.boxGeo = function (w, h, d, o) {
+    const g = new THREE.BoxGeometry(w, h, d), m = Math.min(w, h, d);
+    if (!MMG.BEVEL || (o && o.sharp) || m < .014 || Math.max(w, h, d) < .06) return g;
+    const b = o && o.bevel ? Math.min(o.bevel, m * .45) : Math.max(.002, Math.min(.012, m * .16));
+    const P = g.attributes.position, N = g.attributes.normal;
+    for (let i = 0; i < 24; i++) {
+      const a = Math.abs(N.getX(i)) > .5 ? 0 : Math.abs(N.getY(i)) > .5 ? 1 : 2;
+      if (a !== 0) P.setX(i, P.getX(i) - Math.sign(P.getX(i)) * b);
+      if (a !== 1) P.setY(i, P.getY(i) - Math.sign(P.getY(i)) * b);
+      if (a !== 2) P.setZ(i, P.getZ(i) - Math.sign(P.getZ(i)) * b);
+    }
+    g.setIndex(bevelIndex());
+    return g;
+  };
+
+  /* 纯色材质合一：'#rrggbb' 这样的纯色键以前各是一个材质（几百种颜色 = 几百次绘制调用）。
+     现在颜色写进顶点色，全部共用一个材质，合批后只剩一两块网格。MMG.VC = false 关闭。 */
+  /* 有名字的纯色材质也并进来（MMG.VC_NAMED = false 关闭）：黄铜、铁、瓷、漆、白布、纸……这三十来种材质没有颜色贴图，
+     彼此只差颜色、粗糙度、金属度和反光强度。每个房间、每扇门、每个抽屉里它们各占一次绘制调用（孤岛洋馆 840 块网格）。
+     现在这四个数写进顶点属性 vrm = (粗糙度, 金属度, 环境反光强度, 铜锈粗糙度贴图的权重)，只剩两个材质：
+     vc（不反光）与 vcEnv（带环境贴图；金属另有铜锈贴图）。画出来的结果与原来逐材质的一样。 */
+  let VCM = null, VCE = null; const VCC = {}, VCS = new Map();
+  function vcMake(env) {
+    const p = { vertexColors: true, roughness: .8 };
+    if (env) { p.envMap = MMG.tex('env'); p.envMapIntensity = 1; p.roughnessMap = MMG.tex('patina'); }
+    const m = new THREE.MeshStandardMaterial(p); m.name = env ? 'vcEnv' : 'vc'; m.userData.vc = true;
+    m.defines = { VC_RM: '' }; // 进着色器缓存键：与别的带顶点色的材质区分开
+    if (MMG.look) MMG.look.patch(m);
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = function (sh, r) {
+      prev.call(m, sh, r); // 画面风格的补丁（look.js）先执行
+      sh.vertexShader = 'attribute vec4 vrm; varying vec4 vVRM;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vVRM = vrm;');
+      let f = 'varying vec4 vVRM;\n' + sh.fragmentShader;
+      f = f.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vVRM.x;\n#ifdef USE_ROUGHNESSMAP\n roughnessFactor *= mix(1., texture2D(roughnessMap, vRoughnessMapUv).g, vVRM.w);\n#endif');
+      f = f.replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vVRM.y;');
+      if (env) f = f.replace('#include <envmap_physical_pars_fragment>', THREE.ShaderChunk.envmap_physical_pars_fragment.replace(/\* envMapIntensity/g, '* (envMapIntensity * vVRM.z)'));
+      sh.fragmentShader = f;
+    };
+    m.needsUpdate = true;
+    return m;
+  }
+  // 一个登记过的材质能不能并：只有颜色 + 粗糙度 + 金属度（+ 共用的环境贴图、铜锈贴图），别的一概没有
+  function vcSig(m) {
+    if (VCS.has(m)) return VCS.get(m);
+    let s = null;
+    const ud = Object.keys(m.userData).filter(k => k !== 'lk');
+    if (m.type === 'MeshStandardMaterial' && !ud.length && !m.map && !m.normalMap && !m.bumpMap && !m.emissiveMap && !m.alphaMap && !m.aoMap && !m.lightMap && !m.metalnessMap && !m.displacementMap
+      && !m.transparent && m.opacity === 1 && !m.alphaTest && !m.vertexColors && m.side === THREE.FrontSide && m.emissive.getHex() === 0 && m.depthWrite && m.depthTest && m.colorWrite
+      && !m.polygonOffset && !m.flatShading && !m.wireframe && m.visible && !m.defines.VC_RM
+      && (!m.envMap || m.envMap === MMG.tex('env')) && (!m.roughnessMap || (m.envMap && m.roughnessMap === MMG.tex('patina'))))
+      s = { c: m.color, env: !!m.envMap, v: [m.roughness, m.metalness, m.envMap ? m.envMapIntensity : 0, m.roughnessMap ? 1 : 0] };
+    VCS.set(m, s);
+    return s;
+  }
+  const VC_PLAIN = [.8, 0, 0, 0];
+  MMG.vcMat = function (g, key) {
+    if (MMG.VC === false || typeof key !== 'string') return null;
+    let c, v = VC_PLAIN, env = false;
+    if (key.charCodeAt(0) === 35 && key.length === 7) c = VCC[key] || (VCC[key] = new THREE.Color(key));
+    else {
+      if (MMG.VC_NAMED === false || !MMG.hasMat(key)) return null;
+      const s = vcSig(MMG.mat(key)); if (!s) return null;
+      c = s.c; v = s.v; env = s.env;
+    }
+    const n = g.attributes.position.count, a = new Float32Array(n * 3), b = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; b[i * 4] = v[0]; b[i * 4 + 1] = v[1]; b[i * 4 + 2] = v[2]; b[i * 4 + 3] = v[3]; }
+    g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    g.setAttribute('vrm', new THREE.BufferAttribute(b, 4));
+    return env ? (VCE || (VCE = vcMake(true))) : (VCM || (VCM = vcMake(false)));
+  };
+
   /* ---------- 局部坐标系（家具等都在局部坐标里搭） ---------- */
   class Frame {
     constructor(kit, m) { this.kit = kit; this.m = m || new THREE.Matrix4(); }
@@ -62,7 +160,7 @@ window.MMG = window.MMG || {};
       return g;
     }
     /* y 是底面高度 */
-    box(w, h, d, mat, x, y, z, o) { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
+    box(w, h, d, mat, x, y, z, o) { const g = MMG.boxGeo(w, h, d, o); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
     cyl(rt, rb, h, mat, x, y, z, o) { const g = new THREE.CylinderGeometry(rt, rb, h, (o && o.seg) || 12, 1, !!(o && o.open)); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
     sphere(r, mat, x, y, z, o) { const g = new THREE.SphereGeometry(r, (o && o.seg) || 12, (o && o.seg2) || 8); return this._put(g, mat, x, y, z, o); }
     cone(r, h, mat, x, y, z, o) { const g = new THREE.ConeGeometry(r, h, (o && o.seg) || 12); g.translate(0, h / 2, 0); return this._put(g, mat, x, y, z, o); }
@@ -77,11 +175,12 @@ window.MMG = window.MMG || {};
     geom(g, mat, x, y, z, o) { return this._put(g, mat, x, y, z, o); }
     /* 家具占地：长方形碰撞 */
     block(w, d, cx, cz) {
+      if (this.kit.noBlock) return; // 隐藏的布置（案发后才出现的翻倒的椅子等）不挡路
       const pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]].map(([x, z]) => this.world(x + (cx || 0), 0, z + (cz || 0)));
       const y0 = pts[0].y; // 只在家具所在楼层阻挡
       for (let i = 0; i < 4; i++) { const a = pts[i], b = pts[(i + 1) % 4]; this.kit.seg(a.x, a.z, b.x, b.z, .04, 'furn', y0 - .3, y0 + 2.2); }
       // 占地记录：陈设（F.against）据此避开已经摆好的家具，免得家具互相穿插
-      (this.kit.foot = this.kit.foot || []).push({ pts: pts.map(p => [p.x, p.z]), y: y0 });
+      (this.kit.foot = this.kit.foot || []).push({ pts: pts.map(p => [p.x, p.z]), y: y0, src: MMG.FOOT_TRACE ? (new Error().stack || '').split('\n').slice(2, 6).map(l => (l.match(/at ([^ ]+) .*?([a-z]+\.js):(\d+)/) || []).slice(1).join(':')).filter(Boolean).join(' < ') : undefined }); // src：重叠检查时记下是谁摆的
     }
     /* 可动部件（抽屉、柜门、箱盖、枕头……）：几何体不并入静态批次，单独成组，搜查时真的会动。
        (x, y, z, ry) 是部件枢轴在本 Frame 里的位置（铰链、抽屉的后缘）；返回以枢轴为原点的 Frame */
@@ -92,10 +191,10 @@ window.MMG = window.MMG || {};
       const proxy = Object.create(kit);
       proxy.add = (g, matKey, o) => {
         o = o || {};
-        const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+        const mat = MMG.vcMat(g, matKey) || (typeof matKey === 'string' ? MMG.mat(matKey) : matKey);
         // 世界坐标 UV 在世界空间里算，和静止的家具本体纹理连续
         if (!o.local && !(mat.userData && mat.userData.localUV)) { g.applyMatrix4(M); worldUV(g, o.vOff); g.applyMatrix4(Mi); }
-        ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+        (mat.userData.vc ? ['uv1', 'uv2'] : ['color', 'uv1', 'uv2']).forEach(a => g.deleteAttribute && g.deleteAttribute(a));
         if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
         if (!bag.has(mat)) bag.set(mat, []);
         bag.get(mat).push(g);
@@ -148,14 +247,22 @@ window.MMG = window.MMG || {};
     }
     add(g, matKey, o) {
       o = o || {};
-      const mat = typeof matKey === 'string' ? MMG.mat(matKey) : matKey;
+      if (this.forceLayer && !o.layer) o = Object.assign({}, o, { layer: this.forceLayer }); // 案发后才出现的布置（tricksets.js）：先放进单独的层，平时隐藏
+      const mat = MMG.vcMat(g, matKey) || (typeof matKey === 'string' ? MMG.mat(matKey) : matKey);
       if (!o.local && !(mat.userData && mat.userData.localUV)) worldUV(g, o.vOff);
       if (g.index === null) g = g; // all generators are indexed
-      const key = (o.layer || 'main') + '|' + mat.uuid + '|' + (o.cast === false ? 0 : 1);
-      if (!this.batches.has(key)) this.batches.set(key, { mat, layer: o.layer || 'main', cast: o.cast !== false, list: [] });
+      // 效率：① 小东西（最长边 < 0.28 m：书脊、把手、杯碟……）不投日光 / 灯光的影子——阴影通道少画一大半三角形，近处的暗部有环境光遮蔽补；
+      //       ② 按 14 m × 14 m × 5 m 的格子分开合批：每块网格有自己的包围球，镜头外（别的翼楼、别的楼层、身后）的整块不画。
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox, sx = bb.max.x - bb.min.x, sy = bb.max.y - bb.min.y, sz = bb.max.z - bb.min.z;
+      const small = MMG.CULL !== false && o.cast !== false && Math.max(sx, sy, sz) < .28;
+      const cell = ''; // 试过按 14 m 的格子分开合批以便视锥剔除：材质种类太多，绘制调用从几百次涨到五千多次，反而慢了一倍——不分
+      const cast = o.cast !== false && !small;
+      const key = (o.layer || 'main') + '|' + mat.uuid + '|' + (cast ? 1 : 0) + '|' + cell;
+      if (!this.batches.has(key)) this.batches.set(key, { mat, layer: o.layer || 'main', cast, list: [] });
       const b = this.batches.get(key);
       // 合批要求属性一致
-      ['color', 'uv1', 'uv2'].forEach(a => g.deleteAttribute && g.deleteAttribute(a));
+      (mat.userData.vc ? ['uv1', 'uv2'] : ['color', 'uv1', 'uv2']).forEach(a => g.deleteAttribute && g.deleteAttribute(a));
       // Z-fighting 检查（MMG.zcheck）：记下是哪个函数造的这块几何，合批之后仍能按三角形查回来源
       if (MMG.ZTRACE && MMG.zcheck) { if (!g.userData.src) g.userData.src = MMG.zcheck.srcTag(); g.userData.lo = !!(o.local || (mat.userData && mat.userData.localUV)); }
       b.list.push(g.index ? g : g);
@@ -178,26 +285,180 @@ window.MMG = window.MMG || {};
         }
         P.bag.clear();
       });
+      // 按房间分组（MMG.ROOM_CULL = false 关闭）：main 层里完全落在某个室内房间之内的东西（家具、摆设、挂画、灯具、线脚）
+      // 并进这个房间自己的组；墙、地板、天花板、跨房间的东西留在“外壳”里始终显示。world.js 每帧只显示看得见的房间
+      // （见 visibleRooms）。以前不论站在哪里，全楼的家具每帧都画一遍，日光阴影再画一遍。
+      const cull = MMG.ROOM_CULL !== false && this.rooms.some(r => !r.outdoor);
+      this.roomGrp = {};
+      const grpOf = (layer, rid) => {
+        if (!rid) return this.layer(layer);
+        if (!this.roomGrp[rid]) { const g = new THREE.Group(); g.userData.room = rid; this.layer(layer).add(g); this.roomGrp[rid] = g; }
+        return this.roomGrp[rid];
+      };
       for (const b of this.batches.values()) {
-        const indexed = b.list.filter(g => g.index), flat = b.list.filter(g => !g.index);
-        [indexed, flat].forEach(list => {
-          if (!list.length) return;
-          for (let i = 0; i < list.length; i += 400) {
-            const merged = THREEX.mergeGeometries(list.slice(i, i + 400), false);
-            if (!merged) { console.warn('merge failed', b.mat.name); continue; }
-            merged.computeBoundingSphere();
-            const mesh = new THREE.Mesh(merged, b.mat);
-            if (MMG.ZTRACE) mesh.userData.src = srcRanges(list.slice(i, i + 400), merged);
-            mesh.castShadow = b.cast && !b.mat.transparent;
-            mesh.receiveShadow = true;
-            mesh.matrixAutoUpdate = false;
-            this.layer(b.layer).add(mesh);
-          }
-        });
+        const by = new Map();
+        b.list.forEach(g => { const rid = cull && b.layer === 'main' ? this.roomOfBox(g.boundingBox || (g.computeBoundingBox(), g.boundingBox)) : ''; if (!by.has(rid)) by.set(rid, []); by.get(rid).push(g); });
+        for (const [rid, all] of by) {
+          const indexed = all.filter(g => g.index), flat = all.filter(g => !g.index);
+          [indexed, flat].forEach(list => {
+            if (!list.length) return;
+            for (let i = 0; i < list.length; i += 400) {
+              const merged = THREEX.mergeGeometries(list.slice(i, i + 400), false);
+              if (!merged) { console.warn('merge failed', b.mat.name); continue; }
+              merged.computeBoundingSphere();
+              const mesh = new THREE.Mesh(merged, b.mat);
+              if (MMG.ZTRACE) mesh.userData.src = srcRanges(list.slice(i, i + 400), merged);
+              mesh.castShadow = b.cast && !b.mat.transparent && !b.mat.userData.noCast; // 灯罩、灯泡、火焰不挡自己的光
+              mesh.receiveShadow = true;
+              mesh.matrixAutoUpdate = false;
+              grpOf(b.layer, rid).add(mesh);
+            }
+          });
+        }
         b.list.forEach(g => g.dispose());
       }
       this.batches.clear();
+      (this.parts || []).forEach(P => { const p = P.grp.position, r = cull ? this.roomOfBox({ min: { x: p.x - .01, y: p.y, z: p.z - .01 }, max: { x: p.x + .01, y: p.y + .02, z: p.z + .01 } }) : ''; P.room = r || null; });
       this._buildSegGrid();
+    }
+
+    /* ---------- 房间可见性 ---------- */
+    /* 一块几何（包围盒 bb）完全落在哪个室内房间里；跨房间、贴着墙线、铺满整个房间（地板、天花板一类）的返回 '' = 外壳 */
+    roomOfBox(bb) {
+      const cx = (bb.min.x + bb.max.x) / 2, cy = (bb.min.y + bb.max.y) / 2, cz = (bb.min.z + bb.max.z) / 2, E = .02;
+      let best = null;
+      for (const r of this.rooms) {
+        if (r.outdoor || r.noLookup || !r.bb) continue;
+        if (cy < r.y - .05 || cy > r.y + r.h + .05 || bb.min.y < r.y - .06 || bb.max.y > r.y + r.h + .06) continue;
+        if (bb.min.x < r.bb[0] - E || bb.max.x > r.bb[2] + E || bb.min.z < r.bb[1] - E || bb.max.z > r.bb[3] + E) continue;
+        if (!pip(cx, cz, r.poly)) continue;
+        const W = r.bb[2] - r.bb[0], D = r.bb[3] - r.bb[1];
+        if (bb.max.x - bb.min.x > W * .85 && bb.max.z - bb.min.z > D * .85) continue;
+        // 四个角都要在房间里，并且不伸进任何一面墙的厚度（门框内衬、窗台、洞口侧面这些嵌在墙里的零件从两边都看得见）
+        const P = r.poly, n = P.length, ins = this._edgeInset(r);
+        let ok = true;
+        for (let c = 0; c < 4 && ok; c++) {
+          const x = c & 1 ? bb.max.x : bb.min.x, z = c & 2 ? bb.max.z : bb.min.z;
+          if (!pip(x, z, P)) { ok = false; break; }
+          for (let k = 0; k < n; k++) {
+            const p = P[k], q = P[(k + 1) % n], ex = q[0] - p[0], ez = q[1] - p[1], L2 = ex * ex + ez * ez || 1;
+            const t = Math.max(0, Math.min(1, ((x - p[0]) * ex + (z - p[1]) * ez) / L2));
+            if (Math.hypot(x - p[0] - ex * t, z - p[1] - ez * t) < ins[k]) { ok = false; break; }
+          }
+        }
+        if (!ok) continue;
+        if (best) return ''; // 平面上叠在一起的两个房间（过道下面的地下室楼梯、盖在大厅里的楼梯）都装得下它：分不清是谁的，留在外壳里
+        best = r;
+      }
+      return best ? best.id : '';
+    }
+    /* 房间每条边上的墙占去多少（半个墙厚，略放宽 4 mm：贴墙的家具、挂画正好齐着墙面）；敞开的边 2 cm */
+    _edgeInset(r) {
+      if (r._ein) return r._ein;
+      const P = r.poly, n = P.length, out = [];
+      for (let k = 0; k < n; k++) {
+        const p = P[k], q = P[(k + 1) % n], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L;
+        let t = 0;
+        for (const w of this.walls || []) {
+          if (!w.t || (w.A !== r && w.B !== r)) continue;
+          if (Math.abs((w.ax - p[0]) * dz - (w.az - p[1]) * dx) > .04 || Math.abs((w.bx - p[0]) * dz - (w.bz - p[1]) * dx) > .04) continue;
+          const u = (w.ax - p[0]) * dx + (w.az - p[1]) * dz, v = (w.bx - p[0]) * dx + (w.bz - p[1]) * dz;
+          if (Math.min(u, v) < L - .02 && Math.max(u, v) > .02) t = Math.max(t, w.t);
+        }
+        out.push(t ? t / 2 - .004 : .02);
+      }
+      return r._ein = out;
+    }
+    /* 视线图：从墙上的洞口算出（不用导航连接：栏杆缺口、室内窗这类不能走的洞口也透视线）。
+       E[房间] = [{to, op}]：两间室内房间之间的洞口（op = null：整面敞开）；X[房间] = 外墙上的洞口（位置、朝外的法线）；
+       out[房间] = 隔着屋外可能互相看见的房间（两个洞口各自在对方朝外的一侧——同一面外墙上并排的房间互相看不见） */
+    sight() {
+      if (this._sight) return this._sight;
+      const E = {}, X = {}, out = {};
+      // 洞口在平面上的两个端点（各放宽 5 cm）：visibleRooms 用它们把视线一路收窄
+      const edge = (A, B, op, w) => {
+        const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L, t0 = op ? op.at - op.w / 2 - .05 : 0, t1 = op ? op.at + op.w / 2 + .05 : L;
+        const g = { op, x0: w.ax + dx * t0, z0: w.az + dz * t0, x1: w.ax + dx * t1, z1: w.az + dz * t1 };
+        (E[A.id] = E[A.id] || []).push(Object.assign({ to: B.id }, g)); (E[B.id] = E[B.id] || []).push(Object.assign({ to: A.id }, g));
+      };
+      for (const w of this.walls || []) {
+        const A = w.A, B = w.B; if (!A || A.outdoor || !w.len) continue;
+        if (B && !B.outdoor) { if (w.open) edge(A, B, null, w); else (w.openings || []).forEach(op => edge(A, B, op, w)); continue; }
+        if (w.leftover) continue;
+        const L = w.len, dx = (w.bx - w.ax) / L, dz = (w.bz - w.az) / L, mx = (w.ax + w.bx) / 2, mz = (w.az + w.bz) / 2;
+        const s = pip(mx - dz * .2, mz + dx * .2, A.poly) ? 1 : -1, nx = dz * s, nz = -dx * s; // 朝外
+        const add = (t, hw, op) => (X[A.id] = X[A.id] || []).push({ x: w.ax + dx * t, z: w.az + dz * t, dx, dz, hw, nx, nz, op });
+        if (w.open) { const n = Math.max(1, Math.round(L / 2)); for (let i = 0; i < n; i++) add((i + .5) * L / n, L / n / 2, null); }
+        else (w.openings || []).forEach(op => add(op.at, op.w / 2, op));
+      }
+      const ids = Object.keys(X), front = (a, b) => { let m = -1e9; for (const k of [-1, 0, 1]) for (const j of [-1, 0, 1]) m = Math.max(m, (b.x + b.dx * b.hw * k - a.x - a.dx * a.hw * j) * a.nx + (b.z + b.dz * b.hw * k - a.z - a.dz * a.hw * j) * a.nz); return m; };
+      for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+        const a = ids[i], b = ids[j]; let see = false;
+        for (const p of X[a]) { for (const q of X[b]) { if (Math.hypot(p.x - q.x, p.z - q.z) < 34 && front(p, q) > .2 && front(q, p) > .2) { see = true; break; } } if (see) break; }
+        if (see) { (out[a] = out[a] || []).push(b); (out[b] = out[b] || []).push(a); }
+      }
+      // 平面上叠在一起、高度也重叠的两个室内房间（过道地板上的地下室楼梯口、盖在大厅里的楼梯与回廊）之间没有墙：看得见一个就看得见另一个
+      const over = {}, ins = this.rooms.filter(r => !r.outdoor && !r.noLookup && r.bb);
+      for (let i = 0; i < ins.length; i++) for (let j = i + 1; j < ins.length; j++) {
+        const a = ins[i], b = ins[j];
+        if (Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) < .3) continue;
+        const x0 = Math.max(a.bb[0], b.bb[0]) + .1, x1 = Math.min(a.bb[2], b.bb[2]) - .1, z0 = Math.max(a.bb[1], b.bb[1]) + .1, z1 = Math.min(a.bb[3], b.bb[3]) - .1;
+        if (x1 <= x0 || z1 <= z0) continue;
+        let hit = false; for (let u = 0; u <= 4 && !hit; u++) for (let v = 0; v <= 4; v++) { const x = x0 + (x1 - x0) * u / 4, z = z0 + (z1 - z0) * v / 4; if (pip(x, z, a.poly) && pip(x, z, b.poly)) { hit = true; break; } }
+        if (hit) { (over[a.id] = over[a.id] || []).push(b.id); (over[b.id] = over[b.id] || []).push(a.id); }
+      }
+      const doorOf = new Map(); this.doors.forEach(d => { if (d._op) doorOf.set(d._op, d); });
+      // 门扇上有玻璃的门（温室的玻璃门、磨砂玻璃拉门）关着也透视线
+      const glassy = d => { if (d._see == null) { d._see = false; d.leaves.forEach(l => l.pivot.traverse(m => { if (!m.isMesh || Array.isArray(m.material) || !m.material.transparent) return; const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, e = [b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z].sort((u, v) => v - u); if (e[1] > .25) d._see = true; /* 把手周围的磨痕贴片也是半透明的，不算 */ })); } return d._see; };
+      const pass = op => { if (!op || op.seeThru) return true; const d = doorOf.get(op); return !d || d.target === 1 || d.open > .01 || glassy(d); };
+      return this._sight = { E, X, out, over, pass, doorOf };
+    }
+    /* 从 (x, z) 处、身在房间 P（null / 室外区域 = 屋外）看得见哪些室内房间。
+       平面上的“门洞视线”：从自己所在的房间出发，穿过每个透视线的洞口（敞开的、开着门的、玻璃门），视线的夹角被洞口的两个端点收窄，
+       再穿下一个洞口时取交集，夹角收没了就到此为止。只看平面（不管高低），所以只会多算、不会漏算；与朝哪边看无关，转头时不会有东西冒出来。 */
+    visibleRooms(x, z, P) {
+      const G = this.sight(), S = new Set(), path = new Set();
+      const cr = (ux, uz, vx, vz) => ux * vz - uz * vx, E = 1e-5;
+      const ins = (dx, dz, s) => cr(s[0], s[1], dx, dz) >= -E && cr(dx, dz, s[2], s[3]) >= -E; // 方向 d 在夹角 s = [右x, 右z, 左x, 左z] 之内
+      let budget = 600;
+      const visit = (id, sec) => {
+        S.add(id); if (path.size > 14 || budget-- < 0) return;
+        path.add(id);
+        for (const o of G.over[id] || []) if (!path.has(o)) visit(o, sec);
+        for (const e of G.E[id] || []) {
+          if (path.has(e.to) || !G.pass(e.op)) continue;
+          let ax = e.x0 - x, az = e.z0 - z, bx = e.x1 - x, bz = e.z1 - z;
+          // 人就站在洞口上（或紧挨着）：隔壁整间都算看得见
+          const ex = bx - ax, ez = bz - az, t = Math.max(0, Math.min(1, -(ax * ex + az * ez) / (ex * ex + ez * ez || 1)));
+          if (Math.hypot(ax + ex * t, az + ez * t) < .6) { if (!sec) visit(e.to, null); else visit(e.to, sec); continue; }
+          if (cr(ax, az, bx, bz) < 0) { const tx = ax, tz = az; ax = bx; az = bz; bx = tx; bz = tz; }
+          let n = [ax, az, bx, bz];
+          if (sec) {
+            if (cr(sec[0], sec[1], ax, az) < 0) { n[0] = sec[0]; n[1] = sec[1]; }
+            if (cr(bx, bz, sec[2], sec[3]) < 0) { n[2] = sec[2]; n[3] = sec[3]; }
+            if (cr(n[0], n[1], n[2], n[3]) <= E || !ins(n[0], n[1], sec) || !ins(n[2], n[3], sec) || !ins(n[0], n[1], [ax, az, bx, bz]) || !ins(n[2], n[3], [ax, az, bx, bz])) continue;
+          }
+          visit(e.to, n);
+        }
+        path.delete(id);
+      };
+      const near = (id, d) => { const r = this.roomById[id]; if (!r) return false; const ex = Math.max(r.bb[0] - x, 0, x - r.bb[2]), ez = Math.max(r.bb[1] - z, 0, z - r.bb[3]); return ex * ex + ez * ez < d * d; };
+      if (P && !P.outdoor) {
+        visit(P.id, null);
+        [...S].forEach(a => (G.out[a] || []).forEach(b => { if (!S.has(b) && near(b, 30)) S.add(b); }));
+      } else {
+        // 屋外：朝着自己这一侧、120 米以内的外墙洞口，各自往里看
+        for (const id in G.X) {
+          if (!near(id, 120)) continue;
+          for (const e of G.X[id]) {
+            if ((x - e.x) * e.nx + (z - e.z) * e.nz <= -.3) continue;
+            let ax = e.x - e.dx * (e.hw + .05) - x, az = e.z - e.dz * (e.hw + .05) - z, bx = e.x + e.dx * (e.hw + .05) - x, bz = e.z + e.dz * (e.hw + .05) - z;
+            if (cr(ax, az, bx, bz) < 0) { const tx = ax, tz = az; ax = bx; az = bz; bx = tx; bz = tz; }
+            visit(id, Math.hypot(e.x - x, e.z - z) < e.hw + .8 ? null : [ax, az, bx, bz]);
+          }
+        }
+      }
+      return S;
     }
 
     /* ---------- 碰撞 ---------- */
@@ -250,10 +511,10 @@ window.MMG = window.MMG || {};
       return p;
     }
     /* 线段 a→b 是否被墙挡住（相机避让用），返回最近交点参数 t */
-    rayBlock(ax, az, bx, bz, y) {
+    rayBlock(ax, az, bx, bz, y, thruFurn) {
       let best = 1;
       for (const s of this.segs) {
-        if (s.tag === 'low') continue;
+        if (s.tag === 'low' || (thruFurn && s.tag === 'furn')) continue; // thruFurn：放在家具上的东西（茶具、酒瓶、人偶），不被家具自己的碰撞框挡住
         if (y != null && (y + 1.2 < s.y0 || y + .8 > s.y1)) continue;
         const t = segInter(ax, az, bx, bz, s.ax, s.az, s.bx, s.bz);
         if (t !== null && t < best) best = t;
@@ -281,7 +542,18 @@ window.MMG = window.MMG || {};
         [[o.matA, 1], [o.matB || o.matA, -1]].forEach(([mat, side]) => {
           const g = new THREE.BoxGeometry(s1 - s0, yb - ya, t / 2);
           g.rotateY(ry); g.translate(cx + nx * side * t / 4, (ya + yb) / 2, cz + nz * side * t / 4);
-          this.add(g, mat, { layer, vOff: o.vOff != null ? o.vOff : y0 });
+          // 贴图的高度从这一面所在房间的地板算起（vOffA / vOffB）：护墙板、腰线在同一个房间的每面墙上都对齐
+          const vo = side > 0 ? o.vOffA : o.vOffB, v0 = vo != null ? vo : o.vOff != null ? o.vOff : y0;
+          const up = yb > v0 + 6.4 && typeof mat === 'string' && MMG.wallUpper ? MMG.wallUpper(mat) : null;
+          if (!up) { this.add(g, mat, { layer, vOff: v0 }); return; }
+          // 6.4 m 以上换成上半段的材质（贴图只画了 6.4 m 高，再往上会重复出一道护墙板）
+          const cut = v0 + 6.4;
+          [[ya, Math.min(yb, cut), mat], [Math.max(ya, cut), yb, up]].forEach(([y1, y2, m]) => {
+            if (y2 - y1 < .005) return;
+            const g2 = new THREE.BoxGeometry(s1 - s0, y2 - y1, t / 2);
+            g2.rotateY(ry); g2.translate(cx + nx * side * t / 4, (y1 + y2) / 2, cz + nz * side * t / 4);
+            this.add(g2, m, { layer, vOff: v0 });
+          });
         });
       };
       let s = 0;
@@ -355,7 +627,8 @@ window.MMG = window.MMG || {};
     ceiling(poly, y, mat, o) {
       const shape = new THREE.Shape(poly.map(p => new THREE.Vector2(p[0], p[1])));
       const g = new THREE.ShapeGeometry(shape); g.rotateX(Math.PI / 2); g.translate(0, y, 0);
-      this.add(g, mat, { layer: (o && o.layer) || 'ceil', cast: false });
+      // 天花板要挡住日光：俯瞰镜头把屋顶隐藏时，阳光不该从头顶灌进屋里（阴影通道画背面，朝下的天花板正好算数）
+      this.add(g, mat, { layer: (o && o.layer) || 'ceil' });
     }
 
     /* ---------- 屋顶 ---------- */
@@ -472,7 +745,7 @@ window.MMG = window.MMG || {};
       o = o || {};
       const ax = o.a[0], az = o.a[1], bx = o.b[0], bz = o.b[1];
       const y0 = o.y0 != null ? o.y0 : room.y, y1 = o.y1;
-      room.ramp = { ax, az, bx, bz, y0, y1 };
+      room.ramp = { ax, az, bx, bz, y0, y1, w: o.w || 1.3 };
       const L = Math.hypot(bx - ax, bz - az), dx = (bx - ax) / L, dz = (bz - az) / L, nx = -dz, nz = dx;
       const W = o.w || 1.3, n = Math.max(4, Math.round((y1 - y0) / .18)), run = L / n, rise = (y1 - y0) / n;
       const ry = Math.atan2(dx, dz), wood = o.wood || 'oak', riser = o.riser || wood, side = o.side || 'darkFloor';
@@ -523,6 +796,8 @@ window.MMG = window.MMG || {};
 
   function rampY(r, x, z) {
     const m = r.ramp, dx = m.bx - m.ax, dz = m.bz - m.az, L2 = dx * dx + dz * dz || 1;
+    // 楼梯间比楼梯本身宽时，楼梯两侧的窄条是楼梯间的地面，不是踏步（否则从隔壁贴着栏杆一站就被抬到楼梯上）
+    if (m.w && Math.abs((z - m.az) * dx - (x - m.ax) * dz) / Math.sqrt(L2) > m.w / 2 + .1) return r.y != null ? r.y : m.y0;
     const t = Math.max(0, Math.min(1, ((x - m.ax) * dx + (z - m.az) * dz) / L2));
     return m.y0 + (m.y1 - m.y0) * t;
   }
@@ -562,6 +837,32 @@ window.MMG = window.MMG || {};
       r.c = r.center || MMG.centroid(r.poly);
       kit.rooms.push(r); kit.roomById[r.id] = r;
       r.links = [];
+    });
+    /* 0. 剧情要求“开向院子的门”（雪地足迹）：现场没有通往屋外的门时，在它最长的一段外墙中间开一扇 */
+    (kit.needExt || []).forEach(id => {
+      const R = rooms.find(r => r.id === id);
+      if (!R || R.outdoor || R.level > 0 || conns.some(c => (c.a === id && c.b === '@ext') || (c.b === id && c.a === '@ext'))) return;
+      let best = null;
+      const P = R.poly;
+      for (let i = 0; i < P.length; i++) {
+        const p = P[i], q = P[(i + 1) % P.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]); if (L < 1.8) continue;
+        const dx = (q[0] - p[0]) / L, dz = (q[1] - p[1]) / L, ov = [];
+        rooms.forEach(B => {
+          if (B === R || B.outdoor || !vOverlap(R, B)) return;
+          const Q = B.poly;
+          for (let j = 0; j < Q.length; j++) {
+            const r0 = Q[j], r1 = Q[(j + 1) % Q.length];
+            if (Math.abs((r0[0] - p[0]) * dz - (r0[1] - p[1]) * dx) > EPS || Math.abs((r1[0] - p[0]) * dz - (r1[1] - p[1]) * dx) > EPS) continue;
+            const t0 = (r0[0] - p[0]) * dx + (r0[1] - p[1]) * dz, t1 = (r1[0] - p[0]) * dx + (r1[1] - p[1]) * dz;
+            ov.push([Math.max(0, Math.min(t0, t1)), Math.min(L, Math.max(t0, t1))]);
+          }
+        });
+        ov.sort((u, v) => u[0] - v[0]);
+        let t = 0; const free = [];
+        ov.forEach(([a, b]) => { if (a > t) free.push([t, a]); t = Math.max(t, b); }); if (t < L) free.push([t, L]);
+        free.forEach(([a, b]) => { if (b - a >= 1.8 && (!best || b - a > best.len)) best = { len: b - a, x: p[0] + dx * (a + b) / 2, z: p[1] + dz * (a + b) / 2 }; });
+      }
+      if (best) conns.push({ a: id, b: '@ext', kind: 'door', w: .9, h: Math.min(2.2, R.h - .4), near: [best.x, best.z], yard: true });
     });
     /* 1. 每条边切分成与邻居共享的区间 */
     const runs = [];
@@ -694,7 +995,7 @@ window.MMG = window.MMG || {};
         const s = sideOf(w, A);
         kit.wall(w.ax, w.az, w.bx, w.bz, {
           matA: s > 0 ? A.wall : B.wall, matB: s > 0 ? B.wall : A.wall, y0: lo, h: hi - lo, t: A.t || opts.t || .16,
-          openings: [], vOff: lo, layer: A.wallLayer || 'main', trim: null, style: opts.style, collide: false
+          openings: [], vOff: lo, vOffA: s > 0 ? A.y : B.y, vOffB: s > 0 ? B.y : A.y, layer: A.wallLayer || 'main', trim: null, style: opts.style, collide: false
         });
         return;
       }
@@ -719,7 +1020,7 @@ window.MMG = window.MMG || {};
       const t = (B ? (A.t || opts.t || .16) : (A.te || opts.te || .26));
       w.t = t; // 实际墙厚：陈设（F.slots / F.wallFrames）据此找到墙面，挂画与线脚才不会陷进墙里
       kit.wall(w.ax, w.az, w.bx, w.bz, {
-        matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), layer: A.wallLayer || 'main',
+        matA, matB, y0, h: H, t, openings: w.openings, vOff: Math.max(A.y, B ? B.y : 0), vOffA: s > 0 ? A.y : B ? B.y : A.y, vOffB: s > 0 ? (B ? B.y : A.y) : A.y, layer: A.wallLayer || 'main',
         trim: A.trim || opts.trim, style: opts.style, floorY: B ? Math.max(A.y, B.y) : A.y, ext: !B
       });
     });
@@ -745,7 +1046,7 @@ window.MMG = window.MMG || {};
     if (c.linkAt) at = Math.max(0, Math.min(L, (c.linkAt[0] - w.ax) * dx + (c.linkAt[1] - w.az) * dz)); // 指定导航点的位置
     const x = w.ax + dx * at, z = w.az + dz * at;
     const sA = sideOf(w, A);
-    const link = { x, z, nx: nx * sA, nz: nz * sA, a: A.id, b: B ? B.id : '@ext', kind: c.kind, conn: c, width: op ? op.w : L };
+    const link = { x, z, nx: nx * sA, nz: nz * sA, a: A.id, b: B ? B.id : '@ext', kind: c.kind, conn: c, width: op ? op.w : L, wall: w }; // wall.t（墙厚）在墙建好后才有
     A.links.push(link);
     if (B) B.links.push(link);
     kit.portals.push(link);
