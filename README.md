@@ -1,98 +1,158 @@
-# 本格诡计构筑所 · Honkaku Trick Atelier
+# 本格事件簿 · Honkaku Casebook 3D
 
-把推理史上的本格诡计拆成零件，按编号可复现地排列组合，再加入新本格与非本格的“风味”，生成一份完整的案件卷宗：登场人物表、现场见取图、正文、证物清单、致读者的挑战书、（封缄的）解答篇，以及诺克斯十诫 / 范·达因二十则的戒律审查。
+A first-person detective game in which every case is generated: the cast, the trick, the culprit, the motive and the building itself. You pick a location and a detective, arrive in the afternoon, live through the evening, and solve the murder when it happens.
 
-纯静态页面，无需构建。构筑所在 `atelier.html`；根目录的 `index.html` 是基于它制作的 3D 推理游戏《本格事件簿》（见下文）。
+It is a static web app with no build step. The game is playable in Chinese and English (Settings → Language).
 
-## 用法
+## Playing
 
-- **火漆印「构筑事件」**：换一个新的案件编号，重新生成。
-- **构筑要素**：舞台、侦探、核心诡计、辅助诡计、动机可以手动指定，或点 🔒 锁定本次的结果，再按火漆印时它们保持不变。
-- **诡计抽屉**：选择哪些诡计类别参与随机。
-- **风味药柜**：手动加入风味（实心红点），或让系统随机追加（虚线框）。
-- **严守戒律**：排除会触犯诺克斯十诫的零件（超自然、侦探即凶手、叙述者即凶手、双胞胎、未知毒物……）。
-- **卷宗里**：点证物卡可以标记“可疑”；在挑战书里指认凶手，再拆开火漆看解答。
-- **分享**：配置与编号都编码在网址的 `#c=` 里，复制链接即可让别人看到同一个案件。
+Open `index.html` in a desktop browser. It works straight from disk (`file://`), but it loads three.js and the fonts from a CDN, so it needs an internet connection. For an offline copy, see [Offline package](#offline-package).
 
-## 结构
+The homepage offers a new case, the case archive, how to play, and settings. Starting a new case asks for two things only: the **location** and the **detective**. Everything else is random and hidden.
 
-```
-atelier.html
-css/style.css              书桌、构筑台
-css/dossier.css            卷宗纸面、图鉴、打印样式
-js/data/rules.js           诺克斯十诫、范·达因二十则、要素标签
-js/data/world.js           舞台、人名、角色、秘密、动机、凶器、侦探、标题
-js/data/tricks-*.js        诡计（密室 / 不在场证明 / 人物 / 叙述 / 凶器 / 心理 / 现场）
-js/data/flavors.js         风味（新本格 / 特殊设定 / 社会派 / 恐怖民俗 / 日常 / 结构实验）
-js/generator.js            可复现的随机数与组装逻辑（不依赖 DOM）
-js/render.js               卷宗、图鉴、戒律书的 HTML 与纯文本导出
-js/app.js                  交互
-```
+### How a case runs
 
-## 添加新的诡计
+1. **Arrival.** You walk up to the house in the afternoon, meet the host and the other guests, and are free to explore.
+2. **The gathering and dinner.** Depending on the case there is an afternoon tea, a salon, a concert, a viewing of the collection or a séance, and then dinner, where the host makes an announcement.
+3. **Closure.** A storm, a landslide, a burnt bridge or a smashed ferry cuts the place off.
+4. **The murder.** It may happen that night, during the next day, or across several days in a serial case.
+5. **Discovery and investigation.** You search the building, question people and collect evidence against a deadline.
+6. **The solution.** You gather everyone and reason it out step by step: clear the false leads, name the culprit, choose the method, prove each step with evidence, then give the motive. The case is graded S to D.
 
-在任一 `js/data/tricks-*.js` 里追加一个对象即可，字段说明见 `tricks-impossible.js` 文件开头的注释。模板中可用的占位符：
+### Investigating
 
-`{V}` 被害者 · `{C}` 凶手 · `{D}` 侦探 · `{W}` 助手 · `{S1}` `{S2}` 其他嫌疑人 · `{P}` 舞台 · `{R}` 现场 · `{R2}` 另一房间 · `{WP}` 凶器 · `{T1}` 表面时间 · `{T2}` 真实时间（较早）· `{X}` 舞台道具 · `{V2}` 第二被害者 · `{N}` 年数 · `{PAST}` 往事 · `{GROUND}` 地面
+- **Search the environment.** Drawers, wardrobes, luggage, bookshelves, fireplace ash, door knobs and window latches can all be searched. Some things are only found by a careful search.
+- **Testimony.** Each suspect gives a statement in five parts. You can press a statement or present evidence against it. Breaking a lie produces a confession and a corrected statement, which becomes a testimony card you can present to others.
+- **Fairness.** Every suspect has a secret that leaves a clue, and each true clue pointing at the culprit has a twin pointing at an innocent person. Text is never chosen by who the culprit is.
+- **Twists.** A witness may ask to meet you later and be silenced if the culprit overheard or you arrive late. A planted handkerchief may get an innocent person locked up.
+- **Open questions.** The notebook keeps a list of unresolved questions, one per trick plus the motive, and marks them off as you find the answers.
 
-如果新诡计的 `setup` 描写的是“发现尸体”的场面，请把它的 id 加进 `generator.js` 的 `BODY_TRICKS`，避免与另一个同类诡计在开场里互相矛盾。若决定性破绽 `tell` 会直接说出结论，请另写一句中性的 `obs` 放进证物清单。
+### Locations
 
-## 多语言（中文 / English）
+Each location has its own procedural architect. The room count fits the cast, the crime scene and the second scene are placed for the trick, and the closure visibly changes the scenery.
 
-右上角切换语言。中文数据（`js/data/`）是结构的唯一来源：id、评分、标签、约束都只写在那里。英文在 `js/i18n/en-*.js` 里只提供文本覆盖层：有 id 的按 id 覆盖，没有 id 的列表按下标对齐，**长度必须一致**。所有随机决定只依赖结构，所以同一编号在两种语言下是同一个案件，切换语言就是翻译当前案件。
-
-- 界面与生成器用到的句子在 `js/i18n/strings-zh.js` / `strings-en.js`，键一一对应。
-- 英文模板可用人称代词占位符：`{Vhe}` `{Vhim}` `{Vhis}`，C / D / W / S1 / S2 / V2 同理。
-- 英文地名写成 `[首次出现的全称, 之后的简称]`。
-- 新增或修改中文零件后，在浏览器控制台留意 `[i18n] en overlay issues` 警告，它会列出缺失的翻译和长度不一致的数组。
-
-## 关于剧透
-
-图鉴与构筑笔记中列出了各个诡计的代表作品。作品名默认模糊处理，悬停或点击才会显示。
-
-## 3D 事件现场 · Honkaku Casebook 3D（`index.html` + `game/`）
-
-把构筑所生成的案件变成可以走进去的一夜。打开根目录的 `index.html`（直接双击即可；three.js 从 CDN 载入，需要联网）。游戏有自己的首页：新的案件、事件档案（过去的结案记录与评级）、操作说明、设置（音乐 / 音效 / 视角 / 灵敏度），以及通往诡计构筑所的入口。在“新的案件”里选择**舞台**与**侦探**，其余一切——案件编号、诡计、凶手、动机、登场人物、建筑平面——都随机生成，玩家事先无从得知。
-
-**流程**：到达（与主人和客人寒暄）→ 晚餐（主人的“宣布”）→ 风暴封闭舞台 → 案件按剧情发生在**深夜**、**第二天的白天**（第一夜平安，早餐后自由行动，午后主人把自己锁在房间里），或**跨越数日**（连续杀人的第二起发生在第二夜）→ 发现尸体 → 调查 → 召集众人、致读者的挑战书 → 指认凶手 / 决定性证据 / 手法 / 动机 → 解决篇与评级。天色随钟点连续变化。
-
-**调查**：亲手搜查抽屉、衣柜、旅行箱、书架、暖炉的灰、门把手与窗户插销（有的东西要“仔细搜查”才找得到）；询问不在场证明；出示证物时，当事人会给出说法并指出证人——去问那个人，才知道是真话还是谎言（证词矛盾）。每个嫌疑人都有可疑之处，凶手不再是唯一被线索指名的人。
-
-**转折**：证人约你稍后单独见面——若凶手在旁边听见，或你迟到了，证人就会死去，只留下一个没写完的死亡留言；一块染血的手帕会让无辜者被众人关起来。
-
-**声音**：风雨在室内会被墙隔住；脚步声随地板材质变化；背景音乐按场面即时合成，西式舞台用钢琴与弦乐，和式舞台用筝、尺八与三味线。
-
-**操作**：第一人称（点击画面锁定鼠标）· WASD 移动 · Shift 奔跑 · E / 左键 调查·交谈·搜查 · Tab 侦探手账 · M 见取图（点击房间设定目的地）· Q 侦探特技 · V 切换第一人称 / 俯瞰 · N 音乐开关。
-
-**五个舞台，各有自己的程序化建筑师**（`game/js/locations/`）：
-
-| 舞台 | 建筑 | 随剧情变化的部分 |
+| Location | Building | Closure |
 |---|---|---|
-| 孤岛洋馆 | 拟洋风宅邸：大厅、餐厅、按人数伸缩的两翼客房、角塔、玻璃温室、酒窖 | 台风击碎渡船 / 渡船离岛；无线电被砸 |
-| 暴风雪山庄 | 原木山庄、石砌暖炉、陡峭雪屋顶 | 道路被雪埋没、雪崩 |
-| 奇异建筑「馆」 | 按馆名选平面：放射型（八音盒馆、鸟笼馆、螺旋馆、沙漏馆）、十字型（逆十字馆、斜塔馆）、镜像型（镜像馆、无窗馆） | 犯罪现场与第二现场相邻；吊桥被烧 / 铁门落锁 |
-| 深山寒村 | 横沟式旧家：高床的田字形和室、缘侧、土藏、离屋、佛堂、井屋、庭园 | 吊桥坍塌 / 山崩 |
-| 温泉旅馆 | 汤宿：帐场、宴会间、以汉字命名的客房、露天浴池、锅炉房 | 落石或大雪封路 |
+| 孤岛洋馆 Island mansion | Two-storey Western-style mansion: double-height hall with a grand stair, tower, conservatory, cellar, pier and lighthouse | The ferry leaves or is wrecked in a typhoon |
+| 暴风雪山庄 Snow lodge | Log lodge with an attic, a tall hall and a stone fireplace | The road is buried or an avalanche comes down |
+| 奇异建筑「馆」 Strange mansion | Radial, cross or mirror plan chosen by the mansion's name; a leaning tower, a windowless house, an inverted chapel | The gorge bridge burns or the gate locks |
+| 深山寒村 Mountain village | An old family house: raised tatami rooms, earthen-floor kitchen, storehouse, annex, altar room, compound wall | The bridge collapses or a landslide blocks the road |
+| 温泉旅馆 Hot-spring inn | Two-storey ryokan around a pond courtyard, banquet wing, indoor and open-air baths | Rockfall or heavy snow closes the road |
 
-每个案件还会抽一个**时代**（大正十四年 / 昭和七年 / 昭和二十八年），决定电话（壁挂手摇 / 烛台式 / 拨盘）、收音机、日历与报纸上的年号等细节。
+Each case also draws an **era** (1925, 1932 or 1953), which decides the telephone, the radio, the calendar and the newspapers.
 
-**线索落位**：`game/js/story.js` 解析每一条线索的文字，决定它是房间里的物件、尸体上的痕迹、某个人身上的细节，还是某个人的证词；嫌疑人的秘密（红鲱鱼）可以通过出示证物让对方坦白。
+### Detectives
 
-**结构**：
+There are ten detective types. Each has one ability with limited uses, for example marking a clue as true or false, checking an alibi, examining the body for the real time of death, testing a physical clue, or drawing out a confession.
+
+### Controls
+
+| Key | Action |
+|---|---|
+| Click | Lock the mouse (first person) |
+| W A S D | Move |
+| Shift | Run |
+| E / left click | Inspect, talk, search |
+| Tab | Notebook: evidence, people, alibis, story, open questions |
+| M | Floor plan; click a room to set a waypoint |
+| Q | Detective ability |
+| T | Let time pass |
+| V | Switch between first person and the overhead view |
+| N | Music on or off |
+| Esc | Pause menu: save, give up, quit |
+
+### Archive
+
+Finished cases are kept in the browser's local storage, along with three records:
+
+- **Case records**: past verdicts and grades. A case can be replayed with the same seed.
+- **Element collection**: every location, detective, trick, culprit type, motive, weapon, era, schedule, twist and ending a case can have, revealed as you meet them.
+- **Achievements**: 45 milestones, each with its own badge.
+
+There is one save slot per case, up to eight cases.
+
+## Offline package
 
 ```
-index.html                 游戏入口与首页（three.js 以 ES 模块从 CDN 载入，其余为普通脚本，file:// 可用）
-game/index.html            旧入口，自动跳转到根目录
-game/js/home.js            首页：封面插画、事件档案、操作说明、设置
-game/js/audio.js           合成音频：环境声、脚步、拟音、按场面生成的背景音乐
-game/js/plot.js            剧情加工：嫌疑均衡、说法与核实、不在场证明、转折、昼夜与多日日程
-game/js/search.js          环境搜查：家具 / 门 / 窗的可搜查处与线索藏匿
-game/js/kit.js             建筑工具箱：房间多边形 → 内外墙、门窗、地板、屋顶、碰撞、导航
-game/js/props.js           家具与线索道具
-game/js/locations/*.js     五个舞台的程序化建筑师 + 时代细节与陈设系统（common.js）
-game/js/characters.js      程序化人物：服装、发型、姿态动画
-game/js/story.js           选角、房间分配、线索落位、台词
-game/js/world.js           渲染、按钟点变化的天色与天气、灯光池、第一人称 / 俯瞰相机、NPC、小地图
-game/js/ui.js / main.js    界面与整夜的导演
-game/js/i18n.js            界面文字（目前为中文；加入 MMG.STR.en 即可扩展英文）
+npm run package
 ```
+
+This builds `dist/honkaku-casebook/` and a zip. It bundles three.js and the fonts locally, so the result runs offline by double-clicking `index.html`. The first build downloads its tools into `tools/.pkg-cache/` and needs internet. Versions come from git tags. Add `--check` to open the package in headless Chrome with networking off and verify it.
+
+## Development
+
+There is no build step and no npm dependency. All game scripts are classic scripts on the global `window.MMG`, so the game runs from `file://`. `package.json` only holds the tool scripts below.
+
+A local server is useful because browsers cache scripts aggressively:
+
+```
+python -m http.server 8765
+```
+
+The game is then at `http://localhost:8765/`.
+
+### Layout
+
+```
+index.html                  game entry and homepage
+js/                         case generation: tricks, settings, motives, cast data and the assembly logic
+game/js/kit.js              building kit: room polygons to walls, doors, windows, floors, roofs, collision, navigation
+game/js/props.js            furniture, doors and windows, clue objects
+game/js/locations/          one procedural architect per location, plus shared furnishing (common.js)
+game/js/nature.js           terrain, water, trees, shrubs, ground cover
+game/js/characters.js       character rig, poses and animation
+game/js/char-*.js           sculpted heads, layered hair, skinned period clothing
+game/js/story.js            turns a generated case into a game case: cast, rooms, clue placement, timeline
+game/js/plot.js             balances suspicion, builds alibis and claims, plans twists and the schedule
+game/js/narrative.js        authored scenes, testimony, open questions, the step-by-step solution
+game/js/dialogue.js         personas, relationships, conversation trees
+game/js/events.js           the day's set-piece gathering
+game/js/tricksets.js        set pieces that a trick's text relies on
+game/js/search.js           searchable furniture and where clues hide
+game/js/fun.js              small interactions: sitting, piano, telephone, baths, clocks
+game/js/world.js            renderer, sky and weather, lights, cameras, NPCs, minimap
+game/js/look.js             the look layer: indoor lighting, material ageing, light shafts, colour grade
+game/js/audio.js            procedural ambience, foley, voices and music
+game/js/ui.js, main.js      interface and the director of the whole case
+game/js/home.js             homepage, archive, settings
+game/js/collection.js       element collection
+game/js/achieve.js          achievements
+game/js/i18n*.js, l10n.js   string tables and the English display layer
+game/js/text/               narrative text banks, zh-*.js and their en-*.js twins
+docs/narrative.md           writing rules and bank schemas (Chinese)
+docs/narrative-en.md        translation rules for the English banks
+tools/                      checks, probes, packaging, trailer
+```
+
+`CLAUDE.md` is the detailed project guide: the owner's requirements, architecture, conventions and known gaps.
+
+### Tools
+
+| Command | Purpose |
+|---|---|
+| `npm run package` | Build the offline package |
+| `npm run zcheck` | Build every location headless and look for z-fighting; fails on any pair not in the baseline |
+| `npm run perf -- <loc> <seed>` | Frame time, draw calls and triangles per room; `--check` verifies room culling, the depth prepass and per-frame shader lookups |
+| `npm run trailer` | Render the trailer with the game engine, frame by frame (needs ffmpeg) |
+| `node tools/textcheck.cjs` | Validate the narrative banks against `docs/narrative.md` |
+| `node tools/narrsweep.cjs [n] [--en]` | Generate n cases and render every line; reports leftover placeholders |
+| `node tools/encheck.cjs <zh> <en>` | Compare a Chinese bank with its English twin |
+| `node tools/convcheck.cjs` | Check that dialogue exchanges connect |
+| `node tools/structcheck.cjs` | Compare text files with a git ref after a rewording pass |
+| `node tools/sim.cjs <loc> <det> <seed>` | Dump a case as JSON |
+| `node tools/lookshot.mjs` | Save first-person pictures of rooms from a headless build |
+| `node tools/charshot.mjs` | Save character pictures; `tools/charview.html` is the interactive viewer |
+
+The headless tools need Chrome or Edge and Node 22.
+
+### Languages
+
+The case logic always runs on Chinese. In English the case is also generated in English with the same options, and the display text is swapped at the end. English string tables and text banks mirror the Chinese ones key for key; a missing key falls back to Chinese.
+
+## Credits
+
+- [three.js](https://threejs.org/) for rendering.
+- [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) (OFL-1.1) and Noto Serif SC for text.
+- Paintings on the walls are public-domain works from Wikimedia Commons.
+- Wallpaper, rug and carpet patterns are public-domain scans from the Metropolitan Museum of Art and the Art Institute of Chicago.
+- Homepage and location illustrations are supplied by the project owner.
