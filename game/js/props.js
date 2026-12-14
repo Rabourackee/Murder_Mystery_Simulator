@@ -897,6 +897,7 @@ window.MMG = window.MMG || {};
       jpPosts(wallTop);
       const bothTatami = ra && rb && ra.floor === 'tatami' && rb.floor === 'tatami';
       if ((kind === 'fusuma' || kind === 'shoji') && bothTatami && wallTop - h > .85) { // 欄間
+        op.seeThru = true; // 欄間是镂空的：门关着也看得见隔壁的上半间（kit.js 的房间可见性据此判断）
         const y0 = h + .15, rh = Math.min(.42, wallTop - h - .4);
         B.box('black', w, rh, t * .6, 0, y0, 0);
         [-1, 1].forEach(sg => {
@@ -993,6 +994,7 @@ window.MMG = window.MMG || {};
     B.box(wo.ext ? 'marble' : 'oakFurn', w + .02, .016, t + .03, 0, 0, 0);
     B.plane(wearMat(), w * .8, t + .02, 0, .0175, (t + .02) / 2, { rx: -PI / 2 }); // 门槛中间踩旧的一块
     if (tall) {
+      if (M.glass !== 'frostedGlass') op.seeThru = true; // 门上的亮子是透明玻璃：门关着也看得见隔壁的上半间
       B.box(trim, w, .07, t * .7, 0, lh + .012, 0);
       B.plane(M.glass === 'frostedGlass' ? 'frostedGlass' : 'windowGlass', w - 2 * Lw, tr - .02, 0, lh + .082, 0);
       const nb = sd < .5 ? 4 : 2;

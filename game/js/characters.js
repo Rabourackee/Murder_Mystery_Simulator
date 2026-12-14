@@ -318,8 +318,11 @@ window.MMG = window.MMG || {};
 
   /* ================= 共享材质 ================= */
   const MATC = {};
-  function MAT(cls) {
-    let m = MATC[cls]; if (m) return m;
+  /* sk = 给蒙皮网格（跟着骨骼变形的外套、披风、长发……）用的那一份：同一个材质若既画蒙皮网格又画普通网格，
+     three 每换一次就要重新核对一遍着色器程序（全员聚在一个房间时每帧三十多次，约 3 ms 的 CPU），所以两种网格各用各的材质 */
+  function MAT(cls, sk) {
+    const ck = sk ? cls + '|sk' : cls;
+    let m = MATC[ck]; if (m) return m;
     const DS = THREE.DoubleSide, MS = THREE.MeshStandardMaterial;
     const NS = (a, b) => new THREE.Vector2(a, b == null ? a : b);
     // 毛料 / 棉麻：哑光，斜纹法线；皮肤：哑光到缎面之间，毛孔法线；皮革与漆：有细纹的光泽
@@ -335,10 +338,10 @@ window.MMG = window.MMG || {};
       const s = cls.split(':'), wool = (EXT.pat[s[1]] && EXT.pat[s[1]].wool) || s[1] === 'herring' || s[1] === 'glen' || s[1] === 'pin' || s[1] === 'check' || s[1] === 'knit';
       m = new MS({ vertexColors: true, roughness: wool ? .93 : .82, map: patTex(s[1], s[2], s[3]), normalMap: wool ? weaveNrm() : plainNrm(), normalScale: NS(wool ? .6 : .4), side: DS });
     }
-    else return MAT('cloth');
+    else return MAT('cloth', sk);
     m.name = 'char:' + cls;
     if (MMG.look && MMG.look.patch) MMG.look.patch(m); // 室内环境光与做旧（world.js 也会补；这里保证肖像等场景一致）
-    return (MATC[cls] = m);
+    return (MATC[ck] = m);
   }
 
   /* ================= 几何工具 ================= */
@@ -1662,7 +1665,7 @@ window.MMG = window.MMG || {};
         const list = by[cls].length > 1 && MERGE ? [MERGE(by[cls], false)] : by[cls];
         list.forEach(g => {
           const nt = g.attributes.position.count / 3; g = weld(g);
-          const m = new THREE.SkinnedMesh(g, MAT(cls)); m.castShadow = true; m.frustumCulled = false;
+          const m = new THREE.SkinnedMesh(g, MAT(cls, true)); m.castShadow = true; m.frustumCulled = false;
           torso.add(m); m.bind(skel);
           (meshes.skin = meshes.skin || []).push(m); calls++; tris += nt; verts += g.attributes.position.count;
         });
@@ -1703,6 +1706,8 @@ window.MMG = window.MMG || {};
     P.skirt = parts.skL ? B.skL : null;
     const ch = new Character(P, spec, sB, c);
     ch.stats = { calls, tris: Math.round(tris), verts };
+    // 眼睛离地的实际高度（第一人称镜头放在这里）：髋 + 颈顶 + 眼，按各级缩放算——不能用 height × 系数估（新的头身比下会高出近十厘米）
+    ch.eyeH = (.88 + (head.position.y + c.H.eyeY * head.scale.y) * torso.scale.y) * sB;
     return ch;
   };
 

@@ -71,6 +71,9 @@ window.MMG = window.MMG || {};
     candle: ['sideboard', 'butsudan', 'altar', 'cabinet'], bottle: ['sideboard', 'wineRack', 'cabinet', 'crate'],
     scratch: ['door'], glint: ['window'], vent: ['vent'], shoes: ['getabako', 'wardrobe']
   };
+  /* 英文版：text/en-search.js 的 MMG.SEARCH_EN（结构与上面的表一一对应） */
+  const SE = () => (MMG.lang === 'en' && MMG.SEARCH_EN) || null;
+  const lbl = (kind, custom) => { const e = SE(); if (!e) return custom || LABEL[kind] || kind; return (custom && e.CUSTOM[custom]) || (!custom && e.LABEL[kind]) || e.LABEL[kind] || kind; };
   const CONTAINER = new Set(Object.keys(LABEL).filter(k => !['door', 'window', 'floor', 'vent'].includes(k)));
 
   /* 家具调用：f 为家具的 Frame（正面朝 +z），y 为搜查点高度，z 为前缘 */
@@ -78,7 +81,7 @@ window.MMG = window.MMG || {};
     o = o || {};
     const kit = f.kit; if (!kit || kit.noBlock) return; // 隐藏的布置（tricksets.js）不设搜查点
     const p = f.world(o.x || 0, o.y != null ? o.y : .6, o.z != null ? o.z : .3);
-    (kit.search = kit.search || []).push({ x: p.x, y: p.y, z: p.z, ry: f.angle(), kind, label: o.label || LABEL[kind] || kind, w: o.w || .6, drawer: o.drawer, clues: [], searched: 0 });
+    (kit.search = kit.search || []).push({ x: p.x, y: p.y, z: p.z, ry: f.angle(), kind, label: lbl(kind, o.label), w: o.w || .6, drawer: o.drawer, clues: [], searched: 0 });
   };
 
   const S = MMG.search = {
@@ -93,7 +96,7 @@ window.MMG = window.MMG || {};
       const LOCK_T = ['thread', 'timelag', 'firstfinder', 'keyswap', 'psychlock', 'fakesuicide', 'remote', 'architecture', 'passage'];
       const doorRooms = new Set();
       if (C.gen.tricks.some(t => t.cat === 'locked' || LOCK_T.includes(t.id))) { doorRooms.add(C.crimeRoom.id); if (C.secondRoom) doorRooms.add(C.secondRoom.id); }
-      (C.clues || []).forEach(c => { if (c.place && c.place.room && /门把|门锁|锁孔|钥匙孔|门闩|门缝|门框|锁舌/.test(c.text)) doorRooms.add(c.place.room); });
+      (C.clues || []).forEach(c => { if (c.place && c.place.room && /门把|门锁|锁孔|钥匙孔|门闩|门缝|门框|锁舌/.test(c.textZh ?? c.text)) doorRooms.add(c.place.room); });
       this.doorRooms = doorRooms;
       kit.doors.forEach(d => { if (d.link && (doorRooms.has(d.link.a) || doorRooms.has(d.link.b))) this.addDoor(kit, d, spots); });
       // 窗：只在案件相关的房间登记
@@ -107,13 +110,13 @@ window.MMG = window.MMG || {};
           const cx = w.ax + dx * o.at, cz = w.az + dz * o.at;
           rooms.forEach(r => {
             let nx = -dz, nz = dx; if (!MMG.pip(cx + nx * .4, cz + nz * .4, r.poly)) { nx = -nx; nz = -nz; }
-            spots.push({ x: cx + nx * .35, y: r.y + (o.sill != null ? o.sill : .9) + .35, z: cz + nz * .35, ry: Math.atan2(nx, nz), kind: 'window', label: LABEL.window, room: r, clues: [], searched: 0 });
+            spots.push({ x: cx + nx * .35, y: r.y + (o.sill != null ? o.sill : .9) + .35, z: cz + nz * .35, ry: Math.atan2(nx, nz), kind: 'window', label: lbl('window'), room: r, clues: [], searched: 0 });
           });
         });
       });
       // 现场的地板
       const cr = kit.roomById[C.crimeRoom.id];
-      if (cr) spots.push({ x: cr.c[0], y: cr.y + .05, z: cr.c[1], kind: 'floor', label: LABEL.floor, room: cr, clues: [], searched: 0, low: true });
+      if (cr) spots.push({ x: cr.c[0], y: cr.y + .05, z: cr.c[1], kind: 'floor', label: lbl('floor'), room: cr, clues: [], searched: 0, low: true });
       this.spots = spots;
     },
     // 一扇门的两侧各登记一处（门把手的高度）
@@ -124,7 +127,7 @@ window.MMG = window.MMG || {};
       [1, -1].forEach(sg => {
         const x = d.x + nx * .32 * sg, z = d.z + nz * .32 * sg, r = kit.roomAt(x, z, (d.y || 0) + .1);
         if (!r || r.outdoor) return;
-        spots.push({ x, y: (r.y || 0) + 1.0, z, ry: d.ang, kind: 'door', label: LABEL.door, door: d, room: r, clues: [], searched: 0 });
+        spots.push({ x, y: (r.y || 0) + 1.0, z, ry: d.ang, kind: 'door', label: lbl('door'), door: d, room: r, clues: [], searched: 0 });
       });
     },
     /* 为一条“房间线索”挑一个藏匿处；返回 spot 或 null（则照旧摆在明处） */
@@ -160,15 +163,18 @@ window.MMG = window.MMG || {};
       return null;
     },
     flavor(C, spot, deep) {
-      if (deep) return pickBy(DEEP_FAIL, spot);
+      const e = SE();
+      if (deep) return pickBy(e ? e.DEEP_FAIL : DEEP_FAIL, spot);
       const owner = spot.room && spot.room.owner ? C.byPid[spot.room.owner] : null;
-      const t = pickBy(FLAVOR[spot.kind] || FLAVOR.chest, spot);
+      const FL = e ? e.FLAVOR : FLAVOR, t = pickBy(FL[spot.kind] || FL.chest, spot);
+      if (e) return t.replace('{owner}', owner ? owner.name : 'the owner').replace('{era}', C.era.id === 'taisho' ? 'Taishō' : 'Shōwa').replace('{np}', MMG.eraText(C.era, 'newspaper'));
       return t.replace('{owner}', owner ? owner.name : '主人').replace('{era}', C.era.name.replace(/[一二三四五六七八九十]+年$/, '')).replace('{np}', C.era.newspaper);
     },
     /* 门的描写随案情变化 */
     doorText(C, spot) {
       const d = spot.door, crime = C.crimeRoom.id;
       const isCrime = d && d.link && (d.link.a === crime || d.link.b === crime);
+      if (isCrime && C.brokenDoor && C.discovered && SE()) return pickBy(SE().BROKEN, spot);
       if (isCrime && C.brokenDoor && C.discovered) return pickBy(['门闩被撞断了，木屑散落在门槛上，断口还很新。锁舌仍然卡在锁扣里，可见这扇门的确是从里面锁上的。', '门板被撞得变了形，铰链上松脱了一颗螺丝，门闩的木头断面上还露着新鲜的白茬。'], spot);
       return S.flavor(C, spot);
     },

@@ -92,7 +92,9 @@ window.MMG = window.MMG || {};
     const cul = new Set((g.culprits || []).map(p => p.name));
     const pool = C.suspects.filter(p => !cul.has(p.name) && p !== C.V && p !== C.victim2 && p.name !== ctx.S1);
     const r = MMG.rng(C.seed + '|incX');
-    const X = pool.length ? pool[r.int(pool.length)].name : (C.suspects.find(p => !cul.has(p.name) && p !== C.V) || C.W).name;
+    const Xp = pool.length ? pool[r.int(pool.length)] : (C.suspects.find(p => !cul.has(p.name) && p !== C.V) || C.W);
+    const X = Xp.name;
+    C.incX = Xp.pid; // 英文版按同一个人改写
     const vars = Object.assign({}, ctx, { X });
     g.tricks.forEach(t => {
       const rep = INCIDENT[t.id], tt = (MM.TRICKS || []).find(x => x.id === t.id);
@@ -110,25 +112,29 @@ window.MMG = window.MMG || {};
   MMG.makeCase = function (locId, detId, seedIn) {
     const loc = MMG.LOC[locId];
     let seed = seedIn || MM.newSeed();
-    let gen, tries = 0;
+    let gen, tries = 0, opts = null;
     const rngF = MMG.rng(seed + '|game');
     const flavor = rngF.chance(.55) ? rngF.pick(GAME_FLAVORS.filter(f => fits('flavor', f, locId))) : null;
     do {
       const s = tries ? seed + '~' + tries : seed;
-      gen = MM.generate({ seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false });
+      opts = { seed: s, lang: 'zh', setting: locId, detective: detId, cats: GAME_CATS, flavors: flavor ? [flavor] : [], flavorRandom: 0, challenge: true, names: 'jp', strict: false };
+      gen = MM.generate(opts);
       tries++;
     } while ((BAD_CORE.has(gen.core.id) || gen.culpritRule === 'detective' || gen.culpritRule === 'watson' || incoherent(gen) ||
       gen.tricks.some(t => !fits('trick', t.id, locId) || NO_TRICK.has(t.id)) || !fits('motive', gen.motive.id, locId) || unstageable(gen, locId)) && tries < 60);
     const rng = MMG.rng(seed + '|world');
     const era = MMG.ERAS[rng.pick(['taisho', 'showa', 'showa', 'postwar'])];
-    const C = { seed, gen, loc, era, rng, flavor };
+    const C = { seed, gen, loc, era, rng, flavor, genOpts: opts };
+    // 英文版：逻辑仍然按中文文本走（线索落位、改写都解析中文），英文只用于显示；各处另存一份 *En，l10n.js 在最后换上
+    if (MMG.lang === 'en') C.genEn = MM.generate(Object.assign({}, opts, { lang: 'en' }));
     castPeople(C);
     planRooms(C);
     planClues(C);
     planTimeline(C);
     // 剧情加工：嫌疑均衡、转折、口封じ、栽赃、昼夜与多日的日程
     // 日式的舞台客房里没有壁炉，烧信的是火钵（MM.SECRETS[7] 的提示）
-    if (C.loc.style === 'jp') C.clues.forEach(c => { if (c.src === 'secret') c.text = c.text.replace(/的壁炉里/g, '的火钵里'); });
+    if (C.loc.style === 'jp') C.clues.forEach(c => { if (c.src === 'secret') { c.text = c.text.replace(/的壁炉里/g, '的火钵里'); if (c.textEn) c.textEn = MMG.enHibachi(c.textEn); } });
+    if (C.loc.style === 'jp') C.people.forEach(p => { if (p.en && p.en.secret) p.en.secret.h = MMG.enHibachi(p.en.secret.h); });
     if (MMG.plot) MMG.plot.plan(C);
     return C;
   };
@@ -186,6 +192,17 @@ window.MMG = window.MMG || {};
       p.look.accessory = acc;
     });
     C.people = people; C.byPid = {}; people.forEach(p => { C.byPid[p.pid] = p; });
+    if (C.genEn) {
+      const e = C.genEn, by = {};
+      [e.victim, ...e.suspects, e.official, e.W, e.D].filter(Boolean).forEach(x => { by[x.key] = x; });
+      people.forEach(p => {
+        const x = by[p.pid]; if (!x) return;
+        p.en = { name: x.name, role: x.role, rel: x.rel || '', secret: x.secret ? { s: x.secret.s, h: x.secret.h } : null, nick: x.nick };
+      });
+      V.en.role = e.victim.rel || V.en.role; V.en.rel = e.victim.rel;
+      W.en.role = e.watsonType.r; W.en.rel = e.watsonType.d;
+      D.en.role = e.detective.title;
+    }
     C.V = V; C.W = W; C.D = D;
     C.suspects = people.filter(p => p.kind === 'suspect' || p.kind === 'official');
     C.culpritPids = people.filter(p => p.isCulprit).map(p => p.pid);
@@ -275,8 +292,9 @@ window.MMG = window.MMG || {};
   const BEDROOM_KINDS = new Set(['guestEnd', 'ryokanRoom', 'hanare']);
   function planRooms(C) {
     const g = C.gen, loc = C.loc, set = MM.SETTINGS.find(s => s.id === loc.id);
-    const special = set.rooms.map((name, i) => ({ id: 'sp' + i, name, kind: loc.kinds[i], idx: i }));
-    const commons = set.common.map((name, i) => ({ id: 'cm' + i, name, kind: loc.commonKinds[i], idx: i }));
+    const setEn = C.genEn ? MM.lib('en').SETTINGS.find(s => s.id === loc.id) : null;
+    const special = set.rooms.map((name, i) => ({ id: 'sp' + i, name, kind: loc.kinds[i], idx: i, en: setEn ? MMG.roomEn(setEn.rooms[i]) : null }));
+    const commons = set.common.map((name, i) => ({ id: 'cm' + i, name, kind: loc.commonKinds[i], idx: i, en: setEn ? MMG.roomEn(setEn.common[i]) : null }));
     const all = special.concat(commons);
     const find = name => all.find(r => r.name === name);
     const crime = find(g.ctx.R) || special[0];
@@ -286,7 +304,7 @@ window.MMG = window.MMG || {};
     const guests = [];
     // 被害者的房间
     if (BEDROOM_KINDS.has(crime.kind)) { C.V.roomId = crime.id; crime.owner = 'V'; }
-    else { guests.push({ id: 'gr_V', kind: loc.id === 'village' ? 'tatami' : loc.id === 'onsen' ? 'ryokanRoom' : 'master', owner: 'V', name: T('roomOf', { n: C.V.name }) }); C.V.roomId = 'gr_V'; }
+    else { guests.push({ id: 'gr_V', kind: loc.id === 'village' ? 'tatami' : loc.id === 'onsen' ? 'ryokanRoom' : 'master', owner: 'V', name: T('roomOf', { n: C.V.name }), en: MMG.guestRoomEn(C.V) }); C.V.roomId = 'gr_V'; }
     // 若犯罪现场之外还有“可住”的特殊房间（例如另一间「雪」之间），分给第一位客人
     const spareBeds = special.filter(r => BEDROOM_KINDS.has(r.kind) && !r.owner);
     C.people.forEach(p => {
@@ -295,21 +313,21 @@ window.MMG = window.MMG || {};
       const spare = spareBeds.shift();
       if (spare) { spare.owner = p.pid; p.roomId = spare.id; return; }
       const kind = p.servant ? (loc.style === 'jp' ? 'tatami' : 'servant') : guestKind;
-      guests.push({ id: 'gr_' + p.pid, kind, owner: p.pid, name: T('roomOf', { n: p.name }) });
+      guests.push({ id: 'gr_' + p.pid, kind, owner: p.pid, name: T('roomOf', { n: p.name }), en: MMG.guestRoomEn(p) });
       p.roomId = 'gr_' + p.pid;
     });
-    guests.push({ id: 'gr_D', kind: guestKind, owner: 'D', name: T('roomDet') });
+    guests.push({ id: 'gr_D', kind: guestKind, owner: 'D', name: T('roomDet'), en: MMG.guestRoomEn(null) });
     C.D.roomId = 'gr_D';
     // 旅馆客房以汉字命名
     if (loc.id === 'onsen') {
       const names = ['「花」之间', '「风」之间', '「星」之间', '「鸟」之间', '「松」之间', '「竹」之间', '「梅」之间', '「山」之间', '「川」之间', '「萩」之间'];
-      guests.forEach((gr, i) => { gr.label = names[i % names.length]; gr.name = gr.label + '（' + gr.name + '）'; });
+      guests.forEach((gr, i) => { gr.label = names[i % names.length]; gr.name = gr.label + '（' + gr.name + '）'; if (gr.en) gr.en = MMG.ryokanRoomEn(i, gr.en); });
     }
     C.plan = {
       seed: C.seed, rng: MMG.rng(C.seed + '|arch'), era: C.era, special, commons, guests,
       byKind: {}, crimeId: crime.id, secondId: second.id, people: C.people, tricks: g.tricks.map(t => t.id), ground: g.ctx.GROUND,
       placeIdx: set.places.indexOf(g.ctx.PF) >= 0 ? set.places.indexOf(g.ctx.PF) : MM.SETTINGS.find(s => s.id === loc.id).places.findIndex(p => g.ctx.PF.indexOf(p) === 0 || p.indexOf(g.ctx.P) >= 0),
-      itemsX: set.items, X: g.ctx.X
+      itemsX: set.items, itemsXEn: C.genEn ? MM.lib('en').SETTINGS.find(s => s.id === loc.id).items : null, X: g.ctx.X
     };
     special.forEach(r => { C.plan.byKind[r.kind] = C.plan.byKind[r.kind] || r; });
     C.plan.ctxByRoom = {};
@@ -367,6 +385,7 @@ window.MMG = window.MMG || {};
     C.clues = g.clues.map(cl => {
       const text = cl.text;
       const c = { no: cl.no, text, kind: cl.kind, src: cl.src, who: cl.who, found: false, mark: false, explained: false };
+      if (C.genEn) { const e = C.genEn.clues.find(x => x.no === cl.no); c.textEn = e ? e.text : text; }
       let place = null;
       const sh = shapeOf(text);
       /* 1. 秘密（红鲱鱼） */
@@ -449,10 +468,12 @@ window.MMG = window.MMG || {};
     C.dinnerTime = 19 * 60;
     // 与案情无关的风味前提不写进序章
     const drop = new Set((g.flavors || []).filter(fl => fl.premise && !(PREMISE_KEEP[fl.id] && PREMISE_KEEP[fl.id](g))).map(fl => MM.fill(fl.premise, ctx)));
-    const pro = g.chapters[0].paras.filter(p => !drop.has(p));
+    const keep = g.chapters[0].paras.map((p, i) => i).filter(i => !drop.has(g.chapters[0].paras[i]));
+    const pro = keep.map(i => g.chapters[0].paras[i]);
     const set = MM.SETTINGS.find(s => s.id === C.loc.id);
     const ci = pro.findIndex(p => set.closure.some(c => p.indexOf(c) >= 0) || /^当晚/.test(p));
     C.closurePara = ci >= 0 ? pro.splice(ci, 1)[0] : '';
+    C.proIdx = keep.filter((x, k) => k !== ci); C.closeIdx = ci >= 0 ? keep[ci] : -1; // 英文版按同样的下标取段落
     C.prologue = pro;
     C.incident = incident;
     C.method = ((g.chapters.find(c => c.key === 'investigation') || { paras: [] }).paras[0]) || '';

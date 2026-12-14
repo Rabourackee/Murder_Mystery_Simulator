@@ -3,6 +3,7 @@
   "private": true,
   "description": "Honkaku Trick Atelier + Honkaku Casebook 3D. Build-free static apps; this file only holds dev scripts (no dependencies; npm run package downloads its build tools into tools/.pkg-cache).",
   "scripts": {
+    "perf": "node tools/perfprobe.mjs",
     "zcheck": "node tools/zcheck.mjs",
     "zcheck:update": "node tools/zcheck.mjs --update-baseline",
     "package": "node tools/package.mjs",

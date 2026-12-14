@@ -29,12 +29,13 @@ window.MMG = window.MMG || {};
     }
     return MMG.renderPortrait(PR.r, PR.s, PR.c, look, gender);
   };
-  MMG.fmtDay = m => { const d = Math.floor(m / DAY) + 1; return (T('dayN')[d] || ('第' + d + '日')) + ' ' + MMG.fmtClock(m); };
+  MMG.fmtDay = m => { const d = Math.floor(m / DAY) + 1; return (T('dayN')[d] || T('eng.dayN', { d })) + ' ' + MMG.fmtClock(m); };
 
   /* ================= 游戏 ================= */
   class Game {
     async start(locId, detId, seed) {
       this.locId = locId; this.detId = detId;
+      if (!this._resuming) MMG.ach && MMG.ach.event('start');
       $('title').classList.add('hidden');
       $('loading').classList.remove('hidden');
       const msgs = T('loading'); let mi = 0;
@@ -191,7 +192,7 @@ window.MMG = window.MMG || {};
       w.forceRoof = true;
       this.music('arrival');
       this.log(C.gen.chapters[0].title, C.gen.chapters[0].sub);
-      const cards = [{ ch: C.gen.genre, sub: '『' + C.gen.title + '』', text: T('cine.arriveTitle', { era: C.era.name, PF: ctx.PF }), center: true }];
+      const cards = [{ ch: C.gen.genre, sub: MMG.bookTitle(C.gen.title), text: T('cine.arriveTitle', { era: C.era.name, PF: ctx.PF }), center: true }];
       const D = MMG.dlg, nar = MMG.narr ? MMG.narr.introCards(this) : [];
       if (nar.length) {
         // 邀请函 → 序章 → 路上与到达（完整的一场戏）
@@ -205,7 +206,7 @@ window.MMG = window.MMG || {};
         C.prologue.forEach(t => { cards.push({ text: t }); this.logp(t); });
         if (arr[1]) { cards.push(arr[1]); this.logp(arr[1].log); }
         const wl = D.watsonArrive(C);
-        cards.push(D.sayCard(C.W, wl)); this.logp(C.W.name + '：“' + wl + '”');
+        cards.push(D.sayCard(C.W, wl)); this.logp(C.W.name + MMG.colonQ() + wl + '”');
       }
       await UI().cine(cards);
       await this.flushTextures();
@@ -361,12 +362,12 @@ window.MMG = window.MMG || {};
       let obj = '';
       if (ph === 'arrival') {
         obj = this.objArrival();
-      } else if (ph === 'day') obj = this.vRetired ? T('obj.dayRetire', { V: C.V.name, room: C.crimeRoom.name }) : T('obj.day', { V: C.V.name, room: C.crimeRoom.name });
+      } else if (ph === 'day') obj = this.vRetired ? T('obj.dayRetire', { V: C.V.name, room: MMG.roomProse(C.crimeRoom) }) : T('obj.day', { V: C.V.name, room: MMG.roomProse(C.crimeRoom) });
       else if (ph === 'investigate') {
         const tw = C.twists.witness;
         const n = this.clueTotal();
         if (tw && tw.state === 'asked') obj = T('obj.meetW', { time: MMG.fmtClock(tw.time), n: C.byPid[tw.pid].name, room: (kit.roomById[tw.room] || {}).name || '' });
-        else obj = this.dawnWarned ? (this.isNightNow() ? T('obj.dawn') : T('obj.dawnDay')) : this.accuseOn ? T('obj.investReady') + ' （' + this.foundN + '/' + n + '）' : T('obj.invest', { n: this.foundN, m: n });
+        else obj = this.dawnWarned ? (this.isNightNow() ? T('obj.dawn') : T('obj.dawnDay')) : this.accuseOn ? T('obj.investReady') + (MMG.lang === 'en' ? ' (' + this.foundN + '/' + n + ')' : ' （' + this.foundN + '/' + n + '）') : T('obj.invest', { n: this.foundN, m: n });
         if (C.schedule === 'multi' && !C.secondDone && !this.dawnWarned) obj += ' · ' + T('obj.night2', { time: MMG.fmtClock(C.night2) });
       }
       UI().hud({ place: C.era.name + ' · ' + C.gen.ctx.PF, phase: T('phase.' + ph), obj, clock: MMG.fmtDay(this.minutes) });
@@ -454,8 +455,8 @@ window.MMG = window.MMG || {};
           UI()._onClose = null; UI().closeModal();
           const r = MMG.reactToEvidence(C, p, c);
           if (r.shaken) p.ch.setPose('shock'), setTimeout(() => p.ch.setPose('idle'), 1400);
-          let note = r.confess ? T('nb.explained') + '：No.' + c.no : null;
-          if (r.claim) note = T('claim.tag') + '：No.' + c.no + (C.byPid[c.claim.witness] && C.byPid[c.claim.witness].alive ? '' : ' · ' + T('claim.dead'));
+          let note = r.confess ? T('nb.explained') + MMG.colon() + 'No.' + c.no : null;
+          if (r.claim) note = T('claim.tag') + MMG.colon() + 'No.' + c.no + (C.byPid[c.claim.witness] && C.byPid[c.claim.witness].alive ? '' : ' · ' + T('claim.dead'));
           await this.line(p, r.text, note);
           this.spend(3); back();
         },
@@ -481,15 +482,15 @@ window.MMG = window.MMG || {};
       const C = this.C, kit = this.world.kit;
       if (!C.discovered) return T('watson.arrive')[1];
       const pend = C.clues.find(c => c.claimed && c.claim && !c.claim.result && C.byPid[c.claim.witness] && C.byPid[c.claim.witness].alive);
-      if (pend && Math.random() < .5) return `${C.byPid[pend.claim.by].name}说的那件事，我们是不是该去问问${C.byPid[pend.claim.witness].name}？`;
+      if (pend && Math.random() < .5) return T('eng.watsonClaim', { a: C.byPid[pend.claim.by].name, b: C.byPid[pend.claim.witness].name });
       const un = C.clues.filter(c => !c.found && !c.late);
       if (!un.length) return T('watson.hintDone');
       const c = un[Math.floor(Math.random() * un.length)];
       if (c.place.type === 'body') return T('watson.hintBody');
       if (c.place.type === 'testimony' || c.place.type === 'observe') return T('watson.hintTalk', { n: C.byPid[c.place.pid].name });
       const r = kit.roomById[c.place.room];
-      if (c.spot) return `${r ? r.name : ''}的${c.spot.label}……我们是不是还没仔细翻过？`;
-      return T('watson.hint', { room: r ? r.name : T('outside') });
+      if (c.spot) return T('eng.watsonSpot', { place: MMG.placeOf(r, c.spot) });
+      return T('watson.hint', { room: r ? MMG.roomProse(r) : T('outside') });
     }
     spend(m) { this.minutes += UI().dlgActive ? m * .5 : m; } // 对话中时钟本来就在走，额外消耗减半
     /* 侧边栏：快进时间（到达：30 分钟 / 白昼：到午后 / 多日调查：到入夜） */
@@ -513,6 +514,7 @@ window.MMG = window.MMG || {};
     /* ================= 调查 ================= */
     findClue(c, src) {
       if (c.found) return false;
+      if (MMG.lang === 'en' && src) src = MMG.capFirst(src); // 英文：来源标签（“the wardrobe (Study)”）首字母大写
       const C = this.C;
       c.found = true; c.foundOrder = ++this.foundN; c.srcLabel = src || c.srcLabel;
       if (c.obj) c.obj.userData.sparkle.visible = false;
@@ -543,7 +545,7 @@ window.MMG = window.MMG || {};
     async searchSpot(s) {
       const C = this.C, w = this.world;
       const room = s.room;
-      UI().dlgOpen({ name: C.D.name, role: s.label + (room ? ' · ' + room.name : ''), met: true, alive: true }, this.portraits.D);
+      UI().dlgOpen({ name: C.D.name, role: MMG.capFirst(s.label) + (room ? ' · ' + room.name : ''), met: true, alive: true }, this.portraits.D);
       MMG.audio.search(s.kind);
       MMG.search.animate(w, s);
       if (w.view === 'tp') w.player.ch.setPose(s.y < .5 || s.low ? 'crouch' : 'reach');
@@ -562,7 +564,7 @@ window.MMG = window.MMG || {};
       const first = !s.searched;
       s.searched = Math.max(1, s.searched);
       this.spend(first ? 2 : 1);
-      const src = s.label + (room ? '（' + room.name + '）' : '');
+      const src = MMG.lang === 'en' ? MMG.capFirst(s.label) + (room ? ' (' + room.name + ')' : '') : s.label + (room ? '（' + room.name + '）' : '');
       const vis = s.clues.filter(c => !c.found && !c.deep);
       if (vis.length) for (const c of vis) { await UI().say(T('search.found', { n: s.label }), esc(c.text)); this.findClue(c, src); }
       else await UI().say(s.kind === 'door' ? MMG.search.doorText(C, s) : MMG.search.flavor(C, s));
@@ -598,7 +600,7 @@ window.MMG = window.MMG || {};
         const dl = Dg.detLine(C, 'body'); if (dl) await UI().say(dl, p === C.V ? esc(MM.fill(T('bodyWeapon'), C.gen.ctx)) : null);
         else if (p === C.V) await UI().say(MM.fill(T('bodyWeapon'), C.gen.ctx));
       } else await UI().say(T('bodyIntro', { n: p.name }) + (p === C.V ? ' ' + MM.fill(T('bodyWeapon'), C.gen.ctx) : ''));
-      for (const c of cl) { await UI().say(c.src === 'dying' && c.late ? T('twist.dmFound') + '……' : '你蹲下来，仔细检查……', esc(c.text)); this.findClue(c, T('src.body', { n: p.name })); }
+      for (const c of cl) { await UI().say(c.src === 'dying' && c.late ? T('twist.dmFound') + MMG.ell() : T('eng.crouchCheck'), esc(c.text)); this.findClue(c, T('src.body', { n: p.name })); }
       if (!cl.length && p.examined) await UI().say(T('bodyNothing'));
       p.examined = true;
       this.spend(3);
@@ -658,8 +660,8 @@ window.MMG = window.MMG || {};
         if (!un.length) { UI().toast(T('insight.foreshadowNone')); return; }
         if (!this.useOne()) return;
         const c = un[Math.floor(Math.random() * un.length)]; c.hinted = true;
-        const where = (w.kit.roomById[c.place.room] || {}).name || T('outside');
-        UI().toast(T('insight.foreshadow', { room: where + (c.spot ? '的' + c.spot.label : '') }), 'clue', 6000);
+        const rr = w.kit.roomById[c.place.room];
+        UI().toast(T('insight.foreshadow', { room: rr ? MMG.placeOf(rr, c.spot) : T('outside') }), 'clue', 6000);
         return;
       }
       if (d === 'marple') {
@@ -690,7 +692,7 @@ window.MMG = window.MMG || {};
         await UI().say(txt);
       } else if (d === 'priest') {
         if (p.isCulprit) { p.shaken = true; await UI().say(T('insight.confessCulprit', { n: p.name })); }
-        else if (p.secret) { p.confessed = true; if (p.secretClue) C.clueByNo[p.secretClue].explained = true; await this.line(p, `……神父大人，我坦白。我${p.secret.s}。`); }
+        else if (p.secret) { p.confessed = true; if (p.secretClue) C.clueByNo[p.secretClue].explained = true; await this.line(p, T('eng.priestConfess', { s: p.secret.s })); }
         else await UI().say(T('insight.confessNone', { n: p.name }));
       } else if (d === 'thief') {
         const ob = (p.observe || []).map(n => C.clueByNo[n]).find(c => c && !c.found);
@@ -749,7 +751,7 @@ window.MMG = window.MMG || {};
       if (C.closurePara) this.logp(C.closurePara);
       const react = (MMG.narr && MMG.narr.closureCards(this)) || MMG.dlg.closureCards(C);
       react.forEach(cd => this.logp(cd.log));
-      await UI().cine([{ ch: '', sub: '', text: C.closurePara || '……', center: true }].concat(react));
+      await UI().cine([{ ch: '', sub: '', text: C.closurePara || MMG.ell(), center: true }].concat(react));
       await this.night();
     }
     async night() {
@@ -771,7 +773,7 @@ window.MMG = window.MMG || {};
         { black: true, sub: T('cine.nightSub'), text: nc[0].text },
         { black: true, text: nc[1].text },
         { black: true, ch: MMG.fmtClock(C.t2), text: T('cine.heard', { t: C.gen.ctx.T2, s: snd }), fx: () => MMG.audio.thunder(.3) },
-        { black: true, text: '……', auto: 1800 }
+        { black: true, text: MMG.ell(), auto: 1800 }
       ].concat(C.morning ? [{ black: true, ch: MMG.fmtClock(C.tFind), text: T('cine.morningAfter'), auto: 2600 }] : [])); // 一夜过去，天亮以后才发现
       await this.discovery();
     }
@@ -818,12 +820,12 @@ window.MMG = window.MMG || {};
       const sus = C.suspects.filter(p => p.alive);
       const say = (p, t) => ({ html: `<b style="color:var(--gold)">${esc(p.name)}</b><br>“${esc(t)}”`, fx: () => { p.ch.talk = 3; } });
       this.log(T('cine.morningTitle'), din.name);
-      const vv = Dg.vars(C, C.V, { room: din.name, common: (kit.roomById[C.plan.spawn.gather] || {}).name || '' });
+      const vv = Dg.vars(C, C.V, { room: MMG.roomProse(din), common: (kit.roomById[C.plan.spawn.gather] || {}).name || '' });
       const cards = [
         { ch: T('cine.morningTitle'), sub: MMG.fmtClock(this.minutes), text: Dg.pick(C, 'night.breakfast', { vars: vv }), center: true },
         say(C.V, Dg.pick(C, 'motive.' + C.motiveKey + '.hook', { who: C.V, salt: 'hook', vars: vv })),
         Dg.sayCard(sus[0] || C.W, Dg.pick(C, Dg.rp(sus[0] || C.W, 'bark'), { who: sus[0] || C.W, vars: Dg.vars(C, sus[0] || C.W) })),
-        say(C.V, C.retime ? C.retime(T('cine.retire', { room: C.crimeRoom.name })) : T('cine.retire', { room: C.crimeRoom.name })),
+        say(C.V, C.retime ? C.retime(T('cine.retire', { room: MMG.roomProse(C.crimeRoom) })) : T('cine.retire', { room: MMG.roomProse(C.crimeRoom) })),
         { text: Dg.pick(C, 'night.day', { vars: vv }) }
       ];
       cards.forEach(cd => { if (cd.html) this.logp(cd.html.replace(/<[^>]+>/g, '')); });
@@ -838,7 +840,7 @@ window.MMG = window.MMG || {};
       w.endCine();
       this.wanderT = 6;
       this.updateHud();
-      UI().toast(T('obj.day', { V: C.V.name, room: C.crimeRoom.name }), '', 5000);
+      UI().toast(T('obj.day', { V: C.V.name, room: MMG.roomProse(C.crimeRoom) }), '', 5000);
     }
     tickDay(room) {
       const C = this.C, w = this.world, kit = w.kit, crime = kit.roomById[C.crimeRoom.id];
@@ -852,7 +854,7 @@ window.MMG = window.MMG || {};
           });
         }
         if (room && room.id === crime.id) { const l = crime.links.find(l => l.b !== '@ext') || crime.links[0]; if (l) { const s = MMG.pip(l.x + l.nx * .8, l.z + l.nz * .8, crime.poly) ? -1 : 1; w.player.place(l.x + l.nx * s * 1.2, l.z + l.nz * s * 1.2, null, crime.y); } }
-        UI().toast(`<b>${esc(C.V.name)}</b>：“${esc(C.retime ? C.retime(T('cine.retire', { room: crime.name })) : T('cine.retire', { room: crime.name }))}”`, '', 6000);
+        UI().toast(`<b>${esc(C.V.name)}</b>${MMG.lang === "en" ? ": “" : "：“"}${esc(C.retime ? C.retime(T('cine.retire', { room: MMG.roomProse(crime) })) : T('cine.retire', { room: MMG.roomProse(crime) }))}”`, '', 6000);
         this.updateHud();
       }
       if (!this.dayHeard && this.minutes >= C.t2) {
@@ -1010,11 +1012,11 @@ window.MMG = window.MMG || {};
       const C = this.C, w = this.world, kit = w.kit, p = C.victim2;
       if (!p || !p.alive) { C.secondDone = true; return; }
       C.secondDone = true; this.lock = true;
-      await UI().cine([{ black: true, text: '……', auto: 1500 }]);
+      await UI().cine([{ black: true, text: MMG.ell(), auto: 1500 }]);
       const at = this.killPerson(p, C.secondRoom.id);
       const t2 = C.gen.chapters.find(c => c.key === 'second');
       this.log(t2 ? t2.title : T('cine.secondTitle'));
-      const paras = C.secondParas || [MM.fill('{V2}在{R2}被发现时，已经没有了呼吸。', C.gen.ctx)];
+      const paras = C.secondParas || [MM.fill(T('plot.secondFound'), C.gen.ctx)];
       await this.showDeath(p, at, [{ ch: T('cine.secondTitle'), text: '', center: true, auto: 1500 }].concat(paras.map(t => ({ text: t })), MMG.dlg.secondReact(C, p)));
     }
     /* 多日：第二夜 → 第三日清晨 */
@@ -1026,7 +1028,7 @@ window.MMG = window.MMG || {};
       C.people.forEach(p => { if (p.alive && p.kind !== 'detective') { p.hold = false; this.placeAt(p, kit.roomById[p.roomId] ? p.roomId : C.plan.spawn.gather, []); } });
       this.placeAt(C.D, 'gr_D', []); C.W.npc.place(C.D.npc.pos.x + .8, C.D.npc.pos.z + .5, null, C.D.npc.pos.y); C.W.npc.unstick();
       this.applyWeather(.9, .8);
-      await UI().cine([{ black: true, ch: T('cine.night2Title'), sub: MMG.fmtDay(this.minutes), text: T('cine.night2') }, { black: true, text: '……', auto: 1800, fx: () => MMG.audio.thunder(.4) }]);
+      await UI().cine([{ black: true, ch: T('cine.night2Title'), sub: MMG.fmtDay(this.minutes), text: T('cine.night2') }, { black: true, text: MMG.ell(), auto: 1800, fx: () => MMG.audio.thunder(.4) }]);
       this.minutes = C.day3;
       this.applyWeather(.45, .35);
       const p = C.victim2;
@@ -1036,7 +1038,7 @@ window.MMG = window.MMG || {};
         C.D.npc.place(at.x + 1.3, at.z + 1.1, null, at.room.y); C.D.npc.unstick();
         const t2 = C.gen.chapters.find(c => c.key === 'second');
         this.log(t2 ? t2.title : T('cine.secondTitle'));
-        const paras = C.secondParas || [MM.fill('{V2}在{R2}被发现时，已经没有了呼吸。', C.gen.ctx)];
+        const paras = C.secondParas || [MM.fill(T('plot.secondFound'), C.gen.ctx)];
         await this.showDeath(p, at, [{ ch: T('cine.day3Title'), sub: MMG.fmtDay(this.minutes), text: T('cine.day3'), center: true }].concat(paras.map(t => ({ text: t })), MMG.dlg.secondReact(C, p)));
         this.scatter();
       } else { this.lock = false; }
@@ -1055,8 +1057,8 @@ window.MMG = window.MMG || {};
       const cu = C.people.find(x => x.isCulprit && x.alive && x.kind !== 'victim');
       const pr = w.playerRoom;
       tw.overheard = !!(cu && (cu.npc.room() === pr || cu.npc.pos.distanceTo(w.player.pos) < 7));
-      await this.line(p, T('twist.meetAsk', { time: MMG.fmtClock(tw.time), room: kit.roomById[tw.room].name }));
-      UI().toast(T('obj.meetW', { time: MMG.fmtClock(tw.time), n: p.name, room: kit.roomById[tw.room].name }), 'clue', 6000);
+      await this.line(p, T('twist.meetAsk', { time: MMG.fmtClock(tw.time), room: MMG.roomProse(kit.roomById[tw.room]) }));
+      UI().toast(T('obj.meetW', { time: MMG.fmtClock(tw.time), n: p.name, room: MMG.roomProse(kit.roomById[tw.room]) }), 'clue', 6000);
       this.updateHud();
     }
     tickWitness(room) {
@@ -1078,7 +1080,8 @@ window.MMG = window.MMG || {};
       this.talkCam(p); UI().dlgOpen(p, this.portraits[p.pid]); p.busy = true;
       await this.line(p, T('twist.meetGive', { t: C.gen.ctx.T2 }));
       const c = this.addClue(tw.clueText, 'true', 'witness', { type: 'testimony', pid: p.pid });
-      await this.line(p, '……', esc(c.text) + ' ' + T('testimonyNote'));
+      MMG.ach && MMG.ach.event('wsaved');
+      await this.line(p, MMG.ell(), esc(c.text) + ' ' + T('testimonyNote'));
       this.findClue(c, T('src.testimony', { n: p.name }));
       UI().options([{ label: T('topics.bye'), fn: () => this.endTalk(p) }]);
     }
@@ -1090,7 +1093,7 @@ window.MMG = window.MMG || {};
       this.log(T('twist.deadTitle'));
       await this.showDeath(p, at, [
         { ch: T('twist.deadTitle'), sub: MMG.fmtDay(this.minutes), text: '', center: true, auto: 1500 },
-        { text: early ? T('twist.deadText', { n: p.name, room: at.room.name }) : T('twist.deadLate', { n: p.name, room: at.room.name }) },
+        { text: early ? T('twist.deadText', { n: p.name, room: MMG.roomProse(at.room) }) : T('twist.deadLate', { n: p.name, room: MMG.roomProse(at.room) }) },
         { text: MMG.dlg.pick(C, 'events.witnessReact', { vars: { n: p.name } }) }
       ]);
     }
@@ -1110,9 +1113,9 @@ window.MMG = window.MMG || {};
         { ch: T('twist.frameTitle'), text: '', center: true, auto: 1400 },
         { html: `<b style="color:var(--gold)">${esc(C.W.name)}</b><br>“${esc(T('twist.frameW', { n: F.name, Wcall: C.wcall }))}”` },
         MMG.dlg.sayCard(F, MMG.dlg.pick(C, 'events.frameProtest', { who: F, vars: MMG.dlg.vars(C, F) })),
-        { text: T('twist.frameLock', { n: F.name, room: store.name }) }
+        { text: T('twist.frameLock', { n: F.name, room: MMG.roomProse(store) }) }
       ]);
-      this.logp(T('twist.frameLock', { n: F.name, room: store.name }));
+      this.logp(T('twist.frameLock', { n: F.name, room: MMG.roomProse(store) }));
       this.lock = false;
     }
     releaseFramed(msg) {
@@ -1154,7 +1157,7 @@ window.MMG = window.MMG || {};
       w.cineCam({ from: new THREE.Vector3(cx + 3, g.y + 3.2, cz + 4.5), to: new THREE.Vector3(cx - 2.5, g.y + 2.4, cz + 4), look: new THREE.Vector3(cx, g.y + 1.2, cz - .4), dur: 12 });
       const cards = [];
       if (forced) cards.push({ ch: T('cine.dawnTitle'), text: this.isNightNow() ? T('cine.dawnText') : T('cine.dawnDay'), center: true });
-      cards.push({ ch: T('cine.reveal'), text: T('cine.gather', { D: C.D.name, room: g.name }) });
+      cards.push({ ch: T('cine.reveal'), text: T('cine.gather', { D: C.D.name, room: MMG.roomProse(g) }) });
       MMG.dlg.gatherCards(C, g).forEach(cd => { if (cd.text !== '') cards.push(cd); });
       cards.push({ ch: T('accuse.challenge'), sub: '', text: T('accuse.chText'), center: true });
       await UI().cine(cards);
@@ -1177,14 +1180,14 @@ window.MMG = window.MMG || {};
       const nameOfC = v => v === 'all' ? T('accuse.all') : C.byPid[v.slice(2)] ? C.byPid[v.slice(2)].name : '';
       const names = {
         culprit: nameOfC(st.culprit), evidence: 'No.' + st.evidence.slice(2),
-        method: (MM.TRICKS.find(t => 't:' + t.id === st.method) || {}).name, motive: (MM.MOTIVES.find(m => 'm:' + m.id === st.motive) || {}).name
+        method: (MMG.ML().TRICKS.find(t => 't:' + t.id === st.method) || {}).name, motive: (MMG.ML().MOTIVES.find(m => 'm:' + m.id === st.motive) || {}).name
       };
       const accused = st.culprit.startsWith('p:') ? C.byPid[st.culprit.slice(2)] : null;
       const realC = C.people.filter(p => p.isCulprit && p.alive && p.kind !== 'detective');
       C.D.npc.ch.setPose('point');
       if (accused && accused.alive && accused.npc) { const a = C.D.npc.pos, b = accused.npc.pos; C.D.npc.face = Math.atan2(b.x - a.x, b.z - a.z); }
       const cards = [];
-      (g.falseSolutions || []).forEach((f, i) => { cards.push({ ch: T('verdict.falseSol', { n: i + 1, by: f.by }), text: `“凶手是${f.accused}。”${f.reason}` }); cards.push({ ch: T('verdict.falseRef'), text: f.refute }); });
+      (g.falseSolutions || []).forEach((f, i) => { cards.push({ ch: T('verdict.falseSol', { n: i + 1, by: f.by }), text: T('eng.falseSol', { a: f.accused, r: f.reason }) }); cards.push({ ch: T('verdict.falseRef'), text: f.refute }); });
       cards.push({ ch: T('verdict.yours'), sub: names.culprit, text: '', center: true, fx: () => { if (accused && accused.npc && accused.alive) accused.npc.ch.setPose('shock'); MMG.audio.sting(); } });
       if (!ok.culprit) {
         MMG.dlg.wrongAccuseCards(C, accused).forEach(cd => cards.push(cd));
@@ -1193,8 +1196,8 @@ window.MMG = window.MMG || {};
       cards.push({ ch: T('verdict.culprit'), sub: g.solution.culprit, text: '', center: true, fx: () => { realC.forEach(p => { p.npc.ch.setPose('collapse'); }); if (realC[0]) { const b = realC[0].npc.pos; w.cineCam({ from: w.camera.position.clone(), to: new THREE.Vector3(b.x + 1.6, b.y + 1.6, b.z + 1.8), look: new THREE.Vector3(b.x, b.y + .8, b.z), dur: 3, focus: b }); } } });
       // 揭示本作的转折
       const tw = C.twists.witness, fr = C.twists.frame;
-      if (fr) cards.push({ ch: T('twist.frameTitle'), text: `染血的手帕是凶手事先藏进${C.byPid[fr.pid].name}行李里的——为了让所有人的目光转向错误的方向。` });
-      if (tw && tw.state === 'dead') cards.push({ ch: T('twist.deadTitle'), text: `${C.byPid[tw.pid].name}看见了凶手的背影。而凶手，也知道自己被看见了。` });
+      if (fr) cards.push({ ch: T('twist.frameTitle'), text: T('eng.frameReveal', { n: C.byPid[fr.pid].name }) });
+      if (tw && tw.state === 'dead') cards.push({ ch: T('twist.deadTitle'), text: T('eng.deadReveal', { n: C.byPid[tw.pid].name }) });
       g.solution.steps.forEach(s => cards.push({ ch: T('verdict.method', { t: s.name }), text: s.steps.join('') }));
       cards.push({ ch: T('verdict.tell'), text: g.solution.tell });
       cards.push({ ch: T('verdict.motive', { m: g.motive.name }), text: g.solution.motive });
@@ -1212,8 +1215,8 @@ window.MMG = window.MMG || {};
       this.music('verdict');
       this.minutes = Math.max(this.minutes, C.deadline - 30);
       this.applyWeather(0, .1);
-      const L = MMG.LOC[this.locId], det = MM.DETECTIVES.find(d => d.id === this.detId);
-      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank, ok: ok.culprit, combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
+      const L = MMG.LOC[this.locId], det = MMG.ML().DETECTIVES.find(d => d.id === this.detId);
+      MMG.archive.add({ seed: C.seed, title: g.title, loc: MMG.locName(L), locId: this.locId, det: MMG.detName(this.detId), detId: this.detId, rank, ok: ok.culprit, clues: [this.foundN, this.clueTotal()], combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString(MMG.lang === 'en' ? 'en-GB' : 'zh-CN') });
       MMG.saveSlot.clear(C.seed);
       UI().verdict({ rank, ok, names },
         () => this.restart(null, true),
@@ -1232,7 +1235,7 @@ window.MMG = window.MMG || {};
       // 只保留纯数据（去掉人物、网格、房间等对象引用）
       const plain = v => JSON.parse(JSON.stringify(v, (k, x) => (x && typeof x === 'object' && (x.isObject3D || x.isVector3 || x.npc || x.ch || x.poly || x.obj)) ? undefined : x));
       return {
-        v: 1, loc: this.locId, det: this.detId, seed: C.seed, title: C.gen.title, locName: C.loc.name, clock: MMG.fmtDay(this.minutes),
+        v: 1, loc: this.locId, det: this.detId, seed: C.seed, title: C.gen.title, locName: MMG.locName(C.loc), clock: MMG.fmtDay(this.minutes),
         phase: this.phase, minutes: this.minutes, uses: this.uses, foundN: this.foundN, visited: [...this.visited], storyLog: plain(this.storyLog || []),
         wp: this.wp && this.wp.room ? this.wp.room.id : null, wx: this._wx || null, view: w.view,
         flags: { accuseOn: !!this.accuseOn, dawnWarned: !!this.dawnWarned, dinnerCalled: !!this.dinnerCalled, vRetired: !!this.vRetired, dayHeard: !!this.dayHeard },
@@ -1253,7 +1256,7 @@ window.MMG = window.MMG || {};
     }
     /* 读档：用同一个种子重建案件，快进剧情到调查开始，再恢复调查进度 */
     async resume(rec) {
-      UI().ff = true; this.ff = true;
+      UI().ff = true; this.ff = true; this._resuming = true; // 继续存档不算“开始一个新案件”
       await this.start(rec.loc, rec.det, rec.seed);
       const C = this.C;
       if (rec.phase === 'investigate') {
@@ -1328,8 +1331,8 @@ window.MMG = window.MMG || {};
       cards.push({ ch: T('verdict.tell'), text: g.solution.tell });
       cards.push({ ch: T('verdict.motive', { m: g.motive.name }), text: g.solution.motive });
       await UI().cine(cards);
-      const L = MMG.LOC[this.locId], det = MM.DETECTIVES.find(d => d.id === this.detId);
-      MMG.archive.add({ seed: C.seed, title: g.title, loc: L.name, locId: this.locId, det: det ? det.title : this.detId, detId: this.detId, rank: '—', ok: false, abandoned: true, combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString('zh-CN') });
+      const L = MMG.LOC[this.locId], det = MMG.ML().DETECTIVES.find(d => d.id === this.detId);
+      MMG.archive.add({ seed: C.seed, title: g.title, loc: MMG.locName(L), locId: this.locId, det: MMG.detName(this.detId), detId: this.detId, rank: '—', ok: false, abandoned: true, combo: MMG.collection.comboOf(C), culprit: g.solution.culprit, date: new Date().toLocaleDateString(MMG.lang === 'en' ? 'en-GB' : 'zh-CN') });
       this.restart('title');
     }
     restart(mode, randomLoc) {

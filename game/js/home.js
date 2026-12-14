@@ -15,8 +15,8 @@ window.MMG = window.MMG || {};
   const AKEY = 'mmg.archive';
   MMG.archive = {
     list() { try { return JSON.parse(localStorage.getItem(AKEY) || '[]'); } catch (e) { return []; } },
-    add(rec) { MMG.collection && MMG.collection.ensure(); const l = this.list(); l.unshift(rec); try { localStorage.setItem(AKEY, JSON.stringify(l.slice(0, 60))); } catch (e) { } MMG.collection && MMG.collection.record(rec); }, // 成就：先按旧档案建好，再记下这一案
-    clear() { try { localStorage.removeItem(AKEY); } catch (e) { } MMG.collection && MMG.collection.clear(); }
+    add(rec) { MMG.collection && MMG.collection.ensure(); MMG.ach && MMG.ach.ensure(); const l = this.list(); l.unshift(rec); try { localStorage.setItem(AKEY, JSON.stringify(l.slice(0, 60))); } catch (e) { } MMG.collection && MMG.collection.record(rec); MMG.ach && MMG.ach.record(rec); }, // 要素收集与成就：先按旧档案建好，再记下这一案
+    clear() { try { localStorage.removeItem(AKEY); } catch (e) { } MMG.collection && MMG.collection.clear(); MMG.ach && MMG.ach.clear(); }
   };
 
   /* ================= 存档（每个案子一个存档位，localStorage mmg.saves，最近保存的在前） =================
@@ -60,7 +60,8 @@ window.MMG = window.MMG || {};
 
   MMG.boot = function () {
     MMG.LOC_ORDER = LOC_ALL.filter(id => MMG.LOC[id]);
-    document.documentElement.lang = 'zh-CN';
+    document.documentElement.lang = MMG.lang === 'en' ? 'en' : 'zh-CN';
+    { const eb = document.querySelector('.front .eyebrow, .eyebrow'); if (eb && MMG.lang === 'en') eb.textContent = '本格事件簿'; } // 英文版：标题是英文，小字改成原名
     applyStatic();
     const sel = { loc: MMG.LOC_ORDER[Math.floor(Math.random() * MMG.LOC_ORDER.length)], det: 'genius' };
     buildSetup(sel);
@@ -91,7 +92,7 @@ window.MMG = window.MMG || {};
     if (!l.length) return;
     const sv = l[0];
     if (l.length === 1) {
-      $('continueSub').textContent = `『${sv.title}』 · ${sv.locName || ''} · ${sv.clock || ''} · ${sv.date || ''}`;
+      $('continueSub').textContent = `${MMG.bookTitle(sv.title)} · ${sv.locName || ''} · ${sv.clock || ''} · ${sv.date || ''}`;
       btn.onclick = () => MMG.resumeGame(sv);
     } else {
       $('continueSub').textContent = T('home.continueN', { n: l.length, t: sv.title });
@@ -102,8 +103,8 @@ window.MMG = window.MMG || {};
     const box = $('savesList'); if (!box) return;
     const l = usable();
     if (!l.length) { box.innerHTML = `<p class="empty">${T('home.savesNone')}</p>`; return; }
-    const detName = id => { const d = MM.DETECTIVES.find(x => x.id === id); return d ? d.title : id; };
-    box.innerHTML = `<div class="arch saves">` + l.map((r, i) => `<div class="arch-row save-row"><div class="arch-rank">${esc(T('home.locSeal.' + r.loc) || '')}</div><div class="arch-main"><b>『${esc(r.title)}』</b><small>${esc(r.locName || '')} · ${esc(detName(r.det))} · ${esc(r.clock || '')}</small><p>${T('home.savedAt', { d: esc(r.date || '') })}　No.${esc(r.seed)}</p></div><span class="save-act"><button class="btn-red" data-resume="${i}">${T('home.resume')}</button><button class="btn-plain" data-del="${i}">${T('home.del')}</button></span></div>`).join('') + `</div>`;
+    const detName = id => MMG.detName(id);
+    box.innerHTML = `<div class="arch saves">` + l.map((r, i) => `<div class="arch-row save-row"><div class="arch-rank">${esc(T('home.locSeal.' + r.loc) || '')}</div><div class="arch-main"><b>${esc(MMG.bookTitle(r.title))}</b><small>${esc(r.locName || '')} · ${esc(detName(r.det))} · ${esc(r.clock || '')}</small><p>${T('home.savedAt', { d: esc(r.date || '') })}　No.${esc(r.seed)}</p></div><span class="save-act"><button class="btn-red" data-resume="${i}">${T('home.resume')}</button><button class="btn-plain" data-del="${i}">${T('home.del')}</button></span></div>`).join('') + `</div>`;
     box.querySelectorAll('[data-resume]').forEach(b => b.onclick = () => MMG.resumeGame(l[+b.dataset.resume]));
     // 删除要按两次：第一次变成“确定删除？”
     box.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
@@ -129,12 +130,12 @@ window.MMG = window.MMG || {};
   /* ================= 新的案件 ================= */
   function buildSetup(sel) {
     const lg = $('locGrid');
-    lg.innerHTML = MMG.LOC_ORDER.map(id => { const L = MMG.LOC[id]; return `<button class="loc" data-id="${id}" data-stamp="${T('home.picked')}"><canvas width="100" height="75"></canvas><div class="lb"><div class="ja">${L.ja}</div><div class="en">${L.name} · ${L.en}</div><p>${L.blurb}</p></div></button>`; }).join('');
+    lg.innerHTML = MMG.LOC_ORDER.map(id => { const L = MMG.LOC[id]; return `<button class="loc" data-id="${id}" data-stamp="${T('home.picked')}"><canvas width="100" height="75"></canvas><div class="lb"><div class="ja">${L.ja}</div><div class="en">${MMG.lang === 'en' ? L.en : L.name + ' · ' + L.en}</div><p>${MMG.locBlurb(L)}</p></div></button>`; }).join('');
     lg.querySelectorAll('.loc').forEach(b => { drawLocArt(b.querySelector('canvas'), b.dataset.id); b.onclick = () => { sel.loc = b.dataset.id; mark(); }; });
     const dg = $('detGrid');
     dg.innerHTML = DET_ORDER.map(id => {
-      const d = MM.DETECTIVES.find(x => x.id === id);
-      return `<button class="det" data-id="${id}" data-stamp="${T('home.picked')}"><img alt=""><div class="lb"><div class="ja">${d.title}</div><div class="en">${d.name}</div><p>${d.desc}</p><div class="perk"><b>特技 · ${T('insightNames.' + id)}</b>（×${MMG.INSIGHT_USES[id]}）<br>${T('insightDesc.' + id)}</div></div></button>`;
+      const d = MMG.ML().DETECTIVES.find(x => x.id === id);
+      return `<button class="det" data-id="${id}" data-stamp="${T('home.picked')}"><img alt=""><div class="lb"><div class="ja">${MMG.detName(id)}</div><div class="en">${MMG.lang === 'en' ? '' : d.name}</div><p>${d.desc}</p><div class="perk"><b>${T('eng.perk')} · ${T('insightNames.' + id)}</b>${T('eng.uses', { n: MMG.INSIGHT_USES[id] })}<br>${T('insightDesc.' + id)}</div></div></button>`;
     }).join('');
     let drawn = false;
     const drawPortraits = () => {
@@ -156,13 +157,15 @@ window.MMG = window.MMG || {};
   function renderArchive() {
     const l = MMG.archive.list();
     const box = $('archiveList'); if (!box) return;
-    // 两个页签：案件记录 / 成就（全部可能的要素与组合数）
-    box.innerHTML = `<div class="tabs arch-tabs"><button data-at="cases">${T('collect.tabCases')}</button><button data-at="collect">${T('collect.tabCollect')}</button></div><div id="archBody"></div>`;
+    // 三个页签：案件记录 / 要素收集（全部可能的要素）/ 成就（里程碑与徽章）
+    const nNew = MMG.ach ? MMG.ach.unseen() : 0;
+    box.innerHTML = `<div class="tabs arch-tabs"><button data-at="cases">${T('collect.tabCases')}</button><button data-at="collect">${T('collect.tabCollect')}</button><button data-at="ach">${T('collect.tabAch')}${nNew && archTab !== 'ach' ? `<em class="ach-dot">${nNew}</em>` : ''}</button></div><div id="archBody"></div>`;
     box.querySelectorAll('[data-at]').forEach(b => { b.classList.toggle('on', b.dataset.at === archTab); b.onclick = () => { archTab = b.dataset.at; renderArchive(); }; });
     const body = $('archBody');
     if (archTab === 'collect') { MMG.collection.render(body); return; }
+    if (archTab === 'ach') { MMG.ach.render(body); return; }
     if (!l.length) { body.innerHTML = `<p class="empty">${T('home.archiveNone')}</p>`; return; }
-    body.innerHTML = `<div class="arch">` + l.map((r, i) => `<div class="arch-row rank-${r.rank}"><div class="arch-rank">${r.rank}</div><div class="arch-main"><b>『${esc(r.title)}』</b><small>${r.abandoned ? T('pause.abandoned') + ' · ' : ''}${esc(r.loc)} · ${esc(r.det)} · No.${esc(r.seed)}</small><p>${T('home.culprit')}：${esc(r.culprit)}　${r.ok ? '◯' : '✕'}　${esc(r.date)}</p></div><button class="btn-plain" data-i="${i}">${T('home.replay')}</button></div>`).join('') + `</div><div class="acc-actions"><span></span><button class="btn-plain" id="archClear">${T('home.clear')}</button></div>`;
+    body.innerHTML = `<div class="arch">` + l.map((r, i) => `<div class="arch-row rank-${r.rank}"><div class="arch-rank">${r.rank}</div><div class="arch-main"><b>${esc(MMG.bookTitle(r.title))}</b><small>${r.abandoned ? T('pause.abandoned') + ' · ' : ''}${esc(r.loc)} · ${esc(r.det)} · No.${esc(r.seed)}</small><p>${T('home.culprit')}${MMG.colon()}${esc(r.culprit)}${MMG.lang === 'en' ? '  ' : '　'}${r.ok ? '◯' : '✕'}　${esc(r.date)}</p></div><button class="btn-plain" data-i="${i}">${T('home.replay')}</button></div>`).join('') + `</div><div class="acc-actions"><span></span><button class="btn-plain" id="archClear">${T('home.clear')}</button></div>`;
     box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => { const r = l[+b.dataset.i]; MMG.startGame(r.locId, r.detId, r.seed); });
     $('archClear').onclick = () => { MMG.archive.clear(); renderArchive(); };
   }
@@ -177,7 +180,7 @@ window.MMG = window.MMG || {};
     let sens = 1; try { sens = +localStorage.getItem('mmg.sens') || 1; } catch (e) { }
     let ao = true; try { ao = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
     $('settingsBody').innerHTML = `
-      <label class="set-row"><span>${T('home.lang')}<small class="set-note" id="langNote"></small></span><span class="seg seg-lang"><button data-lang="en">EN</button><button data-lang="zh" class="on">中文</button></span></label>
+      <label class="set-row"><span>${T('home.lang')}<small class="set-note" id="langNote"></small></span><span class="seg seg-lang"><button data-lang="en"${MMG.lang === 'en' ? ' class="on"' : ''}>EN</button><button data-lang="zh"${MMG.lang === 'zh' ? ' class="on"' : ''}>中文</button></span></label>
       <label class="set-row"><span>${T('home.musicOn')}</span><button class="btn-plain" id="setMusic">${A.musicOn ? T('home.on') : T('home.off')}</button></label>
       <label class="set-row"><span>${T('home.musicVol')}</span><input type="range" id="setMV" min="0" max="1" step=".05" value="${A.music}"></label>
       <label class="set-row"><span>${T('home.sfxVol')}</span><input type="range" id="setSV" min="0" max="1.5" step=".05" value="${A.sfx}"></label>
@@ -191,7 +194,8 @@ window.MMG = window.MMG || {};
     $('setSV').oninput = e => MMG.audio.setVolume('sfx', +e.target.value);
     $('setSens').oninput = e => { try { localStorage.setItem('mmg.sens', e.target.value); } catch (er) { } };
     // 语言：目前只有中文，英文版还没做好
-    document.querySelectorAll('#settingsBody .seg-lang button').forEach(b => b.onclick = e => { e.preventDefault(); $('langNote').textContent = b.dataset.lang !== 'zh' ? T('home.langSoon') : ''; }); // 首页上 HUD（提示条）是隐藏的，所以写在这一行里
+    document.querySelectorAll('#settingsBody .seg-lang button').forEach(b => b.onclick = e => { e.preventDefault(); if (b.dataset.lang === MMG.lang) return; // 切换语言：存起来后重新载入页面（文本库、案件文字都按语言生成）
+      $('langNote').textContent = T('home.langSoon'); try { localStorage.setItem('mmg.lang', b.dataset.lang); } catch (er) {} setTimeout(() => location.reload(), 150); });
     document.querySelectorAll('#settingsBody .seg-view button').forEach(b => b.onclick = e => { e.preventDefault(); try { localStorage.setItem('mmg.view', b.dataset.v); } catch (er) { } renderSettings(); });
     document.querySelectorAll('#settingsBody .seg-ts button').forEach(b => b.onclick = e => { e.preventDefault(); MMG.UI.setTextSpeed(b.dataset.ts); renderSettings(); });
   }

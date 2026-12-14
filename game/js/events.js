@@ -209,7 +209,7 @@ window.MMG = window.MMG || {};
     const vr = (C.V.role || '') + (C.V.rel || '');
     if (/音|琴|歌|乐/.test(vr)) return C.V;
     const sus = C.suspects.filter(p => p.alive && p !== C.V);
-    const pr = sus.filter(p => /音|琴|歌|乐|艺|画|小姐|千金|夫人|妻/.test((p.role || '') + (p.rel || '')));
+    const pr = sus.filter(p => /音|琴|歌|乐|艺|画|小姐|千金|夫人|妻/.test((p.roleZh || p.role || '') + (p.relZh || p.rel || '')));
     const r = MMG.rng(C.seed + '|player');
     return (pr.length ? pr : sus)[r.int(Math.max(1, (pr.length ? pr : sus).length))] || C.V;
   }
@@ -299,13 +299,13 @@ window.MMG = window.MMG || {};
     const C = G.C, st = E.style(C, room), r = MMG.rng(C.seed + '|evv');
     const ins = D.get('event.music.inst.' + st) || [''], pcs = D.get('event.music.piece.' + st + '.' + C.era.id) || [''], its = D.get('event.gallery.item.' + st) || [''];
     const ii = C.event && C.event.item != null ? C.event.item : r.int(its.length);
-    return D.vars(C, C.V, Object.assign({ room: room.name, inst: ins[0], piece: pcs[r.int(pcs.length)], item: its[ii % its.length] }, extra || {}));
+    return D.vars(C, C.V, Object.assign({ room: MMG.roomProse(room), inst: ins[0], piece: pcs[r.int(pcs.length)], item: MMG.lang === 'en' ? String(its[ii % its.length]).replace(/^(a|an) /i, 'the ') : its[ii % its.length] }, extra || {})); // 英文：藏品第二次提到时要用 the，统一用定冠词
   };
   E.title = (C, kind, room) => kind === 'dinner' ? T('cine.dinnerTitle') : (D.get('event.' + kind + '.title.' + E.style(C, room)) || '');
   E.callText = (G, ev) => {
     const C = G.C, room = ev.room || E.room(G, ev.kind);
-    if (ev.kind === 'dinner') return T('obj.dinner', { room: room.name });
-    return D.fill(D.get('event.' + ev.kind + '.call.' + E.style(C, room)) || '', D.vars(C, C.V, { room: room.name }));
+    if (ev.kind === 'dinner') return T('obj.dinner', { room: MMG.roomProse(room) });
+    return D.fill(D.get('event.' + ev.kind + '.call.' + E.style(C, room)) || '', D.vars(C, C.V, { room: MMG.roomProse(room) }));
   };
 
   E.cards = function (G, kind, room, info, clock) {
@@ -318,9 +318,9 @@ window.MMG = window.MMG || {};
     const ft = E.feats(G, room, kind);
     // 文字按场景里真有的东西筛选（[标签]）；ease / close 有分洋式、日式的就用对应的那一组
     const lines = path => { let a = D.get(path); if (a && !Array.isArray(a) && a[st]) { path += '.' + st; a = a[st]; } return { path, a: E.filt(a, ft) }; };
-    const pick = (path, who, salt) => { const L = lines(path); return D.pick(C, L.a || L.path, { who, salt, key: L.path, vars: who && who !== V ? Object.assign({}, vv, D.vars(C, who, { room: room.name, player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) : vv }); };
+    const pick = (path, who, salt) => { const L = lines(path); return D.pick(C, L.a || L.path, { who, salt, key: L.path, vars: who && who !== V ? Object.assign({}, vv, D.vars(C, who, { room: MMG.roomProse(room), player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) : vv }); };
     // 专属台词在前，通用台词补在后面（同一性情的人多时不至于重复）
-    const remark = p => { const t = p.temper || 'stoic', own = D.get(P + '.remark.' + t) || [], any = D.get('event.any.' + t) || []; return D.pick(C, E.filt(own.concat(any), ft), { who: p, key: P + '.remark.' + t, vars: Object.assign({}, vv, D.vars(C, p, { room: room.name, player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) }); };
+    const remark = p => { const t = p.temper || 'stoic', own = D.get(P + '.remark.' + t) || [], any = D.get('event.any.' + t) || []; return D.pick(C, E.filt(own.concat(any), ft), { who: p, key: P + '.remark.' + t, vars: Object.assign({}, vv, D.vars(C, p, { room: MMG.roomProse(room), player: pl.name, inst: vv.inst, piece: vv.piece, item: vv.item })) }); };
     const hook = () => D.pick(C, 'motive.' + C.motiveKey + '.hook', { who: V, salt: 'hook', vars: D.vars(C, V) });
     const cards = [{ ch: clock, sub: E.title(C, kind, room), text: room.name, center: true }];
     cards.push(D.narCard(pick(P + '.open.' + st, null)));
@@ -351,7 +351,7 @@ window.MMG = window.MMG || {};
   // 简短的晚餐（聚会不是晚宴时）
   E.shortDinnerCards = function (G, din, clock) {
     const C = G.C, V = C.V, st = E.style(C, din);
-    const vv = D.vars(C, V, { room: din.name });
+    const vv = D.vars(C, V, { room: MMG.roomProse(din) });
     const cards = [{ ch: clock, sub: T('cine.dinnerTitle'), text: din.name, center: true }];
     const menu = D.get('dinner.menu.' + st + '.' + C.era.id); if (menu) cards.push(D.narCard(D.fill(menu, vv)));
     cards.push(D.narCard(D.pick(C, 'event.shortDinner.' + st, { vars: vv })));
@@ -372,7 +372,7 @@ window.MMG = window.MMG || {};
       if ((this.eventCalled && room && room.id === ev.room.id && this.minutes >= ev.time - 10) || this.minutes >= ev.time + 25) this.socialEvent();
       return;
     }
-    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name })); }
+    if (this.minutes >= C.dinnerTime && !this.dinnerCalled) { this.dinnerCalled = true; this.updateHud(); MMG.audio.bell(this.jp); UI().toast(T('obj.dinner', { room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) })); }
     if ((this.dinnerCalled && room && room.id === C.plan.spawn.dinner) || this.minutes >= C.dinnerTime + 40) this.dinner();
   };
   // 下一个整点事件的时刻（助手的“等一会儿”用）
@@ -388,9 +388,9 @@ window.MMG = window.MMG || {};
     const pre = ev && !ev.after && ev.kind !== 'dinner' && !ev.done;
     if (pre) {
       if (!ev.room) ev.room = E.room(this, ev.kind);
-      return this.eventCalled ? T('obj.eventNow', { what: E.callText(this, ev) }) : T('obj.meetEvent', { n: met, m: C.suspects.length, time: MMG.fmtClock(ev.time), what: E.title(C, ev.kind, ev.room), room: ev.room.name });
+      return this.eventCalled ? T('obj.eventNow', { what: E.callText(this, ev) }) : T('obj.meetEvent', { n: met, m: C.suspects.length, time: MMG.fmtClock(ev.time), what: E.title(C, ev.kind, ev.room), room: MMG.roomProse(ev.room) });
     }
-    return this.dinnerCalled ? T('obj.dinner', { room: kit.roomById[C.plan.spawn.dinner].name }) : T('obj.meet', { n: met, m: C.suspects.length, time: MMG.fmtClock(C.dinnerTime), room: kit.roomById[C.plan.spawn.dinner].name });
+    return this.dinnerCalled ? T('obj.dinner', { room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) }) : T('obj.meet', { n: met, m: C.suspects.length, time: MMG.fmtClock(C.dinnerTime), room: MMG.roomProse(kit.roomById[C.plan.spawn.dinner]) });
   };
 
   // 一场聚会的过场
@@ -468,7 +468,7 @@ window.MMG = window.MMG || {};
         ev.done = true;
         const room = ev.room || (ev.room = E.room(this, ev.kind));
         this.minutes = Math.max(this.minutes, ev.time);
-        await UI().cine([{ text: D.fill(D.get('event.after.' + E.style(C, room)) || '', { room: room.name }) }]);
+        await UI().cine([{ text: D.fill(D.get('event.after.' + E.style(C, room)) || '', { room: MMG.roomProse(room) }) }]);
         await this.runEvent(ev.kind, room);
       }
     }

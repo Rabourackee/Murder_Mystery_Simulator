@@ -231,7 +231,7 @@ window.MMG = window.MMG || {};
     this.pianoMode = null;
     MMG.audio.duck(false); FUN.pianoPanel(false);
     if (pm.n) this.spend(Math.min(10, 1 + Math.floor(pm.n / 12))); // 弹得越久，时间过得越多
-    if (pm.n >= 8) FUN.react(this, pm.u, 'piano');
+    if (pm.n >= 8) { FUN.react(this, pm.u, 'piano'); MMG.ach && MMG.ach.event('piano'); }
     if (stand) this.standUp();
   };
   FUN.playKey = function (i, sharp) {
@@ -287,8 +287,8 @@ window.MMG = window.MMG || {};
     UI().speaker(op); await UI().say(line(this, 'fun.phone.op'));
     const call = (key, ring) => async () => {
       if (ring) MMG.audio.phone('ring');
-      this.spend(3);
-      UI().speaker(key === 'police' ? { name: T('fun.phone.policeName'), role: '', face: '', voice: { pid: 'policeDesk', name: '值班', gender: 'm', temper: 'stoic', look: { age: 'mid' } } } : { narr: true });
+      this.spend(3); MMG.ach && MMG.ach.event('phone');
+      UI().speaker(key === 'police' ? { name: T('fun.phone.policeName'), role: '', face: '', voice: { pid: 'policeDesk', name: T('eng.deskName'), gender: 'm', temper: 'stoic', look: { age: 'mid' } } } : { narr: true });
       await UI().say(line(this, 'fun.phone.' + key));
       UI().options([{ label: T('fun.phone.hang'), fn: hang }]);
     };
@@ -349,6 +349,7 @@ window.MMG = window.MMG || {};
       { black: true, text: line(this, 'fun.soak.out'), fx: () => { this.minutes = end.t; } }
     ]);
     this.minutes = end.t;
+    MMG.ach && MMG.ach.event('soak');
     if (end.woken) UI().toast(line(this, 'fun.sleep.woken.' + this.wakeKind()));
     this.updateHud();
   };
@@ -379,6 +380,7 @@ window.MMG = window.MMG || {};
   G.timeAfter = function (mins) { const cap = this.wakeCap(), t = this.minutes + mins; return t > cap ? { t: Math.max(this.minutes, cap - 1), woken: true } : { t, woken: false }; };
   G.sleepFor = async function (mins, durText) {
     UI().dlgClose();
+    MMG.ach && MMG.ach.event('sleep');
     const start = this.minutes, end = this.timeAfter(mins), kind = this.wakeKind();
     this.clearSeat();
     await UI().cine([

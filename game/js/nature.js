@@ -422,8 +422,10 @@ rNw.y -= seam * uStr * .25;
   }
 
   /* 积雪（雪堆、灌木上的雪帽、雪块）：世界坐标贴图 + 闪光 */
-  function snowMat() {
-    if (MATS.SNOW) return MATS.SNOW;
+  /* inst = 给实例化网格（地上的雪块）用的那一份：同一个材质若既画实例化网格又画普通网格，three 每帧要来回重新核对着色器程序 */
+  function snowMat(inst) {
+    const sk = inst ? 'SNOWI' : 'SNOW';
+    if (MATS[sk]) return MATS[sk];
     const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .74, metalness: 0 });
     m.name = 'nat:snow';
     const own = { uST: { value: TEX.snow() }, uSN: { value: TEX.nrm('snow', 5, 2) } };
@@ -436,7 +438,7 @@ rNw.y -= seam * uStr * .25;
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + sparkF('1.'));
     };
     m.customProgramCacheKey = () => 'natSnow';
-    return (MATS.SNOW = m);
+    return (MATS[sk] = m);
   }
 
   /* 远山：顶点色 + 细碎的林冠噪声 */
@@ -2088,7 +2090,7 @@ if (D.clip) { ax = norm(rot(perp(nn), nn, r() * TAU)); ay = norm(add(cross(nn, a
   }
   function coverMat(type, snowy) {
     const C = COVER[type];
-    if (C.snow) return snowMat();
+    if (C.snow) return snowMat(true);
     if (C.rock) return rockMat('rock', !!snowy, true);
     if (C.bark) return natMat('C:' + type, { map: TEX.bark('kaki'), bump: 1.2, rough: .95, fade: C.fade, wind: false, wetDark: true, paint: .9 });
     if (C.solid) return natMat('C:' + type, { color: 0xffffff, rough: .85, fade: C.fade, wind: false });

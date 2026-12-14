@@ -14,7 +14,9 @@ window.MMG = window.MMG || {};
   const LN = () => MMG.LINES[MMG.lang] || MMG.LINES.zh;
   const getIn = (root, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), root);
   const get = path => { const v = getIn(LN(), path); return v != null ? v : getIn(MMG.LINES.zh, path); };
-  const fill = (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m));
+  const fill0 = (s, v) => String(s).replace(/\{(\w+)\}/g, (m, k) => (v[k] != null ? v[k] : m));
+  // 英文：填完占位符后句首大写（{Vref} 之类可能是 “the master”），动作括注后的第一个字母也大写；“the {Dcall}” 换成 {Dref}
+  const fill = (s, v) => MMG.lang !== 'en' ? fill0(s, v) : MM.capitalize(fill0(String(s).replace(/\b([Tt]he) \{(R|R2|P|PF|room|common|place)\}/g, "{$2}").replace(/\b([Tt])he \{Dcall\}/g, '$1he {Dref}'), v)).replace(/^(\s*\([^)]*\)\s*["“‘]?)([a-z])/, (m, a, b) => a + b.toUpperCase());
   const T = (k, v) => MMG.T(k, v);
   const esc = s => MMG.UI.esc(s);
   const UI = () => MMG.UI;
@@ -24,7 +26,7 @@ window.MMG = window.MMG || {};
   const TEMPERS = ['nervous', 'proud', 'warm', 'sharp', 'stoic', 'chatty'];
   const REL_TYPES = ['trust', 'distrust', 'rival', 'fond', 'pity', 'fear', 'old', 'none'];
   const REL_W = [2, 2, 1.2, .8, 1.2, 1, .7, 2.6];
-  const pron = g => (MM.STR.zh.gen.pron[g] || MM.STR.zh.gen.pron.m);
+  const pron = g => { const G = (MM.STR[MMG.lang] || MM.STR.zh).gen.pron; return G[g] || G.m; };
 
   const D = MMG.dlg = {};
 
@@ -54,6 +56,7 @@ window.MMG = window.MMG || {};
   D.tw = function (C, s) {
     if (!C || C.schedule !== 'day' || !C.discovered || s == null) return s;
     if (Array.isArray(s)) return s.map(x => D.tw(C, x));
+    if (MMG.lang === 'en') return MMG.l10n.tw(C, s);
     let t = C.retime ? C.retime(s) : s;
     return t.replace(/晚饭后/g, '午饭后').replace(/晚饭时/g, '早饭时').replace(/那么晚了/g, '那个时候').replace(/缩在被子里/g, '待在房间里').replace(/用被子蒙着头/g, '把自己关在房间里').replace(/我睡得很沉/g, '我在房间里看书，看得入了神').replace(/翻了个身又睡了/g, '没有放在心上');
   };
@@ -71,12 +74,12 @@ window.MMG = window.MMG || {};
     const G = MMG.game;
     const dayPhase = G && G.phase === 'day';
     const kit = G && G.world && G.world.kit;
-    const myroom = p && kit && kit.roomById[p.roomId] ? kit.roomById[p.roomId].name : '';
+    const myroom = p && kit && kit.roomById[p.roomId] ? MMG.roomProse(kit.roomById[p.roomId]) : '';
     const v = Object.assign({}, C.gen.ctx, {
-      name: p ? p.name : '', rel: p ? p.rel : '', role: p ? p.role : '', Vcall: (p && p.vcall) || C.V.name,
-      Dcall: C.dcall || '', Drole: C.D.role, D: C.D.name, Dname: C.D.name, W: C.W.name, Wcall: C.wcall || '',
-      tonight: dayPhase ? '今天' : '今晚', ago: C.agoWord || '昨晚', era: C.era.name, np: C.era.newspaper, headline: C.era.headline,
-      common: (C.plan.commons[0] || {}).name || '', myroom, snd: C.nightSound || ''
+      name: p ? p.name : '', rel: p ? p.rel : '', role: p ? p.role : '', Vcall: (p && p.vcall) || C.V.name, Vref: (p && (p.vref || p.vcall)) || C.V.name,
+      Dcall: C.dcall || '', Dref: C.dref || C.dcall || '', Drole: C.D.role, D: C.D.name, Dname: C.dname || C.D.name, W: C.W.name, Wcall: C.wcall || '',
+      tonight: T(dayPhase ? 'eng.today' : 'eng.tonightW'), ago: C.agoWord || T('eng.lastNight'), era: C.era.name, np: C.era.newspaper, headline: C.era.headline,
+      common: MMG.roomProse((kit && kit.roomById[(C.plan.commons[0] || {}).id]) || C.plan.commons[0]) || '', myroom, snd: C.nightSound || ''
     });
     if (MMG.narr && MMG.narr.san) v.Vsan = MMG.narr.san(C.V); else v.Vsan = C.V.name; // 姓 + 先生 / 小姐 / 夫人（旧台词库也可以用 {Vsan}）
     return Object.assign(v, extra || {});
@@ -88,6 +91,20 @@ window.MMG = window.MMG || {};
     if (ALT_KEYS[p.role]) return ALT_KEYS[p.role];
     const i = MM.ROLES.findIndex(r => r.r === p.role);
     return i >= 0 ? ROLE_KEYS[i] : '_';
+  }
+  /* 英文：称呼（对被害者说话时）与提及（说起被害者时）分开 */
+  function vcallEn(p, V) {
+    const vm = V.gender !== 'f', sn = MMG.narr && MMG.narr.san ? MMG.narr.san(V) : V.name, given = V.name.split(' ')[0];
+    switch (p.rk) {
+      case 'heir': case 'adopted': return vm ? ['Father', 'Father'] : ['Mother', 'Mother'];
+      case 'child': return vm ? ['Grandfather', 'Grandfather'] : ['Grandmother', 'Grandmother'];
+      case 'wife': return vm ? ['dear', 'my husband'] : [given, given];
+      case 'butler': case 'maid': return vm ? ['sir', 'the master'] : ['madam', 'the mistress'];
+      case 'nephew': return vm ? ['Uncle', 'my uncle'] : ['Aunt', 'my aunt'];
+      case 'secretary': return vm ? ['sir', 'the president'] : ['madam', 'the president'];
+      case 'oldlady': return [given, 'the child'];
+      default: return [sn, sn];
+    }
   }
   function vcallOf(p, V) {
     const vm = V.gender !== 'f';
@@ -103,31 +120,42 @@ window.MMG = window.MMG || {};
       default: return V.name + (vm ? '先生' : '女士');
     }
   }
+  /* 人设里与语言有关的部分（换语言以后再算一遍：l10n.js） */
+  D.setupLang = function (C) {
+    const dg = C.D.gender === 'f' ? 1 : 0;
+    const detId = C.gen.detective.id;
+    C.dcall = ((get('dcall') || {})[detId] || T('eng.dcall'))[dg];
+    C.wIdx = Math.max(0, MM.WATSONS.findIndex(w => w.r === (C.genZh || C.gen).watsonType.r));
+    const given = MMG.lang === 'en' && MMG.narr ? MMG.narr.splitName(C.D.name)[1] : C.D.name; // 英文：老朋友叫名字
+    C.dname = given;
+    C.wcall = fill((get('wcall')[C.wIdx] || [T('eng.wcall'), T('eng.wcall')])[dg], { Dname: given });
+    C.dref = MMG.lang === 'en' ? (/^(sir|madam|ma'am|ma’am|Father)$/i.test(String(C.dcall || '')) ? 'detective' : String(C.dcall || 'detective').toLowerCase()) : C.dcall;
+    C.voice = (get('detVoice') || {})[detId] || 'gentle';
+    C.agoWord = T(C.schedule === 'day' ? 'eng.thisAfternoon' : C.morning ? 'eng.lastNight' : 'eng.tonightW');
+    const sounds = T('cine.sounds');
+    C.nightSound = sounds[Math.floor(MMG.rng(C.seed + 'snd')() * sounds.length)];
+    C.people.forEach(p => {
+      if (p.kind === 'detective' || !p.rk) return;
+      if (MMG.lang === 'en') { const [a, b] = vcallEn(p, C.V); p.vcall = a; p.vref = b; }
+      else { p.vcall = vcallOf(p, C.V); p.vref = p.vcall; }
+    });
+  };
   D.setup = function (C) {
     const rng = MMG.rng(C.seed + '|dlg');
     C._used = new Set();
-    const dg = C.D.gender === 'f' ? 1 : 0;
-    const detId = C.gen.detective.id;
-    C.dcall = ((get('dcall') || {})[detId] || ['侦探先生', '侦探小姐'])[dg];
-    C.wIdx = Math.max(0, MM.WATSONS.findIndex(w => w.r === C.gen.watsonType.r));
-    C.wcall = fill((get('wcall')[C.wIdx] || ['老师', '老师'])[dg], { Dname: C.D.name });
-    C.voice = (get('detVoice') || {})[detId] || 'gentle';
-    C.agoWord = C.schedule === 'day' ? '今天下午' : C.morning ? '昨晚' : '今晚';
-    const sounds = T('cine.sounds');
-    C.nightSound = sounds[Math.floor(MMG.rng(C.seed + 'snd')() * sounds.length)];
     const mid = C.gen.motive.id;
     C.motiveKey = get('motive.' + mid) ? mid : 'inherit';
     const ctx = C.gen.ctx;
     C.people.forEach(p => {
       if (p.kind === 'detective') return;
       p.rk = p.kind === 'victim' ? 'victim' : p.kind === 'watson' ? 'watson' : roleKey(p);
-      p.vcall = vcallOf(p, C.V);
       const bias = (get('temperBias') || {})[p.rk] || TEMPERS;
       p.temper = rng.chance(.72) ? rng.pick(bias) : rng.pick(TEMPERS);
       p.relOf = {}; p.relSaid = {}; p.topics = p.topics || {}; p.notes = p.notes || [];
       p.secretIdx = p.secret ? MM.SECRETS.findIndex(s => { const a = fill(s.s, ctx); return a === p.secret.s || (C.retime && C.retime(a) === p.secret.s); }) : -1;
       p.heard = rng.chance(.42);
     });
+    D.setupLang(C);
     // 人际网（嫌疑人之间）
     const S = C.suspects;
     const wpick = () => { let t = rng() * REL_W.reduce((a, b) => a + b, 0); for (let i = 0; i < REL_TYPES.length; i++) { t -= REL_W[i]; if (t <= 0) return REL_TYPES[i]; } return 'none'; };
@@ -158,19 +186,19 @@ window.MMG = window.MMG || {};
   D.ask = (C, key, vars) => D.pick(C, 'ask.' + C.voice + '.' + key, { vars, key: 'ask.' + C.voice + '.' + key, salt: 'q', scope: 'g' });
   /* 别人眼中的某人；被害者亲口介绍客人时，{V} 换成“我” */
   D.seen = (C, speaker, o) => D.pick(C, rp(o, 'seen'), { who: o, salt: 'seen|' + (speaker ? speaker.pid : ''),
-    vars: Object.assign(D.vars(C, o), D.ov(o), speaker === C.V ? { V: '我', Vhe: '我', Vhim: '我', Vhis: '我的', Vcall: '我' } : {}) });
+    vars: Object.assign(D.vars(C, o), D.ov(o), speaker === C.V ? (MMG.lang === 'en' ? { V: 'me', Vhe: 'I', Vhim: 'me', Vhis: 'my', Vcall: 'me', Vref: 'me', Vsan: 'me' } : { V: '我', Vhe: '我', Vhim: '我', Vhis: '我的', Vcall: '我' }) : {}) });
   D.gossip = (C, o) => (o.secretIdx >= 0 ? D.pick(C, get('gossip')[o.secretIdx] || [], { key: 'gossip.' + o.secretIdx, salt: o.pid, vars: Object.assign(D.vars(C, o), D.ov(o)) }) : '');
   /* 晚餐 / 聚会上的不祥之兆：文字里说灯闪、打闪、雪大了，场景里就真的这样 */
   D.omenCard = function (text) {
     const c = D.narCard(text), G = MMG.game, w = G && G.world;
     if (!w) return c;
-    if (/电灯忽然闪/.test(text)) c.fx = () => { [[0, .15], [140, 1], [280, .04], [2400, 1]].forEach(([t, v]) => setTimeout(() => { w.lampDim = v; }, t)); };
-    else if (/电光|闪电/.test(text)) c.fx = () => { w.bolt = 1; if (MMG.audio.thunder) MMG.audio.thunder(1.6); };
-    else if (/雪忽然大/.test(text)) c.fx = () => { if (G.applyWeather) G.applyWeather(Math.min(1, (G.storm || 0) + .4), .5); };
+    if (/电灯忽然闪|the lights flickered/i.test(text)) c.fx = () => { [[0, .15], [140, 1], [280, .04], [2400, 1]].forEach(([t, v]) => setTimeout(() => { w.lampDim = v; }, t)); };
+    else if (/电光|闪电|lightning/i.test(text)) c.fx = () => { w.bolt = 1; if (MMG.audio.thunder) MMG.audio.thunder(1.6); };
+    else if (/雪忽然大|the snow suddenly thickened/i.test(text)) c.fx = () => { if (G.applyWeather) G.applyWeather(Math.min(1, (G.storm || 0) + .4), .5); };
     return c;
   };
   D.weaponKind = function (C) {
-    const w = C.gen.ctx.WP || '', k = (C.gen.weapon || {}).k;
+    const w = (C.ctxZh || C.gen.ctx).WP || '', k = (C.gen.weapon || {}).k; // 按中文凶器名判断
     if (/枪|子弹/.test(w)) return 'gun';
     if (/毒|氰|砒|药/.test(w)) return 'poison';
     if (/绳|领带|琴弦|丝线|勒|腰带|带子/.test(w)) return 'strangle';
@@ -179,10 +207,10 @@ window.MMG = window.MMG || {};
     return k && get('body.' + k) ? k : '_';
   };
   D.bodyText = (C, p) => D.pick(C, 'body.' + D.weaponKind(C), { salt: p.pid, vars: D.vars(C, p) });
-  D.detLine = (C, k) => D.pick(C, 'det.' + C.gen.detective.id + '.' + k, { vars: D.vars(C, null, { R: C.crimeRoom.name }) }) || '';
+  D.detLine = (C, k) => D.pick(C, 'det.' + C.gen.detective.id + '.' + k, { vars: D.vars(C, null, { R: C.gen.ctx.R }) }) || '';
   D.watson = (C, k, extra) => D.pick(C, get('watson')[C.wIdx][k] || [], { key: 'w' + C.wIdx + '.' + k, salt: 'w', vars: D.vars(C, C.W, extra) });
   D.clueMuse = function (C, c) {
-    const sh = (c.place && c.place.shape) || MMG.clueShapeOf(c.text).shape;
+    const sh = (c.place && c.place.shape) || MMG.clueShapeOf(c.textZh != null ? c.textZh : c.text).shape;
     const pool = get('clueMuse.' + sh) ? 'clueMuse.' + sh : 'clueMuse._';
     return D.pick(C, pool, { salt: c.no, vars: D.vars(C, null) });
   };
@@ -190,8 +218,8 @@ window.MMG = window.MMG || {};
   /* ================= 叙事卡片 ================= */
   /* 台词卡：以“（”开头的是动作描写，不加引号 */
   const sayCard = (p, t) => {
-    const act = /^（/.test(t), G = MMG.game;
-    return { say: { name: p.name, face: G && G.portraits ? G.portraits[p.pid] : '', act, voice: p }, text: t, fx: () => { if (p.ch) p.ch.talk = act ? 0 : Math.min(4, String(t).length * .08); }, log: act ? t : p.name + '：“' + t + '”' };
+    const act = /^[（(]/.test(t), G = MMG.game;
+    return { say: { name: p.name, face: G && G.portraits ? G.portraits[p.pid] : '', act, voice: p }, text: t, fx: () => { if (p.ch) p.ch.talk = act ? 0 : Math.min(4, String(t).length * .08); }, log: act ? t : p.name + MMG.colonQ() + t + '”' };
   };
   const narCard = t => ({ text: t, log: t });
   D.sayCard = sayCard; D.narCard = narCard;
@@ -268,7 +296,7 @@ window.MMG = window.MMG || {};
   D.investOpen = C => narCard(D.detLine(C, 'open'));
   D.secondReact = (C, p) => [narCard(D.pick(C, 'events.secondReact', { vars: D.vars(C, null) })), sayCard(C.W, D.watson(C, 'second', D.ov(p)))];
   D.gatherCards = function (C, room) {
-    return [narCard(D.pick(C, 'events.gatherOpen', { vars: D.vars(C, null, { room: room.name }) })), sayCard(C.W, D.watson(C, 'gather')), narCard(D.detLine(C, 'gather'))];
+    return [narCard(D.pick(C, 'events.gatherOpen', { vars: D.vars(C, null, { room: MMG.roomProse(room) }) })), sayCard(C.W, D.watson(C, 'gather')), narCard(D.detLine(C, 'gather'))];
   };
   D.confessCards = function (C, culprit) {
     const out = [];
@@ -333,7 +361,7 @@ window.MMG = window.MMG || {};
     if (clue.claim && clue.claim.by === p.pid) {
       clue.claimed = true;
       const W = C.byPid[clue.claim.witness];
-      if (!W || !W.alive) return { text: clue.claim.text + '……啊，可是' + (W ? W.name : '') + '已经……', claim: true };
+      if (!W || !W.alive) return { text: clue.claim.text + fill(T('plot.deadWit'), { w: W ? W.name : '' }), claim: true };
       return { text: clue.claim.text, claim: true };
     }
     if (p.secretClue === clue.no && p.secret) {
@@ -346,7 +374,7 @@ window.MMG = window.MMG || {};
     if (r < .72) return { text: D.pick(C, tp(p, 'plain'), { who: p, vars: v }) };
     return { text: D.pick(C, tp(p, 'guard'), { who: p, vars: v }), guarded: true };
   };
-  D.confessText = (C, p) => D.pick(C, tp(p, 'confess'), { who: p, vars: D.vars(C, p) }) + fill('我{s}。可是这和{V}的死没有关系！{ago}我真的什么都没做。', D.vars(C, p, { s: p.secret.s }));
+  D.confessText = (C, p) => D.pick(C, tp(p, 'confess'), { who: p, vars: D.vars(C, p) }) + fill(T('eng.confessTail'), D.vars(C, p, { s: p.secret.s }));
 
   /* ================= 对话树（覆盖 Game 的方法） ================= */
   const P = MMG.Game.prototype;
@@ -438,7 +466,7 @@ window.MMG = window.MMG || {};
       if (!list.length) { await this.line(p, fill(get('victim.noGuest'), this.pv(p))); back(); return; }
       await this.line(p, D.pick(C, 'victim.guestsIntro', { who: p, vars: this.pv(p) }));
       const sub = () => UI().options(list.map(o => ({
-        label: (o.met ? o.name : o.name + '（' + o.role + '）'), done: p.relSaid[o.pid],
+        label: (o.met ? o.name : o.name + (MMG.lang === 'en' ? ' (' + MMG.roleTag(o.role) + ')' : '（' + o.role + '）')), done: p.relSaid[o.pid],
         fn: async () => {
           const t = p.relSaid[o.pid] || (p.relSaid[o.pid] = D.pick(C, 'victimOn', { who: p, salt: o.pid, vars: Object.assign(this.pv(p), D.ov(o), { seen: D.seen(C, p, o) }) }));
           await this.ask(p, 'about', t, null, D.ov(o)); this.note(o, p, t); this.spend(1); sub();
@@ -467,7 +495,7 @@ window.MMG = window.MMG || {};
       if (!o.alive) t = D.pick(C, 'inv.aboutDead', { who: p, salt: o.pid, vars: v });
       else if (!C.discovered) t = D.seen(C, p, o) + ' ' + D.pick(C, 'rel.' + rel, { who: p, salt: o.pid, vars: v });
       else t = D.pick(C, 'relPost.' + rel, { who: p, salt: o.pid, vars: v });
-      if (o.alive && p.knowsOf === o.pid) { const g = D.gossip(C, o); if (g) { t += ' ……还有，' + g; this.note(o, p, g); } }
+      if (o.alive && p.knowsOf === o.pid) { const g = D.gossip(C, o); if (g) { t += T('eng.alsoGossip') + g; this.note(o, p, g); } }
       else if (o.alive && !C.discovered) this.note(o, p, D.seen(C, p, o));
       return (p.relSaid[key] = t);
     },
@@ -475,7 +503,7 @@ window.MMG = window.MMG || {};
     note(about, by, text) {
       if (!about || !text) return;
       about.notes = about.notes || [];
-      const s = by && by !== about ? by.name + '：' + text : text;
+      const s = by && by !== about ? by.name + MMG.colon() + text : text;
       if (!about.notes.includes(s)) about.notes.push(s);
     },
 
@@ -545,7 +573,7 @@ window.MMG = window.MMG || {};
         o.push({ label: T('topics.others'), fn: () => this.aboutOthers(p, menu) });
         o.push({ label: T('topics.noticed'), done: p.topics.noticed && !testi().length && !(tw && tw.state === 'idle'), fn: async () => {
           p.topics.noticed = 1; const t = testi();
-          if (t.length) { const c = C.clueByNo[t[0]]; await this.ask(p, 'noticed', ['其实……有件事我一直很在意。', '我不知道这重不重要，不过——', '这件事，我只跟你一个人说。'][c.no % 3], esc(c.text) + ' ' + T('testimonyNote')); this.findClue(c, T('src.testimony', { n: p.name })); }
+          if (t.length) { const c = C.clueByNo[t[0]]; await this.ask(p, 'noticed', T('eng.noticedLead')[c.no % 3], esc(c.text) + ' ' + T('testimonyNote')); this.findClue(c, T('src.testimony', { n: p.name })); }
           else if (tw && tw.state === 'idle' && this.foundN >= 2) { await this.askMeet(p, tw); }
           else await this.ask(p, 'noticed', D.pick(C, tp(p, 'nothing'), { who: p, vars: v }));
           this.spend(3); menu();
@@ -576,10 +604,10 @@ window.MMG = window.MMG || {};
       const sc = p.secretClue && C.clueByNo[p.secretClue];
       if (sc && sc.found && !sc.explained && p.secret && !p.confessed) {
         sc.explained = true; p.confessed = true;
-        await this.ask(p, 'press', D.confessText(C, p), T('nb.explained') + '：No.' + sc.no);
+        await this.ask(p, 'press', D.confessText(C, p), T('nb.explained') + MMG.colon() + 'No.' + sc.no);
       } else {
         const lie = C.clues.find(c => c.contra && c.claim && c.claim.by === p.pid && !c.pressed);
-        if (lie) { lie.pressed = true; await this.ask(p, 'press', D.pick(C, tp(p, 'pressLie'), { who: p, vars: v }), T('claim.contra') + '：No.' + lie.no); }
+        if (lie) { lie.pressed = true; await this.ask(p, 'press', D.pick(C, tp(p, 'pressLie'), { who: p, vars: v }), T('claim.contra') + MMG.colon() + 'No.' + lie.no); }
         else { p.pressedShaken = true; await this.ask(p, 'press', D.pick(C, tp(p, 'press'), { who: p, vars: v })); }
       }
       this.spend(3);

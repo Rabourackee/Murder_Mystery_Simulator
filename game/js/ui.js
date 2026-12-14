@@ -16,6 +16,7 @@ window.MMG = window.MMG || {};
   UI.toast = function (html, cls, ms, opt) {
     const kind = cls || 'info', box = $('toasts');
     ms = ms || 3200;
+    if (MMG.lang === 'en') { html = MMG.capFirst(String(html)); if (opt && opt.title) opt = Object.assign({}, opt, { title: MMG.capFirst(String(opt.title)) }); }
     const fade = d => { d._gone = true; d.style.transition = 'opacity .5s'; d.style.opacity = 0; setTimeout(() => d.remove(), 600); };
     // 同一类提示并成一张；一张最多留两条，新的在上面，再来新的就把最底下（最早）的一条去掉。整张到点自己消失，不会越积越久
     const line = document.createElement('div'); line.className = 'tl';
@@ -56,7 +57,8 @@ window.MMG = window.MMG || {};
   const TS_MS = { slow: 60, normal: 38, fast: 18, instant: 0 };
   UI.textSpeed = () => { let v = 'normal'; try { v = localStorage.getItem('mmg.textSpeed') || 'normal'; } catch (e) { } return TS_MS[v] != null ? v : 'normal'; };
   UI.setTextSpeed = v => { try { localStorage.setItem('mmg.textSpeed', v); } catch (e) { } };
-  const charMs = () => TS_MS[UI.textSpeed()];
+  // 英文：同样的内容字母数约是汉字的三倍，每个字母打得快一些（声音本身按时间限流，不会变密）
+  const charMs = () => { const m = TS_MS[UI.textSpeed()]; return m && MMG.lang === 'en' ? Math.max(6, Math.round(m * .38)) : m; };
   /* 逐字打出：el 里先放 head，再一个字一个字地加；返回 {done()} 以便跳过 */
   function typeInto(el, head, full, tail, onDone, vo) {
     const ms = charMs();
@@ -72,6 +74,7 @@ window.MMG = window.MMG || {};
       tt.textContent = full.slice(0, i);
       const ch = full[i - 1];
       if (/[。！？]/.test(ch)) hold = 6; else if (/[，、：；]/.test(ch)) hold = 3; else if (ch === '…' && full[i] !== '…') hold = 5;
+      else if (MMG.lang === 'en' && /\s/.test(full[i] || ' ') && !/\b(Mr|Mrs|Ms|Dr|St)\.$/.test(full.slice(Math.max(0, i - 4), i))) { if (/[.!?]/.test(ch) && full[i - 2] !== '.') hold = 14; else if (/[.]/.test(ch)) hold = 12; else if (/[,;:—]/.test(ch)) hold = 7; } // 英文标点后面跟空格才算停顿（Mr. 之类不停）
       if (MMG.audio && vo !== false) MMG.audio.voice(vo || 'narr', ch, full[i]);
       if (i >= full.length) done();
     }, ms);
@@ -81,7 +84,7 @@ window.MMG = window.MMG || {};
     $('dialogue').classList.remove('hidden');
     $('dlgPortrait').src = portrait || '';
     $('dlgName').textContent = p ? (p.met || p.kind === 'watson' || !p.alive ? p.name : T('stranger')) : '';
-    $('dlgRole').textContent = p ? p.role : '';
+    $('dlgRole').textContent = p ? MMG.roleTag(p.role) : '';
     $('dlgOpts').innerHTML = ''; $('dlgText').innerHTML = '';
     $('dialogue').classList.remove('narr', 'thought', 'noface');
     UI._unread = false; UI._pendingSpk = null;
@@ -89,7 +92,7 @@ window.MMG = window.MMG || {};
     if (!UI.dlgActive && !UI.ff && MMG.audio) MMG.audio.ui('open');
     UI.dlgActive = true;
   };
-  UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = p.role; };
+  UI.dlgName = p => { $('dlgName').textContent = p.name; $('dlgRole').textContent = MMG.roleTag(p.role); };
   /* 对话框里换说话的人：{name, role, face}；narr = 旁白（不显示头像与名字） */
   /* 上一句还没被读过（玩家没点）时，先记下要换的人，等那一句翻过去再换 */
   UI.speaker = function (x) {
@@ -116,7 +119,7 @@ window.MMG = window.MMG || {};
     d.classList.toggle('thought', !!(x && x.thought));
     if (!x || x.narr) return;
     $('dlgName').textContent = x.name || '';
-    $('dlgRole').textContent = x.role || '';
+    $('dlgRole').textContent = MMG.roleTag(x.role || '');
     $('dlgPortrait').src = x.face || '';
     d.classList.toggle('noface', !x.face);
   }
@@ -227,7 +230,7 @@ window.MMG = window.MMG || {};
   /* ---------- 暂停菜单 ---------- */
   UI.pauseMenu = function (G) {
     const C = G.C, pre = G.phase !== 'investigate';
-    UI.modal(`<h2>${T('pause.title')}<small>『${esc(C.gen.title)}』 · ${esc(C.loc.name)} · ${MMG.fmtDay(G.minutes)}</small></h2>
+    UI.modal(`<h2>${T('pause.title')}<small>${esc(MMG.bookTitle(C.gen.title))} · ${esc(MMG.locName(C.loc))} · ${MMG.fmtDay(G.minutes)}</small></h2>
       <nav class="front-menu pause-menu" id="pmMenu">
         <button class="fm main" id="pmResume"><b>${T('pause.resume')}</b><small>${T('pause.resumeSub')}</small></button>
         <div class="pm-toggles"><button class="btn-plain" id="pmView"></button><button class="btn-plain" id="pmMusic"></button><button class="btn-plain" id="pmText"></button></div>
@@ -253,9 +256,9 @@ window.MMG = window.MMG || {};
   // 暂停菜单里的视角 / 音乐开关（显示当前状态与快捷键）
   UI.updatePauseToggles = function (G) {
     const v = $('pmView'), m = $('pmMusic'); if (!v || !m) return;
-    if ($('pmText')) $('pmText').textContent = T('home.textSpeed') + '：' + T('home.ts.' + UI.textSpeed());
-    v.innerHTML = `${T('pause.view')}：${T('viewName.' + G.world.view)}<kbd>V</kbd>`;
-    m.innerHTML = `${T('pause.music')}：${MMG.audio.pref.musicOn ? T('pause.musicOn') : T('pause.musicOff')}<kbd>N</kbd>`;
+    if ($('pmText')) $('pmText').textContent = T('home.textSpeed') + MMG.colon() + T('home.ts.' + UI.textSpeed());
+    v.innerHTML = `${T('pause.view')}${MMG.colon()}${T('viewName.' + G.world.view)}<kbd>V</kbd>`;
+    m.innerHTML = `${T('pause.music')}${MMG.colon()}${MMG.audio.pref.musicOn ? T('pause.musicOn') : T('pause.musicOff')}<kbd>N</kbd>`;
   };
 
   /* ---------- 模态框 ---------- */
@@ -284,18 +287,18 @@ window.MMG = window.MMG || {};
       const stm = C.clues.filter(c => c.found && c.stmt).sort((a, b) => a.foundOrder - b.foundOrder);
       body = (pickMode && pickMode.none ? `<p><button class="btn-plain" id="nbNone">${T('narr.nb.none')}</button></p>` : '') +
         `<div class="ev-grid">` + found.map(c => evCard(C, c, pickMode)).join('') +
-        C.clues.filter(c => !c.found && !c.late).map(() => `<div class="ev missing"><span class="no">No.？</span><p>${T('nb.missing')}</p></div>`).join('') + `</div>` +
+        C.clues.filter(c => !c.found && !c.late).map(() => `<div class="ev missing"><span class="no">No.${MMG.lang === 'en' ? '?' : '？'}</span><p>${T('nb.missing')}</p></div>`).join('') + `</div>` +
         (stm.length ? `<h3 class="nb-h">${T('narr.nb.statements')}</h3><div class="ev-grid">` + stm.map(c => evCard(C, c, pickMode)).join('') + `</div>` : '');
     } else if (tab === 'questions') {
       const qs = (C.N && C.N.qs) || [];
-      body = qs.length ? `<ul class="qlist">` + qs.map(q => `<li class="${q.solved ? 'solved' : ''}"><b>${q.solved ? '◯' : '？'}</b><span>${esc(q.text)}</span><small>${T(q.solved ? 'narr.nb.solved' : 'narr.nb.open')}</small></li>`).join('') + `</ul>` : `<p>${T('narr.q.none')}</p>`;
+      body = qs.length ? `<ul class="qlist">` + qs.map(q => `<li class="${q.solved ? 'solved' : ''}"><b>${q.solved ? '◯' : (MMG.lang === 'en' ? '?' : '？')}</b><span>${esc(q.text)}</span><small>${T(q.solved ? 'narr.nb.solved' : 'narr.nb.open')}</small></li>`).join('') + `</ul>` : `<p>${T('narr.q.none')}</p>`;
       const hs = (C.N && C.N.hints) || [];
       if (hs.length) body += `<h3 class="nb-h">${T('narr.hints')}</h3><ul class="qlist">` + hs.map(h => `<li><b>✎</b><span>${esc(h)}</span></li>`).join('') + `</ul>`;
     } else if (tab === 'people') {
       body = `<div class="cast-grid">` + C.people.filter(p => p.kind !== 'detective').map(p => personCard(G, C, p)).join('') + `</div>`;
     } else if (tab === 'alibi') {
       body = `<table class="table"><tr><th>${T('nb.who')}</th><th>${T('nb.claim')}</th><th>${T('nb.checked')}</th></tr>` +
-        C.suspects.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(p.role)}</small></td><td>${p.tm && p.tm.heard && MMG.narr ? p.tm.st.map(x => `<p class="tm-line ${x.broken ? 'broken' : ''}">${esc(MMG.narr.stmtText(C, p, x))}${x.broken ? ' <small>' + T('narr.tm.changed') + '</small>' : ''}</p>`).join('') : p.topics.alibi ? esc(p.alibi) : '<i style="color:#8b7a62">—</i>'}</td><td>${p.alibiCheck ? esc(p.alibiCheck) : ''}</td></tr>`).join('') + `</table>`;
+        C.suspects.map(p => `<tr><td><b>${esc(p.name)}</b><br><small>${esc(MMG.roleTag(p.role))}</small></td><td>${p.tm && p.tm.heard && MMG.narr ? p.tm.st.map(x => `<p class="tm-line ${x.broken ? 'broken' : ''}">${esc(MMG.narr.stmtText(C, p, x))}${x.broken ? ' <small>' + T('narr.tm.changed') + '</small>' : ''}</p>`).join('') : p.topics.alibi ? esc(p.alibi) : '<i style="color:#8b7a62">—</i>'}</td><td>${p.alibiCheck ? esc(p.alibiCheck) : ''}</td></tr>`).join('') + `</table>`;
     } else {
       body = `<div class="story">` + G.storyLog.map(s => s.h ? `<h3>${esc(s.h)}<small>${esc(s.sub || '')}</small></h3>` : `<p>${esc(s.p)}</p>`).join('') + `</div>`;
     }
@@ -329,14 +332,14 @@ window.MMG = window.MMG || {};
     const met = p.met || p.kind === 'watson' || !p.alive;
     const lines = [];
     if (met) {
-      lines.push(`<p><span class="k">${T('nb.relation')}</span>${esc(p.rel || '')}</p>`);
+      lines.push(`<p><span class="k">${T('nb.relation')}</span>${esc(MMG.lang === 'en' ? MMG.capFirst(p.rel || '') : (p.rel || ''))}</p>`);
       if (p.topics.alibi) lines.push(`<p><span class="k">${T('nb.alibiK')}</span>${esc(p.alibi)}</p>`);
       if (p.confessed && p.secret) lines.push(`<p><span class="k">${T('nb.secret')}</span>${esc(p.secret.s)}</p>`);
-      if (p.shaken) lines.push(`<p style="color:#b0281d">${T('nb.note')}：……</p>`);
+      if (p.shaken) lines.push(`<p style="color:#b0281d">${T('nb.note')}${MMG.colon()}${MMG.lang === 'en' ? '...' : MMG.ell()}</p>`);
       (p.notes || []).slice(-4).forEach(n => lines.push(`<p class="rumor"><span class="k">${T('nb.rumor')}</span>${esc(n)}</p>`));
       const rm = G.world.kit.roomById[p.roomId]; if (rm && p.kind !== 'watson') lines.push(`<p><span class="k">${T('nb.roomK')}</span>${esc(rm.name)}</p>`);
     } else lines.push(`<p style="color:#8b7a62">${T('nb.notMet')}</p>`);
-    return `<div class="person ${p.alive ? '' : 'dead'}"><img src="${img}" alt=""><div><h4>${esc(met ? p.name : T('stranger'))}<small>${esc(met ? p.role : '')}</small></h4>${lines.join('')}</div></div>`;
+    return `<div class="person ${p.alive ? '' : 'dead'}"><img src="${img}" alt=""><div><h4>${esc(met ? p.name : T('stranger'))}<small>${esc(met ? MMG.roleTag(p.role) : '')}</small></h4>${lines.join('')}</div></div>`;
   }
 
   /* ---------- 见取图：平面图 + 房间一览 + 点击设定目的地 ---------- */
@@ -346,9 +349,9 @@ window.MMG = window.MMG || {};
     const levels = [...new Set(rooms.filter(r => !r.ramp).map(r => r.level || 0))].sort();
     // 每次打开都先显示玩家所在的楼层（上了二楼就看二楼）
     let lv = levels.includes(G.world.minimap.level || 0) ? (G.world.minimap.level || 0) : levels[0];
-    const lvName = l => l < 0 ? T('map2.basement') + (l < -1 ? -l : '') : T('map2.floorN', { n: l + 1 });
+    const lvName = l => l < 0 ? T('map2.basement') + (l < -1 ? (MMG.lang === 'en' ? ' ' : '') + -l : '') : T('map2.floorN', { n: l + 1 });
     const group = (r) => r.id.startsWith('gr_') ? 2 : C.plan.special.some(s => s.id === r.id) ? 0 : C.plan.commons.some(s => s.id === r.id) ? 1 : 3;
-    const heads = ['主要房间', '公共空间', '客房', '其他'];
+    const heads = T('eng.heads');
     const list = [0, 1, 2, 3].map(gi => {
       const rs = rooms.filter(r => group(r) === gi); if (!rs.length) return '';
       return `<h4>${heads[gi]}</h4>` + rs.map(r => {
@@ -386,8 +389,8 @@ window.MMG = window.MMG || {};
     const G = MMG.game, C = G.C;
     const st = { step: 0, culprit: null, evidence: null, method: null, motive: null };
     const rng = MMG.rng(C.seed + '|acc');
-    const methods = rng.shuffle([C.gen.core].concat(rng.shuffle(MM.TRICKS.filter(t => t.id !== C.gen.core.id && t.cat !== 'narrative' && !C.gen.subs.includes(t))).slice(0, 3)));
-    const motives = rng.shuffle([C.gen.motive].concat(rng.shuffle(MM.MOTIVES.filter(m => m.id !== C.gen.motive.id)).slice(0, 3)));
+    const methods = rng.shuffle([C.gen.core].concat(rng.shuffle(MMG.ML().TRICKS.filter(t => t.id !== C.gen.core.id && t.cat !== 'narrative' && !C.gen.subs.some(s => s.id === t.id))).slice(0, 3)));
+    const motives = rng.shuffle([C.gen.motive].concat(rng.shuffle(MMG.ML().MOTIVES.filter(m => m.id !== C.gen.motive.id)).slice(0, 3)));
     const fill = s => MM.fill(s, C.gen.ctx);
     UI.modalLocked = true;
     const render = () => {
@@ -396,7 +399,7 @@ window.MMG = window.MMG || {};
       if (st.step === 0) {
         q = T('accuse.q1');
         const cands = C.people.filter(p => p.kind === 'suspect' || p.kind === 'official' || p.kind === 'watson');
-        grid = cands.map(p => choice('p:' + p.pid, `<img src="${G.portraits[p.pid]}"><div>${esc(p.name)}<small>${esc(p.role)}${p.alive ? '' : ' · †'}</small></div>`, st.culprit === 'p:' + p.pid)).join('') +
+        grid = cands.map(p => choice('p:' + p.pid, `<img src="${G.portraits[p.pid]}"><div>${esc(p.name)}<small>${esc(MMG.roleTag(p.role))}${p.alive ? '' : ' · †'}</small></div>`, st.culprit === 'p:' + p.pid)).join('') +
           choice('p:V', `<img src="${G.portraits.V}"><div>${esc(T('accuse.victim', { n: C.V.name }))}<small>${T('accuse.victimSub')}</small></div>`, st.culprit === 'p:V') +
           choice('all', `<div>${T('accuse.all')}<small>${T('accuse.allSub')}</small></div>`, st.culprit === 'all');
       } else if (st.step === 1) {

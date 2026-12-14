@@ -3,6 +3,7 @@ window.MMG = window.MMG || {};
 
 (function () {
   const PI = Math.PI;
+  const PRE_LAYER = 1; // 深度预通道用的图层
   const LIGHT_POOL = 4; // 室内不闪的灯已烘焙进光照图（look.js bakeLamps）；只剩炉火、烛火、屋外的灯、聚会的灯需要真的点光源 // 原来 10 盏；每多一盏点光源，每个像素都要多算一次（集成显卡上每盏约 1.5–2 ms）。另有一盏带阴影的主灯和一盏镜头补光
   // 像素风：每个渲染像素占 PIXEL×PIXEL 个 CSS 像素（最近邻放大）。1 = 原来的全分辨率（含高 DPI）。
   // 帧缓冲、GTAO、泛光都随之缩小，填充率约降为 1/PIXEL²。运行时可用 world.setPixel(n) 调整。
@@ -165,10 +166,31 @@ window.MMG = window.MMG || {};
     dispose() { this.mat.dispose(); this.quad.geometry.dispose(); }
   }
 
+  /* 阴影滤波（MMG.SHADOW_FILTER = 'soft' 恢复 three 原来的写法；要在建渲染器之前设）：
+     three 的 PCFSoft 每个像素对日光阴影图取 16 次样、对主灯的立方体阴影取 9 次（每次还要做一遍立方体展开的运算），
+     而且着色器在 D3D 上不能跳过分支，屋外、没有主灯的房间里也照付。集成显卡上这两项合起来约占一帧的三成。
+     改成：日光 2×2 双线性（4 次；阴影图 4096²、一格 1.4 cm，边缘仍是平滑过渡），主灯 1 次。 */
+  function fastShadowFilter() {
+    if (MMG.SHADOW_FILTER === 'soft' || fastShadowFilter.done) return; fastShadowFilter.done = true;
+    const C = THREE.ShaderChunk, K = 'shadowmap_pars_fragment'; let src = C[K];
+    const a = src.indexOf('#elif defined( SHADOWMAP_TYPE_PCF_SOFT )'), b = src.indexOf('#elif defined( SHADOWMAP_TYPE_VSM )');
+    if (a < 0 || b < a) { console.warn('[shadow] three 的阴影着色器写法变了，保持原样'); return; }
+    src = src.slice(0, a) + `#elif defined( SHADOWMAP_TYPE_PCF_SOFT )
+			vec2 lkTs = vec2( 1.0 ) / shadowMapSize; vec2 lkT = shadowCoord.xy * shadowMapSize - 0.5; vec2 lkI = floor( lkT ); vec2 lkF = lkT - lkI; vec2 lkC = ( lkI + 0.5 ) * lkTs;
+			shadow = mix( mix( texture2DCompare( shadowMap, lkC, shadowCoord.z ), texture2DCompare( shadowMap, lkC + vec2( lkTs.x, 0.0 ), shadowCoord.z ), lkF.x ),
+				mix( texture2DCompare( shadowMap, lkC + vec2( 0.0, lkTs.y ), shadowCoord.z ), texture2DCompare( shadowMap, lkC + lkTs, shadowCoord.z ), lkF.x ), lkF.y );
+		` + src.slice(b);
+    const c = src.indexOf('vec2 offset = vec2( - 1, 1 ) * shadowRadius * texelSize.y;'), d = src.indexOf('#else', c);
+    if (c > 0 && d > c) src = src.slice(0, c) + 'return texture2DCompare( shadowMap, cubeToUV( bd3D, texelSize.y ), dp );\n\t\t' + src.slice(d);
+    C[K] = src;
+  }
+
   class World {
     constructor(el) {
       this.el = el;
-      const r = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      fastShadowFilter();
+      // antialias 关：画面全部经合成器的离屏缓冲画出来，画布自己的多重采样只是白白多一次整屏解析
+      const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
       this.pixel = MMG.PIXEL != null ? MMG.PIXEL : PIXEL;
       this.ss = SS; this.snap = SNAP;
       el.style.overflow = 'hidden';
@@ -297,6 +319,7 @@ window.MMG = window.MMG || {};
       if (MMG.events && MMG.events.prepare) MMG.events.prepare(this); // 聚会的布置（茶车、筝、圆桌……）
       this.kit.finalize();
       if (MMG.TRICKSET) MMG.TRICKSET.after(this); // 案发后才出现的布置先藏起来
+      if (MMG.l10n) MMG.l10n.rooms(this); // 英文版：建筑全部建好以后才换房间名（建筑师按中文房间名判断）
       // 先给所有材质打上画面风格的补丁，再套剖面的补丁：以前顺序反了，没经过 MMG.mat 创建的材质只有剖面补丁，
       // 而两种材质的着色器缓存键相同（同一段包装函数），先编译的那个被另一个共用——有的贴片（榻榻米、挂轴）因此整个没有室内光
       if (MMG.look) MMG.look.patchScene(scene);
@@ -308,6 +331,17 @@ window.MMG = window.MMG || {};
       if (MMG.look) { MMG.look.buildMask(this.kit); if (MMG.LOOK.on && MMG.LOOK.bake !== false) { const t0 = performance.now(), nb = MMG.look.bakeLamps(this); console.log('[look] baked', nb, 'lamps in', Math.round(performance.now() - t0), 'ms'); } MMG.look.patchScene(scene); this.motes = MMG.look.motes(this); }
       this.labels = new MMG.Labels(this);
       this.minimap = new MMG.Minimap(this);
+      // 参加深度预通道的网格：建筑的静态批次里不透明、单面、写深度的那些（玻璃、镂空贴图、双面的布帘、贴花不参加）；外壳在 PRE_LAYER，各房间的家具在 PRE_LAYER + 1
+      this._preN = 0;
+      ['main', 'ceil', 'roof'].forEach(L => { const g = this.kit.layers[L]; if (g) g.traverse(m => { const t = m.material; if (m.isMesh && t && !Array.isArray(t) && !t.transparent && !(t.alphaTest > 0) && t.depthWrite !== false && t.depthTest !== false && t.side === THREE.FrontSide && !t.polygonOffset && t.visible !== false && !m.customDepthMaterial && !t.userData.depth /* 随风摆动的植物：预通道里不会摆，深度对不上 */) { m.layers.enable(m.parent && m.parent.userData.room ? PRE_LAYER + 1 : PRE_LAYER); this._preN++; } }); });
+      // 灯也算进预通道的图层：预通道那一遍若一盏灯都没有，three 的灯光状态每帧在“有灯 / 没灯”之间来回变，
+      // 所有材质每帧都要重新核对一遍着色器程序（getProgram，约 0.1 ms 一个材质，合计 6–10 ms 的 CPU）。阴影不在预通道里画（见下）。
+      scene.traverse(o => {
+        if (o.isLight) o.layers.enable(PRE_LAYER);
+        // 双面的透明材质（窗玻璃、玻璃器皿、纱）：three 默认把每个物体先画背面再画正面，两次都给材质置 needsUpdate——
+        // 每帧每块玻璃要重新核对两次着色器程序。薄片一遍画完结果一样（MMG.mat 里新建的材质同样处理）
+        const t = o.material; if (t && !Array.isArray(t) && t.transparent && t.side === THREE.DoubleSide) t.forceSinglePass = true;
+      });
       const RP = THREEX.RenderPass, EC = THREEX.EffectComposer, UB = THREEX.UnrealBloomPass, OP = THREEX.OutputPass;
       // 环境光遮蔽（GTAO）：直接用主渲染的深度图（法线由深度重建），不再额外渲染一遍场景；半分辨率 + 泊松降噪
       let aoOn = true; try { aoOn = localStorage.getItem('mmg.ao') !== '0'; } catch (e) { }
@@ -318,7 +352,25 @@ window.MMG = window.MMG || {};
         const rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(W, H) });
         this.composer = new EC(this.renderer, rt);
         const rp = new RP(scene, this.camera), rp0 = rp.render.bind(rp);
-        rp.render = (r, wb, rb, d, m) => { this._sceneDepth = rb.depthTexture; rp0(r, wb, rb, d, m); }; // 场景深度留在这一块缓冲里
+        // 深度预通道（MMG.PREPASS = false 关闭）：先只写深度地把建筑的静态部分（墙、地板、屋顶、家具）画一遍，再正式画——
+        // 被挡住的像素在深度测试时就被丢掉，不再跑一遍光照。合批后的网格横跨整栋楼，没法按远近排序，原来同一个像素常常着色三四次；
+        // 集成显卡上省 4–8 ms。开着剖面时不做（剖面着色器会丢弃像素，与预先写好的深度对不上）。
+        const preMat = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 4 }); // 深度稍稍往后推：两遍的顶点运算不保证逐位相同
+        rp.render = (r, wb, rb, d, m) => {
+          this._sceneDepth = rb.depthTexture; // 场景深度留在这一块缓冲里
+          const pre = MMG.PREPASS !== false && this._preN > 0 && !(this.cutU && this.cutU.uCutOn.value);
+          if (!pre) { rp.clear = true; rp0(r, wb, rb, d, m); return; }
+          const cam = this.camera, bg = scene.background, mask = cam.layers.mask, ac = r.autoClear;
+          r.setRenderTarget(rb); r.clear();
+          cam.layers.set(PRE_LAYER); if (MMG.PREPASS === 'all') cam.layers.enable(PRE_LAYER + 1); // 默认只画外壳（墙、地板、天花板、屋顶）：挡住视线的主要是它们，家具再画一遍不划算
+          scene.overrideMaterial = preMat; scene.background = null; r.autoClear = false;
+          const sm = r.shadowMap, sau = sm.autoUpdate, snu = sm.needsUpdate; sm.autoUpdate = false; sm.needsUpdate = false; // 这一遍不画阴影图（镜头图层只有外壳，画出来的阴影会缺家具和树）
+          r.render(scene, cam);
+          sm.autoUpdate = sau; sm.needsUpdate = snu;
+          scene.overrideMaterial = null; cam.layers.mask = mask; scene.background = bg;
+          const mwa = scene.matrixWorldAutoUpdate; scene.matrixWorldAutoUpdate = false; // 预通道那一遍刚更新过整棵场景树的世界矩阵，正式这一遍不必再算
+          rp.clear = false; rp0(r, wb, rb, d, m); rp.clear = true; r.autoClear = ac; scene.matrixWorldAutoUpdate = mwa;
+        };
         this.composer.addPass(rp);
         if (GT && aoOn) {
         const ao = this.ao = new GT(scene, this.camera, Math.round(W / 2), Math.round(H / 2));
@@ -710,7 +762,7 @@ window.MMG = window.MMG || {};
       this.examine = [];
       const crime = kit.roomById[C.crimeRoom.id];
       // 舞台道具：全部作为可调查的“风景”
-      const X = C.gen.ctx.X;
+      const X = C.plan.X; // 中文（逻辑）
       const F = MMG.F, P = MMG.P, D = MMG.D;
       const rooms = C.plan.special.concat(C.plan.commons);
       const clockOf = () => { for (const k in C.plan.ctxByRoom) { const c = C.plan.ctxByRoom[k]; if (c.clock) return { obj: c.clock, room: k }; } return null; };
@@ -738,7 +790,7 @@ window.MMG = window.MMG || {};
         const b = BUILD.find(([re]) => re.test(txt));
         try { if (b) p = b[1](r); } catch (e) { console.warn('item', txt, e); }
         if (!p) p = freeSpot(kit, r, MMG.rng(C.seed + 'x' + i), this.clueObjs);
-        this.examine.push({ x: p.x, z: p.z, text: txt, isX: txt === X, room: p.room || r.id });
+        this.examine.push({ x: p.x, z: p.z, text: (C.plan.itemsXEn && MMG.lang === 'en' && MMG.capFirst(C.plan.itemsXEn[i])) || txt, isX: txt === X, room: p.room || r.id });
       });
       // 时钟诡计：现场的钟停在“表面时间”
       if (this.stageClock && this.stageClock.userData.setTime) {
@@ -867,6 +919,8 @@ window.MMG = window.MMG || {};
         const lvTop = on ? this.cutU.uLvTop.value : 1e5;
         Object.values(this.chars).forEach(ch => { if (ch === pl.ch) return; const hid = ch.root.position.y > lvTop - 1; if (hid) { ch.root.visible = false; ch._lvHid = true; } else if (ch._lvHid) { ch.root.visible = true; ch._lvHid = false; } });
       }
+      // 过场里镜头在屋内、没有剖面时也按镜头所在的房间裁剪（对话、晚餐是最吃力的时候）；镜头在屋外或开着剖面时全部显示
+      const rv = this.updateRoomVis(this.cam.cine ? (camInside && !this.cam.cine.free ? camRoom : null) : room, !!this.cam.cine && (!camInside || !!this.cam.cine.free));
       if (MMG.look) MMG.look.frame(this, dt, inside);
       this.fill.position.copy(this.camera.position);
       // 过场里按镜头所看之处挑灯（没有指定焦点时用注视点），平时按玩家位置
@@ -885,7 +939,9 @@ window.MMG = window.MMG || {};
         // 日光的阴影图隔一帧重画一次（场景几乎是静止的；人影晚一帧看不出来），灯的位置也只在重画的那一帧挪动——
         // 阴影图与取样用的矩阵始终配套。镜头切换后的头几帧每帧都画
         this._shF = (this._shF || 0) + 1;
-        if (!this.sun.shadow.autoUpdate ? (this._shF % 2 === 0 || this._lampSnap > 0 || this._shF < 6) : true) {
+        // 在屋里时隔两帧（窗外的树影、屋里人的影子仍然连贯）；夜里月光的影子很淡，隔四帧。看得见的房间变了（开门）立刻重画。
+        const shN = MMG.SHADOW_EVERY || (inside && !this.cam.cine ? ((this.daylight || 0) < .12 ? 5 : 3) : 2);
+        if (!this.sun.shadow.autoUpdate ? (this._shF % shN === 0 || this._lampSnap > 0 || this._shF < 6 || rv) : true) {
           this.sun.position.copy(fs).add(this.sunOff); this.sun.target.position.copy(fs);
           this.sun.shadow.needsUpdate = true;
         }
@@ -901,10 +957,27 @@ window.MMG = window.MMG || {};
       this.minimap.draw();
       this.renderer.toneMappingExposure = (this.baseExp || 1) * (this.autoExp || 1);
       // 可动部件（抽屉、柜门、箱盖……每个都是单独的网格）：离镜头 20 m 以外的不画，隔几帧查一次
-      if (kit.parts && (this._pcT = (this._pcT || 0) + 1) % 8 === 0) { const cp = this.camera.position; for (const P of kit.parts) { const g = P.grp, on = g.position.distanceToSquared(cp) < 400; if (g.visible !== on && !g.userData.hid) g.visible = on; } }
+      if (kit.parts && ((this._pcT = (this._pcT || 0) + 1) % 8 === 0 || rv)) { const cp = this.camera.position, S = this._roomVis; for (const P of kit.parts) { const g = P.grp, on = g.position.distanceToSquared(cp) < 400 && (!S || !P.room || S.has(P.room)); if (g.visible !== on && !g.userData.hid) g.visible = on; } }
+      this.adaptExposure(dt, inside, true); // 先取回上一次测光的像素（见 adaptExposure）
       this.renderFrame();
       this.adaptQuality();
       this.adaptExposure(dt, inside);
+    }
+    /* 只画看得见的房间（kit.js visibleRooms；MMG.ROOM_CULL = false 关闭）：第一人称、非过场时，家具摆设按房间显示——
+       自己所在的房间、经敞开的洞口或开着的门连着的房间、隔着屋外能从窗户互相看见的房间；在屋外时是朝着自己这一侧有门窗的房间。
+       俯瞰视角、开着剖面、镜头在屋外的过场全部显示；镜头在屋里的过场（对话、聚会）按镜头所在的房间算。墙、地板、天花板始终都在。返回这一帧可见集合有没有变。 */
+    updateRoomVis(room, wide) {
+      const kit = this.kit, G = kit.roomGrp; if (!G) return false;
+      const all = MMG.ROOM_CULL === false || wide || (this.view !== 'fp' && !this.cam.cine) || !!(this.cutU && this.cutU.uCutOn.value) || !!this.allRooms;
+      const cp = this.camera.position, S = all ? null : kit.visibleRooms(cp.x, cp.z, room);
+      let key = '*'; if (S) { key = ''; for (const id in G) if (S.has(id)) key += id + ','; }
+      if (key === this._roomVisKey) return false;
+      this._roomVisKey = key; this._roomVis = S;
+      for (const id in G) G[id].visible = !S || S.has(id);
+      // 门扇：两侧的房间都看不见的室内门不画
+      const D = kit.sight().doorOf;
+      for (const d of kit.doors) { if (d._rm === undefined) { const w = d._op && (kit.walls || []).find(w => w.openings && w.openings.includes(d._op)); d._rm = w && w.B && !w.B.outdoor && !w.A.outdoor ? [w.A.id, w.B.id] : null; } if (!d._rm) continue; const on = !S || S.has(d._rm[0]) || S.has(d._rm[1]); for (const l of d.leaves) if (l.pivot.visible !== on) l.pivot.visible = on; }
+      return true;
     }
     /* 自动画质：按实际的帧间隔调渲染分辨率（MMG.RES_SCALE 在 RES_STEPS 里上下挪一档），最低一档还慢就依次关掉环境光遮蔽、泛光。
        只在玩家操控时统计（过场、菜单、切到后台的长间隔不算）；每次调整后等几秒再判断，避免来回抖动。MMG.AUTO_QUALITY = false 关闭。 */
@@ -932,7 +1005,7 @@ window.MMG = window.MMG || {};
     }
     /* 自动曝光（眼睛适应）：每隔一会儿读取画面中央一小块的平均亮度，
        把曝光缓慢推向目标值。限制范围很窄：暗处看得清，但夜晚依旧是夜晚 */
-    adaptExposure(dt, inside) {
+    adaptExposure(dt, inside, poll) {
       if (this.autoExp == null) this.autoExp = 1;
       const gl = this.renderer.getContext();
       const A = this._ae || (this._ae = { t: 0, P: 20, pending: null });
@@ -940,7 +1013,7 @@ window.MMG = window.MMG || {};
       // 以前直接 readPixels 会让 CPU 等整帧画完，每 0.35 秒卡一下（走路时一停一跳）
       if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
         const P = A.P, N = P * P * 4;
-        if (A.pending) {
+        if (A.pending && poll) {
           const st = gl.clientWaitSync(A.pending.sync, 0, 0);
           if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) {
             const buf = A.buf || (A.buf = new Uint8Array(N * 9));
@@ -951,6 +1024,7 @@ window.MMG = window.MMG || {};
             this._aeLum = sum / wsum; this._aeExp = A.pending.exp; A.pending = null;
           } else if (st === gl.WAIT_FAILED) { gl.deleteSync(A.pending.sync); A.pending = null; }
         }
+        if (poll) return; // 取回上一次的结果要在本帧的绘制指令发出之前做：getBufferSubData 会等 GPU 进程把已经发出的指令处理完，放在绘制之后每 0.3 秒顿一下（约 8 ms）
         A.t -= dt;
         if (!A.pending && A.t <= 0) {
           A.t = .3;
@@ -965,6 +1039,7 @@ window.MMG = window.MMG || {};
           } catch (e) { gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); A.pending = null; }
         }
       }
+      if (poll) return;
       const L = this._aeLum;
       if (L == null || this.cam.cine && this.cam.cine.fixedExp) return;
       const ins = inside || (this.cam.cine && this.cam.cine.focus);
@@ -1012,7 +1087,7 @@ window.MMG = window.MMG || {};
         // 第一人称：眼睛高度 + 走路时轻微的上下晃动
         c.yaw += (c.tYaw - c.yaw) * Math.min(1, dt * 22);
         const pl = this.player, p = pl.ch.root.position;
-        const eye = (pl.ch.height || 1.75) * .935 - (pl.eyeDrop || 0); // 坐下 / 跪坐时眼睛低一些（fun.js）
+        const eye = (pl.ch.eyeH || (pl.ch.height || 1.75) * .935) - (pl.eyeDrop || 0); // 坐下 / 跪坐时眼睛低一些（fun.js）
         if (pl.moving) c.bob += dt * (pl.ch.pose === 'run' ? 13 : 8.5); else c.bob += (Math.round(c.bob / PI) * PI - c.bob) * Math.min(1, dt * 6);
         const by = Math.abs(Math.sin(c.bob)) * (pl.ch.pose === 'run' ? .05 : .028), bx = Math.cos(c.bob) * .018;
         // 像素风 + 对齐时：晃动不移动眼睛（位移会让近处的像素爬行），改成视线的轻微点头（转向会整格对齐）
@@ -1128,7 +1203,7 @@ window.MMG = window.MMG || {};
       const p = this.player.pos, dx = x - p.x, dz = z - p.z;
       this.player.face = Math.atan2(dx, dz);
       this.cam.yaw = this.cam.tYaw = this.player.face + PI;
-      if (y != null) { const eye = p.y + (this.player.ch.height || 1.75) * .935 - (this.player.eyeDrop || 0); this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
+      if (y != null) { const eye = p.y + (this.player.ch.eyeH || (this.player.ch.height || 1.75) * .935) - (this.player.eyeDrop || 0); this.cam.fpPitch = Math.max(-1.2, Math.min(.8, Math.atan2(y - eye, Math.hypot(dx, dz) || 1))); }
       else this.cam.fpPitch = -.08;
     }
     /* 在若干位置闪光片刻（直觉、伏笔等特技） */
@@ -1569,6 +1644,7 @@ window.MMG = window.MMG || {};
       // 先在小画布上画、按透明度二值化成实心墨色，所以笔画一定落在整像素上，不发糊。halo：人名带一圈米色描边，压在墙线、门上也看得清
       const later = [];
       const ptext = (t, px, py, fs, halo) => {
+        if (MMG.pxQuotes) t = MMG.pxQuotes(t);
         if (!RT) { x.fillText(t, px, py); return; }
         later.push({ t, px, py, ink: x.fillStyle, halo });
       };
@@ -1628,7 +1704,8 @@ window.MMG = window.MMG || {};
           const fs = RT ? 12 : Math.max(10, Math.min(15, S * Math.min(w0, d0) * .22));
           x.font = RT ? `12px "${MMG.retro.font12}"` : `600 ${fs}px "Shippori Mincho",serif`; x.fillStyle = PX('#2a2017');
           const name = r.name || '';
-          const lines = name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
+          const lines = MMG.lang === 'en' ? MMG.mapWrap(name, Math.max(6, Math.floor(S * w0 / (fs * .55)))) // 英文按词换行（每个字母约半个字宽）
+            : name.length > 7 && S * w0 < fs * name.length ? [name.slice(0, Math.ceil(name.length / 2)), name.slice(Math.ceil(name.length / 2))] : [name];
           lines.forEach((ln, i) => ptext(ln, X(r.c[0]), Z(r.c[1]) + (i - (lines.length - 1) / 2) * (RT ? 14 : fs * 1.2), fs));
           if (C.discovered && r.id === C.crimeRoom.id) { x.fillStyle = PX('#b0281d'); x.font = `800 ${fs + 6}px serif`; x.fillText('✕', X(r.c[0]), Z(r.c[1]) + fs * 1.4); }
         });
@@ -1661,7 +1738,7 @@ window.MMG = window.MMG || {};
       x.restore();
       if (!big) { // 视角扇形
         x.strokeStyle = PX('rgba(201,164,99,.5)'); x.beginPath(); x.arc(W / 2, H / 2, W / 2 - 2, 0, 7); x.stroke();
-        x.fillStyle = PX('rgba(242,234,216,.8)'); x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText('北', W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
+        x.fillStyle = PX('rgba(242,234,216,.8)'); x.font = MMG.retro && MMG.retro.on ? `20px "${MMG.retro.font10}"` : '11px serif'; x.textAlign = 'center'; x.fillText(MMG.T('eng.north'), W / 2, MMG.retro && MMG.retro.on ? 20 : 13);
       }
       if (RT) { MMG.pixelateCanvas(c, 2, { name: big ? 'endesgaPaper' : MMG.PAL.name, dither: 0, colors: 1, size: 2 }); drawLater(); } // 像素风界面：小地图与见取图只用调色板颜色（取最近色、不抖动）；字最后贴
     }

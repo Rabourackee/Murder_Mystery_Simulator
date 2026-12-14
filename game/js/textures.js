@@ -1358,6 +1358,7 @@ MMG.BRUSH = '"STXingkai", "华文行楷", "Xingkai SC", "KaiTi", "楷体", "STKa
     m.name = key;
     if (ud) Object.assign(m.userData, ud);
     if (NOCAST.has(key)) m.userData.noCast = true;
+    if (m.transparent && m.side === THREE.DoubleSide) m.forceSinglePass = true; // 见 world.js：双面透明材质一遍画完，免得每帧重查着色器程序
     if (MMG.look) MMG.look.patch(m);
     return (MAT[key] = m);
   };

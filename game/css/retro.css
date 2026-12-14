@@ -334,3 +334,25 @@ body.retro .pk b { font-family: var(--px12); font-size: var(--f12); line-height:
 body.retro .pk-dot { top: calc(var(--u) * -5); width: calc(var(--u) * 2); height: calc(var(--u) * 2); margin-left: calc(var(--u) * -1); background: #a22633; }
 body.retro .pk kbd { font-family: var(--px8); font-size: var(--f8); }
 body.retro .pk-help { font-family: var(--px10); font-size: var(--f10); line-height: 1.6; color: #ead4aa; text-shadow: var(--sh); }
+
+/* ---- 成就（achieve.js）：12px 像素字；徽章按 32 像素网格放大两倍 ---- */
+body.retro .ach-dot { font-style: normal; margin-left: calc(var(--u) * 3); padding: 0 calc(var(--u) * 2); background: #a22633; color: #ffffff; font-family: var(--px12); font-size: var(--f12); line-height: calc(var(--u) * 12); }
+body.retro .ach-ic { width: calc(var(--u) * 32); height: calc(var(--u) * 32); }
+body.retro .ach-ic.sm { width: calc(var(--u) * 16); height: calc(var(--u) * 16); }
+body.retro .ach-tiers { gap: calc(var(--u) * 10); margin-top: calc(var(--u) * 4); }
+body.retro .ach-tc { gap: calc(var(--u) * 3); color: #181425; font-family: var(--px12); font-size: var(--f12); }
+body.retro .ach-grid { grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 170), 1fr)); gap: calc(var(--u) * 4); }
+body.retro .ach-card { gap: calc(var(--u) * 6); padding: calc(var(--u) * 4) calc(var(--u) * 6) calc(var(--u) * 4) calc(var(--u) * 4); border: var(--u) dashed #c28569; background: #e8b796; color: #733e39; }
+body.retro .ach-card.on { border-style: solid; border-color: #3e2731; background: #ffffff; color: #181425; box-shadow: var(--u) var(--u) 0 #c28569; }
+body.retro .ach-card.new::after { top: calc(var(--u) * 2); right: calc(var(--u) * 3); padding: 0 calc(var(--u) * 2); border: var(--u) solid #a22633; color: #a22633; font-family: var(--px12); font-size: var(--f12); line-height: calc(var(--u) * 12); }
+body.retro .ach-txt b, body.retro .ach-txt p, body.retro .ach-txt small { font-family: var(--px12); font-size: var(--f12); font-weight: normal; line-height: calc(var(--u) * 14); }
+body.retro .ach-txt p { margin: 0; }
+body.retro .ach-txt small { gap: calc(var(--u) * 4); color: #733e39; }
+body.retro .ach-card.on .ach-txt small { color: #a22633; }
+body.retro .ach-prog .cbar { width: calc(var(--u) * 40); height: calc(var(--u) * 5); }
+body.retro #achPop { top: calc(var(--u) * 8); gap: calc(var(--u) * 3); }
+body.retro .ach-pop { gap: calc(var(--u) * 6); padding: calc(var(--u) * 3) calc(var(--u) * 10) calc(var(--u) * 3) calc(var(--u) * 4); border: none; color: #181425; animation: none; transition: opacity .35s; }
+body.retro .ach-pop.out { transform: none; }
+body.retro .ach-pop small { color: #a22633; letter-spacing: 0; }
+body.retro .ach-pop small, body.retro .ach-pop b { font-family: var(--px12); font-size: var(--f12); font-weight: normal; line-height: calc(var(--u) * 14); }
+body.retro .ach-card.new .ach-txt b { padding-right: calc(var(--u) * 24); }

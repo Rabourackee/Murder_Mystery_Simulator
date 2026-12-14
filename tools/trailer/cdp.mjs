@@ -33,7 +33,7 @@ export async function browser({ width = 1280, height = 720, dpr = 1.5 } = {}) {
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'trailer-'));
   const chrome = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${prof}`, '--no-first-run', '--no-default-browser-check',
     `--window-size=${width},${height}`, `--force-device-scale-factor=${dpr}`, '--ignore-gpu-blocklist', '--enable-gpu-rasterization', '--use-angle=d3d11', '--enable-unsafe-swiftshader',
-    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', '--mute-audio', 'about:blank'],
+    '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--autoplay-policy=no-user-gesture-required', '--hide-scrollbars', '--mute-audio', ...(process.env.CHROME_FLAGS ? process.env.CHROME_FLAGS.split(' ') : []), 'about:blank'], // CHROME_FLAGS：额外的启动参数（例如 --force_low_power_gpu 用集成显卡量性能）
     { stdio: ['ignore', 'ignore', 'pipe'] });
   const wsUrl = await new Promise((res, rej) => {
     let buf = ''; const t = setTimeout(() => rej(new Error('浏览器没有启动')), 30000);

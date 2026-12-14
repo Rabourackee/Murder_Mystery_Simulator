@@ -85,7 +85,7 @@ window.MMG = window.MMG || {};
     if (sg) {
       sg.box(.46, .19, .02, 'darkTimber', 0, 1.42, .01);
       const g = new THREE.PlaneGeometry(.42, .15); g.translate(0, 1.515, .021);
-      sg.geom(g, MMG.localMat('signDolls', MMG.tex('sign', { text: MMG.T('ts.dollSign'), size: 46 })), 0, 0, 0, { local: true, cast: false });
+      sg.geom(g, MMG.localMat('signDolls', MMG.tex('sign', { text: MMG.STR.zh.ts.dollSign, size: 46 })), 0, 0, 0, { local: true, cast: false });
     }
     return gap;
   }
@@ -126,7 +126,7 @@ window.MMG = window.MMG || {};
     const L = Math.hypot(D0[0] - A[0], D0[1] - A[1]), ux = (D0[0] - A[0]) / L, uz = (D0[1] - A[1]) / L, sx = -uz, sz = ux;
     const prints = [];
     hidden(kit, 'tsTrail', () => {
-      const f = kit.f, snow = /雪/.test(C.gen.ctx.GROUND || ''), mat = snow ? '#aab3c8' : '#4a3626', deep = snow ? '#8a94ad' : '#33241a';
+      const f = kit.f, snow = /雪/.test((C.ctxZh || C.gen.ctx).GROUND || ''), mat = snow ? '#aab3c8' : '#4a3626', deep = snow ? '#8a94ad' : '#33241a';
       const oval = (fr, rx, rz, m, z, lift) => { const g = new THREE.CircleGeometry(1, 12); g.scale(rx, rz, 1); g.rotateX(-PI / 2); g.translate(0, .012 + lift, z); fr.geom(g, m, 0, 0, 0, { local: true, cast: false, layer: 'tsTrail' }); };
       // 大一点的步子（一个人踩着另一个人留下的坑走），脚跟深
       for (let t = .4, k = 0; t < L - .2; t += .72, k++) {
@@ -287,8 +287,9 @@ window.MMG = window.MMG || {};
     if (id === 'deadalive') {
       // 「几个人抬着毯子的四角，把{V}放进了{R2}」：尸体盖上毯子、挪进 {R2}
       const R2 = C.secondRoom && G.world.kit.roomById[C.secondRoom.id];
-      const i = cards.findIndex(c => /毯子/.test(c.text || '') && R2 && (c.text || '').indexOf(R2.name) >= 0);
-      const j = cards.findIndex(c => /盖住/.test(c.text || ''));
+      const r2n = R2 ? [R2.name, R2.prose, R2.label].filter(Boolean).map(s => s.toLowerCase()) : []; // 英文版：房间名可能带冠词、大小写不同
+      const i = cards.findIndex(c => /毯子|blanket/i.test(c.text || '') && r2n.some(n => (c.text || '').toLowerCase().indexOf(n) >= 0));
+      const j = cards.findIndex(c => /盖住|covered/i.test(c.text || ''));
       if (j >= 0) { const f0 = cards[j].fx; cards[j].fx = () => { TS.blanket(G); if (f0) f0(); }; }
       if (i >= 0 && R2) { const f0 = cards[i].fx; cards[i].fx = () => { TS.moveBody(G, R2); if (f0) f0(); }; }
     }

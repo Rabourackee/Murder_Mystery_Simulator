@@ -1,5 +1,5 @@
 /* 画面检查：无界面浏览器里生成一个舞台，按给定机位（第一人称）截图。改完建筑 / 家具 / 材质后用它亲眼看一遍。
- *   node tools/lookshot.mjs <loc> <seed> <outDir> [shots] [--det genius] [--size 1280x720]
+ *   node tools/lookshot.mjs <loc> <seed> <outDir> [shots] [--det genius] [--size 1280x720] [--pre "js"]
  *   shots（JSON 数组，或省略 / "auto"）：
  *     { name, room, dx, dz, x, z, yaw, pitch, hour, storm, eye, at:[x,z] }
  *       room   房间 id（先不带 shots 跑一遍，会列出所有房间）
@@ -15,6 +15,7 @@ import { serve, browser, sleep } from './trailer/cdp.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2), flag = (n, d) => { const i = args.indexOf('--' + n); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
+const pre = flag('pre', ''); // 建舞台之前先执行的一段 JS（例如 "MMG.SHADOW_FILTER='soft'"、"MMG.ROOM_CULL=false"，用来前后对比）
 const det = flag('det', 'genius'), [sw, sh] = flag('size', '1280x720').split('x').map(Number);
 const [loc = 'island', seed = 'AB-1234', outDir = path.join(ROOT, 'dist/lookshot'), shotsArg = 'auto'] = args;
 fs.mkdirSync(outDir, { recursive: true });
@@ -26,6 +27,7 @@ try {
   const info = await B.evalJS(`(async () => {
     window.__errs = []; addEventListener('error', e => __errs.push(e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
     const ce = console.error; console.error = (...a) => { __errs.push(a.join(' ').slice(0, 300)); ce.apply(console, a); };
+    ${pre};
     MMG.FOOT_TRACE = true; // 记下每个占地是谁摆的（重叠检查用）
     try { MMG.audio.start(); } catch (e) { }
     MMG.game = new MMG.Game(); MMG.game.start(${JSON.stringify(loc)}, ${JSON.stringify(det)}, ${JSON.stringify(seed)}).catch(e => __errs.push('start: ' + e.message));

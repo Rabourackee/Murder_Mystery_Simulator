@@ -5,7 +5,8 @@ const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const srcs = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
 const noop = () => {};
 const el = () => new Proxy(function () {}, { get: (t, k) => k === 'style' ? {} : k === 'classList' ? { add: noop, remove: noop, toggle: noop, contains: () => false } : k === Symbol.toPrimitive ? () => '' : el(), apply: () => el(), set: () => true });
-const store = {};
+const store = {}; // MMG_LANG=en 用英文跑（游戏从 localStorage mmg.lang 读语言）
+if (process.env.MMG_LANG) store['mmg.lang'] = process.env.MMG_LANG;
 const sandbox = {
   console, setTimeout: noop, clearTimeout: noop, setInterval: noop, requestAnimationFrame: noop, performance: { now: () => Date.now() },
   localStorage: { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); }, removeItem: k => { delete store[k]; } },
